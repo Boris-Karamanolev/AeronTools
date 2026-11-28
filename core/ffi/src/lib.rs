@@ -1373,9 +1373,15 @@ impl AeronEngine {
         self.core.snapshot().into()
     }
 
-    /// Accessory state only. Cheap enough to poll; `snapshot` also reads displays and sensors.
+    /// Accessory state only. `snapshot` also reads displays and sensors.
     pub fn accessories_snapshot(&self) -> CoreAccessoriesSnapshot {
         self.core.accessories_snapshot().into()
+    }
+
+    /// Blocks until accessory state is newer than version `seen` and returns the new version.
+    /// Pass 0 for the current version at once. Call it on a dedicated thread, never the main one.
+    pub fn wait_for_accessories_change(&self, seen: u64) -> u64 {
+        self.core.wait_for_accessories_change(seen)
     }
 
     pub fn snapshot_json(&self) -> Result<String, AeronEngineError> {
