@@ -287,6 +287,23 @@ pub struct MxKeyboardState {
     pub current_host: Option<u8>,
     /// Remapped actions for F1..=F12 (keyed by 1-based F-key position).
     pub key_actions: HashMap<u8, AccessoryButtonAction>,
+    /// The keyboard answered with its backlight settings. Until then the backlight fields are
+    /// placeholders and shouldn't be shown or written back.
+    #[serde(default)]
+    pub backlight_available: bool,
+    /// The F-row as the keyboard reports it (Reprogrammable Controls), in F-key order.
+    #[serde(default)]
+    pub keys: Vec<MxKeyboardKey>,
+}
+
+/// One F-row key: what's printed on it (its task ID) and whether it can be remapped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MxKeyboardKey {
+    /// 1-based F-key position.
+    pub position: u8,
+    pub task_id: u16,
+    pub divertable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

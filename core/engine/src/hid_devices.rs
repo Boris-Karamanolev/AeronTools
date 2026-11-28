@@ -15,7 +15,8 @@ use aeron_protocols::logitech_keyboard::{
 };
 use aeron_protocols::models::{
     AccessoriesSnapshot, AccessoryButtonAction, AccessoryConnection, KeychronM3MiniState,
-    LogitechGKeyboardState, LogitechGMouseState, MxKeyboardState, MxMasterOptions, MxMasterState,
+    LogitechGKeyboardState, LogitechGMouseState, MxKeyboardKey, MxKeyboardState, MxMasterOptions,
+    MxMasterState,
     MxThumbwheelAction, RazerDockState, SatechiHubState, default_rgb_lighting,
 };
 use aeron_protocols::razer_chroma::{self, RazerLighting, ReplyStatus};
@@ -62,6 +63,22 @@ pub struct HidManager {
 impl Default for HidManager {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+thread_local! {
+    // Set on the thread whose run loop hidapi's global IOHIDManager is scheduled on.
+    static OWNS_HIDAPI: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Keeps the thread that first initialized hidapi alive. On macOS hidapi schedules its global
+/// IOHIDManager on that thread's run loop and never unschedules it, so if the thread exits, the
+/// next device added during any later enumeration is scheduled on a freed run loop and crashes.
+pub(crate) fn park_if_hidapi_owner() {
+    if OWNS_HIDAPI.with(|owns| owns.get()) {
+        loop {
+            std::thread::park();
+        }
     }
 }
 
@@ -163,6 +180,19 @@ impl HidManager {
                     snap.mx_keyboard.battery_percent = Some(percent);
                     snap.mx_keyboard.is_charging = keyboard.is_charging;
                 }
+                snap.mx_keyboard.backlight_available = keyboard.backlight.is_some();
+                let mut keys: Vec<MxKeyboardKey> = keyboard
+                    .keys
+                    .iter()
+                    .map(|key| MxKeyboardKey {
+                        position: key.f_key_position,
+                        task_id: key.task,
+                        divertable: key.divertable,
+                    })
+                    .collect();
+                keys.sort_by_key(|key| key.position);
+                keys.dedup_by_key(|key| key.position);
+                snap.mx_keyboard.keys = keys;
                 if let Some(cfg) = &keyboard.backlight {
                     snap.mx_keyboard.backlight_enabled = cfg.is_enabled;
                     snap.mx_keyboard.automatic_brightness = cfg.is_automatic_brightness();
@@ -224,7 +254,13 @@ impl HidManager {
         }
     }
 
-    pub fn set_dock_layouts(&mut self, razer: DockLayout, satechi: DockLayout) {
+    pub fn set_dock_layouts(&mut self, mut razer: DockLayout, mut satechi: DockLayout) {
+        for layout in [&mut razer, &mut satechi] {
+            layout.ethernet_link_active = layout
+                .ethernet_interface
+                .as_deref()
+                .and_then(crate::net_link::link_active);
+        }
         self.state.razer_dock.ports = razer;
         self.state.razer_dock.connected =
             self.state.razer_dock.ports.is_present || self.razer_dock_path.is_some();
@@ -247,6 +283,7 @@ impl HidManager {
                     api.set_open_exclusive(false);
                     self.api = Some(api);
                     self.api_thread = Some(current);
+                    OWNS_HIDAPI.with(|owns| owns.set(true));
                 }
                 Err(err) => {
                     warn!("hidapi initialization failed: {err}");
@@ -448,7 +485,7 @@ impl HidManager {
             return;
         };
         if let Ok(mut live) = session.runtime.lock() {
-            live.pending.push(write);
+            write.queue_into(&mut live.pending);
         }
     }
 
@@ -1140,6 +1177,7 @@ impl HidManager {
                     if let Some(rep) = self.hidpp_request(&dev, &pkt) {
                         if let Some(cfg) = logitech_keyboard::parse_backlight_config(&rep) {
                             self.mx_backlight = Some(cfg);
+                            self.state.mx_keyboard.backlight_available = true;
                             self.state.mx_keyboard.backlight_enabled = cfg.is_enabled;
                             self.state.mx_keyboard.automatic_brightness =
                                 cfg.is_automatic_brightness();
@@ -1833,88 +1871,91 @@ impl HidManager {
         duration_seconds: u16,
         effect: BacklightEffect,
     ) {
+        let level = level.clamp(1, 7);
+        let duration_seconds = duration_seconds.clamp(5, 600);
+        let kb = &self.state.mx_keyboard;
+        let duration_changed = kb.duration_seconds != duration_seconds;
+        let config_changed = kb.backlight_enabled != enabled
+            || kb.automatic_brightness != auto_brightness
+            || kb.battery_saving != battery_saving
+            || kb.backlight_level != level
+            || duration_changed;
+        let effect_changed = kb.backlight_effect != effect;
         self.state.mx_keyboard.backlight_enabled = enabled;
         self.state.mx_keyboard.automatic_brightness = auto_brightness;
         self.state.mx_keyboard.battery_saving = battery_saving;
-        self.state.mx_keyboard.backlight_level = level.clamp(1, 7);
-        self.state.mx_keyboard.duration_seconds = duration_seconds.clamp(5, 600);
+        self.state.mx_keyboard.backlight_level = level;
+        self.state.mx_keyboard.duration_seconds = duration_seconds;
         self.state.mx_keyboard.backlight_effect = effect;
-        if let Some((ref path, dev_idx)) = self.mx_keyboard_path.clone() {
-            if self.session_interest(path).is_some() {
-                let (level, duration) = (
-                    self.state.mx_keyboard.backlight_level,
-                    self.state.mx_keyboard.duration_seconds,
-                );
-                self.update_live(path, |live| {
-                    if let Some(keyboard) = live.keyboard.as_mut() {
-                        if let Some(cfg) = keyboard.backlight.as_mut() {
-                            cfg.is_enabled = enabled;
-                            cfg.level = level;
-                            cfg.set_duration_seconds(duration);
-                            cfg.set_automatic_brightness(auto_brightness);
-                            cfg.set_battery_saving(battery_saving);
+        let Some((ref path, dev_idx)) = self.mx_keyboard_path.clone() else {
+            return;
+        };
+        if self.session_interest(path).is_some() {
+            self.update_live(path, |live| {
+                if let Some(keyboard) = live.keyboard.as_mut() {
+                    if let Some(cfg) = keyboard.backlight.as_mut() {
+                        cfg.is_enabled = enabled;
+                        cfg.level = level;
+                        if duration_changed {
+                            cfg.set_duration_seconds(duration_seconds);
                         }
+                        cfg.set_automatic_brightness(auto_brightness);
+                        cfg.set_battery_saving(battery_saving);
+                    }
+                    if effect_changed {
                         keyboard.backlight_effect = Some(effect);
                     }
-                });
+                }
+            });
+            if config_changed {
                 self.enqueue(
                     path,
-                    DeviceWrite::KeyboardBacklight {
+                    DeviceWrite::KeyboardBacklightConfig {
                         enabled,
                         auto_brightness,
                         battery_saving,
-                        level: self.state.mx_keyboard.backlight_level,
-                        duration_seconds: self.state.mx_keyboard.duration_seconds,
-                        effect,
+                        level,
+                        duration_seconds: duration_changed.then_some(duration_seconds),
                     },
                 );
-                return;
             }
-            if let Some(dev) = self.open_path(path) {
-                if let Some(fidx) =
-                    self.resolve_feature(&dev, dev_idx, logitech_keyboard::FEATURE_BACKLIGHT)
-                {
-                    if self.mx_backlight.is_none() {
-                        let read = hidpp::make_long_packet(dev_idx, fidx, 0, hidpp::SOFTWARE_ID, &[]);
-                        if let Some(rep) = self.hidpp_request(&dev, &read) {
-                            self.mx_backlight = logitech_keyboard::parse_backlight_config(&rep);
-                        }
-                    }
-                    let mut cfg = self.mx_backlight.unwrap_or(BacklightConfig {
-                        is_enabled: enabled,
-                        options: 0,
-                        supported: 0xFF,
-                        effects: 0x007F,
-                        level: self.state.mx_keyboard.backlight_level,
-                        duration_away: (self.state.mx_keyboard.duration_seconds / 5).max(1),
-                        duration_typing: (self.state.mx_keyboard.duration_seconds / 5).max(1),
-                        duration_charging: (self.state.mx_keyboard.duration_seconds / 5).max(1),
-                    });
-                    cfg.is_enabled = enabled;
-                    cfg.level = self.state.mx_keyboard.backlight_level;
-                    cfg.set_duration_seconds(self.state.mx_keyboard.duration_seconds);
-                    cfg.set_automatic_brightness(auto_brightness);
-                    cfg.set_battery_saving(battery_saving);
+            if effect_changed {
+                self.enqueue(path, DeviceWrite::KeyboardBacklightEffect(effect));
+            }
+            return;
+        }
+        let Some(dev) = self.open_path(path) else {
+            return;
+        };
+        let Some(fidx) = self.resolve_feature(&dev, dev_idx, logitech_keyboard::FEATURE_BACKLIGHT) else {
+            return;
+        };
+        if self.mx_backlight.is_none() {
+            let read = hidpp::make_long_packet(dev_idx, fidx, 0, hidpp::SOFTWARE_ID, &[]);
+            if let Some(rep) = self.hidpp_request(&dev, &read) {
+                self.mx_backlight = logitech_keyboard::parse_backlight_config(&rep);
+            }
+        }
+        if config_changed {
+            // Never write placeholders over settings the keyboard hasn't reported yet.
+            if let Some(mut cfg) = self.mx_backlight {
+                cfg.is_enabled = enabled;
+                cfg.level = level;
+                if duration_changed {
+                    cfg.set_duration_seconds(duration_seconds);
+                }
+                cfg.set_automatic_brightness(auto_brightness);
+                cfg.set_battery_saving(battery_saving);
+                let params = logitech_keyboard::set_backlight_config_params(&cfg);
+                let pkt = hidpp::make_long_packet(dev_idx, fidx, 1, hidpp::SOFTWARE_ID, &params);
+                if self.hidpp_request(&dev, &pkt).is_some() {
                     self.mx_backlight = Some(cfg);
-                    let params = logitech_keyboard::set_backlight_config_params(&cfg);
-                    let pkt = hidpp::make_long_packet(
-                        dev_idx,
-                        fidx,
-                        1,
-                        hidpp::SOFTWARE_ID,
-                        &params,
-                    );
-                    let _ = self.hidpp_request(&dev, &pkt);
-                    let eff_pkt = hidpp::make_long_packet(
-                        dev_idx,
-                        fidx,
-                        3,
-                        hidpp::SOFTWARE_ID,
-                        &[effect as u8],
-                    );
-                    let _ = self.hidpp_request(&dev, &eff_pkt);
                 }
             }
+        }
+        if effect_changed {
+            let eff_pkt = hidpp::make_long_packet(dev_idx, fidx, 3, hidpp::SOFTWARE_ID, &[effect as u8]);
+            let _ = self.hidpp_request(&dev, &eff_pkt);
         }
     }
 
@@ -2326,6 +2367,8 @@ pub fn default_accessories_snapshot() -> AccessoriesSnapshot {
             fn_inversion: Some(false),
             current_host: None,
             key_actions: HashMap::new(),
+            backlight_available: false,
+            keys: Vec::new(),
         },
         logitech_g_mouse: LogitechGMouseState {
             connected: false,

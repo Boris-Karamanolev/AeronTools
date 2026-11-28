@@ -143,7 +143,7 @@ export function AccessoriesSection({
   const razerOccupied =
     razerDock.ports.thunderbolt.filter((p) => p.devices.length > 0).length +
     razerDock.ports.usbA.filter((p) => p.devices.length > 0).length +
-    (razerDock.ports.ethernetInterface ? 1 : 0);
+    (razerDock.ports.ethernetInterface && razerDock.ports.ethernetLinkActive ? 1 : 0);
 
   const satechiOccupied =
     satechiHub.ports.thunderbolt.filter((p) => p.devices.length > 0).length +

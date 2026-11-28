@@ -178,9 +178,11 @@ export function DockPortsView({
     : allPorts.filter((p) => p.devices.length > 0);
 
   const ethernetAvailable = layout.ethernetInterface !== null;
+  // The dock's adapter is always present; only a live link means a cable is plugged in.
+  const ethernetLinked = ethernetAvailable && layout.ethernetLinkActive === true;
   const showEthernetPanel = hasEthernet || ethernetAvailable;
   const showEthernetRow =
-    ethernetAvailable && (selectedPortId === null || selectedPortId === ETHERNET_PORT_ID);
+    ethernetLinked && (selectedPortId === null || selectedPortId === ETHERNET_PORT_ID);
 
   const underglowStyle = (() => {
     if (!razerLighting || razerLighting.mode === "off" || (razerBrightness ?? 0) === 0) {
@@ -285,9 +287,9 @@ export function DockPortsView({
                   type="button"
                   onClick={() => togglePort(ETHERNET_PORT_ID)}
                   title={
-                    ethernetAvailable
+                    ethernetLinked
                       ? `Ethernet (${layout.ethernetInterface})`
-                      : "Ethernet: not connected"
+                      : "Ethernet: no cable connected"
                   }
                   className={`flex flex-col items-center gap-1 rounded-[5px] px-1.5 py-1 transition-colors ${
                     selectedPortId === ETHERNET_PORT_ID
@@ -296,12 +298,12 @@ export function DockPortsView({
                   }`}
                 >
                   <EthernetGlyph
-                    occupied={ethernetAvailable}
+                    occupied={ethernetLinked}
                     selected={selectedPortId === ETHERNET_PORT_ID}
                     accent="#30d158"
                   />
                   <span className="text-[8.5px] font-medium text-white/55">
-                    {layout.ethernetInterface ?? "—"}
+                    {ethernetLinked ? layout.ethernetInterface : "—"}
                   </span>
                 </button>
               </div>

@@ -30,22 +30,34 @@ public final class SharedCoreEngine {
     }
 
     private var box: EngineBox?
+    private var starting: Task<Void, Never>?
 
     public init() {}
 
     /// Lazily initializes the underlying Rust `AeronCore` instance off the main thread
     /// and publishes the initial snapshot.
+    ///
+    /// Callers that arrive while the engine is being built wait for that same build. Building a
+    /// second engine would drop the first one and two watchers would fight over the HID devices.
     public func startIfNeeded() async {
-        guard box == nil else { return }
-        let created = await Task.detached(priority: .userInitiated) { () -> (EngineBox, CoreAppSnapshot) in
-            let engine = AeronEngine()
-            let initial = engine.snapshot()
-            return (EngineBox(engine), initial)
-        }.value
-        self.box = created.0
-        self.snapshot = created.1
-        self.isInitialized = true
-        reportBatteryAlerts(created.1)
+        if box != nil { return }
+        if let starting {
+            await starting.value
+            return
+        }
+        let task = Task { @MainActor in
+            let created = await Task.detached(priority: .userInitiated) { () -> (EngineBox, CoreAppSnapshot) in
+                let engine = AeronEngine()
+                let initial = engine.snapshot()
+                return (EngineBox(engine), initial)
+            }.value
+            self.box = created.0
+            self.snapshot = created.1
+            self.isInitialized = true
+            self.reportBatteryAlerts(created.1)
+        }
+        starting = task
+        await task.value
     }
 
     /// Publishes the engine snapshot. The hardware watcher inside the engine is what talks to devices.

@@ -75,7 +75,7 @@ function formatRateHz(hz: number): string {
 function DockPortsSummary({ layout, hasEthernet }: { layout: DockLayout; hasEthernet?: boolean }) {
   const occupied = [...layout.thunderbolt, ...layout.usbA].filter((p) => p.devices.length > 0);
   const ethLabel = hasEthernet
-    ? layout.ethernetInterface
+    ? layout.ethernetInterface && layout.ethernetLinkActive
       ? `Ethernet: ${layout.ethernetInterface}`
       : "Ethernet: Disconnected"
     : null;

@@ -2,6 +2,7 @@
 //! (macOS, Linux/SteamOS, and Windows) with `hidapi` peripheral management and settings persistence.
 
 pub mod hid_devices;
+mod net_link;
 mod accessory_store;
 mod hid_input;
 pub mod host_actions;
@@ -367,6 +368,9 @@ impl AeronCore {
                         let _ = reply.send(());
                     }
                 }
+                // hidapi never tears down its IOHIDManager, which stays bound to this thread's
+                // run loop. Exiting would free that run loop and crash a later engine's scan.
+                hid_devices::park_if_hidapi_owner();
             });
         let _ = hid_ready_rx.recv_timeout(Duration::from_secs(3));
 

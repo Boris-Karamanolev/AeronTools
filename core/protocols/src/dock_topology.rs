@@ -47,6 +47,10 @@ pub struct DockLayout {
     pub thunderbolt: Vec<DockPort>,
     pub usb_a: Vec<DockPort>,
     pub ethernet_interface: Option<String>,
+    /// Whether a cable is plugged into the dock's Ethernet jack. `None` when it can't be read.
+    /// The dock's adapter always exists, so `ethernet_interface` alone doesn't mean a link.
+    #[serde(default)]
+    pub ethernet_link_active: Option<bool>,
     pub serial_number: Option<String>,
 }
 
@@ -83,6 +87,7 @@ impl DockLayout {
             thunderbolt,
             usb_a,
             ethernet_interface: None,
+            ethernet_link_active: None,
             serial_number: None,
         }
     }

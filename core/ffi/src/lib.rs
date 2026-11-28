@@ -17,7 +17,8 @@ use aeron_protocols::models::{
     AccessoriesSnapshot, AccessoryButtonAction, AccessoryConnection, AppPreferences, AppSnapshot,
     BuiltinDisplayState, CaffeineState, ExternalDisplayInfo, FanReading, GameModePolicy,
     GameModeState, HotkeyBinding, InputSourceOption, KeychronM3MiniState, LogitechGKeyboardState,
-    LogitechGMouseState, MonitorSettings, MxKeyboardState, MxMasterOptions, MxMasterState,
+    LogitechGMouseState, MonitorSettings, MxKeyboardKey, MxKeyboardState, MxMasterOptions,
+    MxMasterState,
     MxThumbwheelAction, RazerDockState, SatechiHubState, ThermalPressure, ThermalSnapshot,
     WattageSnapshot,
 };
@@ -832,6 +833,7 @@ pub struct CoreDockLayout {
     pub thunderbolt: Vec<CoreDockPort>,
     pub usb_a: Vec<CoreDockPort>,
     pub ethernet_interface: Option<String>,
+    pub ethernet_link_active: Option<bool>,
     pub serial_number: Option<String>,
 }
 
@@ -842,6 +844,7 @@ impl From<DockLayout> for CoreDockLayout {
             thunderbolt: v.thunderbolt.into_iter().map(Into::into).collect(),
             usb_a: v.usb_a.into_iter().map(Into::into).collect(),
             ethernet_interface: v.ethernet_interface,
+            ethernet_link_active: v.ethernet_link_active,
             serial_number: v.serial_number,
         }
     }
@@ -978,6 +981,25 @@ pub struct CoreMxKeyboardState {
     pub fn_inversion: Option<bool>,
     pub current_host: Option<u8>,
     pub key_actions: HashMap<u8, CoreButtonAction>,
+    pub backlight_available: bool,
+    pub keys: Vec<CoreMxKeyboardKey>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct CoreMxKeyboardKey {
+    pub position: u8,
+    pub task_id: u16,
+    pub divertable: bool,
+}
+
+impl From<MxKeyboardKey> for CoreMxKeyboardKey {
+    fn from(v: MxKeyboardKey) -> Self {
+        Self {
+            position: v.position,
+            task_id: v.task_id,
+            divertable: v.divertable,
+        }
+    }
 }
 
 impl From<MxKeyboardState> for CoreMxKeyboardState {
@@ -998,6 +1020,8 @@ impl From<MxKeyboardState> for CoreMxKeyboardState {
             fn_inversion: v.fn_inversion,
             current_host: v.current_host,
             key_actions: v.key_actions.into_iter().map(|(k, a)| (k, a.into())).collect(),
+            backlight_available: v.backlight_available,
+            keys: v.keys.into_iter().map(Into::into).collect(),
         }
     }
 }

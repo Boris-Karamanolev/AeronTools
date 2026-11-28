@@ -123,6 +123,8 @@ export interface DockLayout {
   thunderbolt: DockPort[];
   usbA: DockPort[];
   ethernetInterface: string | null;
+  /** A cable is plugged in. The dock's adapter is present even without one. */
+  ethernetLinkActive?: boolean | null;
   serialNumber: string | null;
 }
 
@@ -203,6 +205,9 @@ export interface MxKeyboardState {
   fnInversion: boolean | null;
   currentHost: number | null;
   keyActions: Record<string, AccessoryButtonAction>;
+  /** The keyboard reported its backlight settings; until then those fields are placeholders. */
+  backlightAvailable?: boolean;
+  keys?: { position: number; taskId: number; divertable: boolean }[];
 }
 
 export interface LogitechGMouseState {

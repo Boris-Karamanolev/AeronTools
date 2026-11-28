@@ -817,6 +817,8 @@ export function SettingsView({
             {/* ---------- 3. MX KEYBOARD (complete parity with MXKeyboardConnector.swift) ---------- */}
             {selectedAcc === "mxKeyboard" && (
               <>
+                {/* Until the keyboard reports its backlight, the fields are placeholders. */}
+                {acc.mxKeyboard.backlightAvailable && (
                 <SettingsSection
                   title="Backlight"
                   footer="Battery saving turns the backlight off below 10% battery. The keyboard's own backlight keys still work."
@@ -944,6 +946,7 @@ export function SettingsView({
                     />
                   </LabeledRow>
                 </SettingsSection>
+                )}
 
                 <SettingsSection
                   title="Keys"

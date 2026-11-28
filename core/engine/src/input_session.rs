@@ -12,7 +12,7 @@ use aeron_protocols::hidpp::{
     CID_GESTURE_THUMB_BUTTON, CID_HAPTIC_PANEL_BUTTON, CID_MIDDLE_BUTTON, CID_MODE_SHIFT_BUTTON,
 };
 use aeron_protocols::logitech_g::{self, TriggerSettings, SIDE_BUTTON_BACK, SIDE_BUTTON_FORWARD};
-use aeron_protocols::logitech_keyboard::{self, BacklightConfig, BacklightEffect};
+use aeron_protocols::logitech_keyboard::{self, BacklightEffect};
 use aeron_protocols::models::AccessoryButtonAction;
 use hidapi::HidDevice;
 use tracing::debug;
@@ -38,14 +38,19 @@ pub enum DeviceWrite {
         enabled: bool,
         threshold: u8,
     },
-    KeyboardBacklight {
+    /// Backlight function 1. `duration_seconds` is `None` unless the timeout itself changed, so a
+    /// level change doesn't overwrite the keyboard's separate typing and charging timeouts.
+    KeyboardBacklightConfig {
         enabled: bool,
         auto_brightness: bool,
         battery_saving: bool,
         level: u8,
-        duration_seconds: u16,
-        effect: BacklightEffect,
+        duration_seconds: Option<u16>,
     },
+    /// Backlight function 3. Sent on its own: re-sending it restarts animated effects.
+    KeyboardBacklightEffect(BacklightEffect),
+    /// Re-read the backlight after the keyboard reported a change made on it.
+    KeyboardReadBacklight,
     KeyboardFn {
         standard: bool,
         host: u8,
@@ -70,6 +75,59 @@ pub struct PathSession {
     pub runtime: Arc<Mutex<DeviceRuntime>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+}
+
+impl DeviceWrite {
+    /// Queues `self`, dropping an older queued write it supersedes so a burst of slider changes
+    /// sends only the newest value.
+    pub fn queue_into(self, pending: &mut Vec<DeviceWrite>) {
+        match self {
+            DeviceWrite::KeyboardBacklightConfig {
+                enabled,
+                auto_brightness,
+                battery_saving,
+                level,
+                duration_seconds,
+            } => {
+                let mut duration = duration_seconds;
+                pending.retain(|write| match write {
+                    DeviceWrite::KeyboardBacklightConfig {
+                        duration_seconds: older,
+                        ..
+                    } => {
+                        duration = duration.or(*older);
+                        false
+                    }
+                    _ => true,
+                });
+                pending.push(DeviceWrite::KeyboardBacklightConfig {
+                    enabled,
+                    auto_brightness,
+                    battery_saving,
+                    level,
+                    duration_seconds: duration,
+                });
+            }
+            DeviceWrite::KeyboardBacklightEffect(_) => {
+                pending.retain(|write| !matches!(write, DeviceWrite::KeyboardBacklightEffect(_)));
+                pending.push(self);
+            }
+            DeviceWrite::KeyboardReadBacklight => {
+                if !pending.iter().any(|write| matches!(write, DeviceWrite::KeyboardReadBacklight)) {
+                    pending.push(self);
+                }
+            }
+            DeviceWrite::KeyboardFn { .. } => {
+                pending.retain(|write| !matches!(write, DeviceWrite::KeyboardFn { .. }));
+                pending.push(self);
+            }
+            DeviceWrite::MxDpi(_) => {
+                pending.retain(|write| !matches!(write, DeviceWrite::MxDpi(_)));
+                pending.push(self);
+            }
+            other => pending.push(other),
+        }
+    }
 }
 
 impl PathSession {
@@ -242,6 +300,11 @@ fn reader(
                     smoothing = true;
                 }
             }
+            if let Some(keyboard) = live.keyboard.as_mut() {
+                if std::mem::take(&mut keyboard.backlight_changed) {
+                    DeviceWrite::KeyboardReadBacklight.queue_into(&mut live.pending);
+                }
+            }
             if live.mx.as_ref().is_some_and(|mx| mx.dirty)
                 || live.keyboard.as_ref().is_some_and(|keyboard| keyboard.dirty)
                 || live.g_mouse.as_ref().is_some_and(|mouse| mouse.dirty)
@@ -359,6 +422,8 @@ fn discover(dev: &HidDevice, live: &mut DeviceRuntime) {
         let before_unified = keyboard.battery_unified;
         let before_legacy = keyboard.battery_legacy;
         keyboard.reprog = resolve(dev, index, hidpp::FEATURE_REPROG_CONTROLS_V4);
+        keyboard.backlight_feature =
+            resolve(dev, index, logitech_keyboard::FEATURE_BACKLIGHT).or(keyboard.backlight_feature);
         keyboard.battery_unified = resolve(dev, index, hidpp::FEATURE_UNIFIED_BATTERY);
         keyboard.battery_legacy = resolve(dev, index, hidpp::FEATURE_BATTERY_STATUS);
         if let Some(feature) = keyboard.reprog {
@@ -455,50 +520,62 @@ fn perform_write(dev: &HidDevice, live: &mut DeviceRuntime, write: DeviceWrite) 
             );
             let _ = exchange(dev, &packet);
         }
-        DeviceWrite::KeyboardBacklight {
+        DeviceWrite::KeyboardBacklightConfig {
             enabled,
             auto_brightness,
             battery_saving,
             level,
             duration_seconds,
-            effect,
         } => {
             let Some(keyboard) = live.keyboard.as_mut() else {
                 return;
             };
-            let Some(feature) = resolve(
-                dev,
-                keyboard.device_index,
-                logitech_keyboard::FEATURE_BACKLIGHT,
-            ) else {
+            let Some(feature) = backlight_feature(dev, keyboard) else {
                 return;
             };
             if keyboard.backlight.is_none() {
                 read_backlight(dev, keyboard, feature);
             }
-            let mut config = keyboard.backlight.unwrap_or(BacklightConfig {
-                is_enabled: enabled,
-                options: 0,
-                supported: 0xFF,
-                effects: 0x007F,
-                level,
-                duration_away: (duration_seconds / 5).max(1),
-                duration_typing: (duration_seconds / 5).max(1),
-                duration_charging: (duration_seconds / 5).max(1),
-            });
+            // Never write placeholders over settings the keyboard hasn't reported yet.
+            let Some(mut config) = keyboard.backlight else {
+                return;
+            };
             config.is_enabled = enabled;
             config.level = level;
             config.set_automatic_brightness(auto_brightness);
             config.set_battery_saving(battery_saving);
-            config.set_duration_seconds(duration_seconds);
+            if let Some(seconds) = duration_seconds {
+                config.set_duration_seconds(seconds);
+            }
             let params = logitech_keyboard::set_backlight_config_params(&config);
             let packet = hidpp::make_long_packet(keyboard.device_index, feature, 1, SOFTWARE_ID, &params);
-            let _ = exchange(dev, &packet);
-            let effect_packet =
+            if exchange_patient(dev, &packet).is_some() {
+                keyboard.backlight = Some(config);
+            }
+            // Show what the keyboard actually uses.
+            read_backlight(dev, keyboard, feature);
+        }
+        DeviceWrite::KeyboardBacklightEffect(effect) => {
+            let Some(keyboard) = live.keyboard.as_mut() else {
+                return;
+            };
+            let Some(feature) = backlight_feature(dev, keyboard) else {
+                return;
+            };
+            let packet =
                 hidpp::make_long_packet(keyboard.device_index, feature, 3, SOFTWARE_ID, &[effect as u8]);
-            let _ = exchange(dev, &effect_packet);
-            keyboard.backlight = Some(config);
-            keyboard.backlight_effect = Some(effect);
+            if exchange_patient(dev, &packet).is_some() {
+                keyboard.backlight_effect = Some(effect);
+            }
+            read_backlight(dev, keyboard, feature);
+        }
+        DeviceWrite::KeyboardReadBacklight => {
+            let Some(keyboard) = live.keyboard.as_mut() else {
+                return;
+            };
+            if let Some(feature) = backlight_feature(dev, keyboard) {
+                read_backlight(dev, keyboard, feature);
+            }
         }
         DeviceWrite::KeyboardFn { standard, host } => {
             let Some(keyboard) = live.keyboard.as_ref() else {
@@ -869,7 +946,7 @@ fn absorb_telemetry(dev: &HidDevice, live: &mut DeviceRuntime) {
     }
     if let Some(keyboard) = live.keyboard.as_mut() {
         let index = keyboard.device_index;
-        if let Some(feature) = resolve(dev, index, logitech_keyboard::FEATURE_BACKLIGHT) {
+        if let Some(feature) = backlight_feature(dev, keyboard) {
             read_backlight(dev, keyboard, feature);
         }
         if let Some(feature) = resolve(dev, index, logitech_keyboard::FEATURE_CHANGE_HOST) {
@@ -914,13 +991,29 @@ fn absorb_telemetry(dev: &HidDevice, live: &mut DeviceRuntime) {
 
 fn read_backlight(dev: &HidDevice, keyboard: &mut KeyboardLive, feature: u8) {
     let packet = hidpp::make_long_packet(keyboard.device_index, feature, 0, SOFTWARE_ID, &[]);
-    if let Some(reply) = exchange(dev, &packet) {
-        keyboard.backlight = logitech_keyboard::parse_backlight_config(&reply);
+    if let Some(config) = exchange(dev, &packet)
+        .as_deref()
+        .and_then(logitech_keyboard::parse_backlight_config)
+    {
+        keyboard.backlight = Some(config);
     }
     let effect = hidpp::make_long_packet(keyboard.device_index, feature, 2, SOFTWARE_ID, &[]);
-    if let Some(reply) = exchange(dev, &effect) {
-        keyboard.backlight_effect = logitech_keyboard::parse_backlight_effect(&reply);
+    if let Some(effect) = exchange(dev, &effect)
+        .as_deref()
+        .and_then(logitech_keyboard::parse_backlight_effect)
+    {
+        keyboard.backlight_effect = Some(effect);
     }
+}
+
+/// The cached Backlight feature index, looked up (patiently) only when the link didn't have it.
+fn backlight_feature(dev: &HidDevice, keyboard: &mut KeyboardLive) -> Option<u8> {
+    if keyboard.backlight_feature.is_none() {
+        let packet = hidpp::get_feature_index_packet(keyboard.device_index, logitech_keyboard::FEATURE_BACKLIGHT);
+        keyboard.backlight_feature =
+            exchange_patient(dev, &packet).and_then(|reply| hidpp::parse_feature_index_reply(&reply));
+    }
+    keyboard.backlight_feature
 }
 
 fn set_host_mode(dev: &HidDevice, device_index: u8, host: bool) {
@@ -1172,9 +1265,19 @@ fn take_deferred_report() -> Option<Vec<u8>> {
 }
 
 fn exchange(dev: &HidDevice, packet: &[u8; 20]) -> Option<Vec<u8>> {
+    exchange_within(dev, packet, Duration::from_millis(180))
+}
+
+/// For writes the user asked for: a wireless keyboard dozing between keystrokes can take several
+/// hundred milliseconds to answer through its receiver. The old app waited a second.
+fn exchange_patient(dev: &HidDevice, packet: &[u8; 20]) -> Option<Vec<u8>> {
+    exchange_within(dev, packet, Duration::from_millis(1000))
+}
+
+fn exchange_within(dev: &HidDevice, packet: &[u8; 20], wait: Duration) -> Option<Vec<u8>> {
     dev.write(packet).ok()?;
     let mut buf = [0u8; 64];
-    let deadline = Instant::now() + Duration::from_millis(180);
+    let deadline = Instant::now() + wait;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -1199,5 +1302,45 @@ fn exchange(dev: &HidDevice, packet: &[u8; 20]) -> Option<Vec<u8>> {
             return Some(norm);
         }
         defer_report(&buf[..n]);
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::DeviceWrite;
+    use aeron_protocols::logitech_keyboard::BacklightEffect;
+
+    fn config(level: u8, duration: Option<u16>) -> DeviceWrite {
+        DeviceWrite::KeyboardBacklightConfig {
+            enabled: true,
+            auto_brightness: false,
+            battery_saving: false,
+            level,
+            duration_seconds: duration,
+        }
+    }
+
+    #[test]
+    fn slider_burst_keeps_only_the_newest_level_and_any_duration_change() {
+        let mut pending = Vec::new();
+        config(2, Some(30)).queue_into(&mut pending);
+        config(3, None).queue_into(&mut pending);
+        DeviceWrite::KeyboardBacklightEffect(BacklightEffect::Breathing).queue_into(&mut pending);
+        config(5, None).queue_into(&mut pending);
+        DeviceWrite::KeyboardBacklightEffect(BacklightEffect::Waves).queue_into(&mut pending);
+        assert_eq!(pending.len(), 2);
+        assert!(matches!(
+            pending[0],
+            DeviceWrite::KeyboardBacklightConfig { level: 5, duration_seconds: Some(30), .. }
+        ));
+        assert!(matches!(pending[1], DeviceWrite::KeyboardBacklightEffect(BacklightEffect::Waves)));
+    }
+
+    #[test]
+    fn other_writes_are_kept_in_order() {
+        let mut pending = Vec::new();
+        DeviceWrite::GReportRate(500).queue_into(&mut pending);
+        DeviceWrite::GReportRate(1000).queue_into(&mut pending);
+        assert_eq!(pending.len(), 2);
     }
 }

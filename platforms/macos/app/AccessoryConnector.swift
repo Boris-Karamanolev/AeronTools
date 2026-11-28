@@ -425,6 +425,8 @@ struct AccessoriesSettingsTabView: View {
     private var mxKeyboardSettings: some View {
         Group {
             if let keyboard = engine.snapshot?.accessories.mxKeyboard {
+                // Until the keyboard reports its backlight, the fields are placeholders.
+                if keyboard.backlightAvailable {
                 SettingsSection(title: "Backlight", footer: "Battery saving turns the backlight off below 10% battery. The keyboard's own backlight keys still work.") {
                     Toggle("Backlight", isOn: Binding(
                         get: { keyboard.backlightEnabled },
@@ -467,24 +469,64 @@ struct AccessoriesSettingsTabView: View {
                     ))
                     .disabled(!keyboard.backlightEnabled)
                 }
+                }
                 SettingsSection(title: "Keys", footer: "When on, press Fn for the media functions printed on the keys.") {
                     Toggle("Use F1–F12 as standard function keys", isOn: Binding(
                         get: { keyboard.fnInversion ?? false },
                         set: { standard in Task { await engine.setMxKeyboardFnInversion(standardFn: standard) } }
                     ))
                 }
-                SettingsSection(title: "Key Remapping", footer: "Only this keyboard's keys change.") {
-                    ForEach(1...12, id: \.self) { position in
-                        let current = keyboard.keyActions[UInt8(position)] ?? .systemDefault
-                        ActionPicker(title: "F\(position)", selection: Binding(
-                            get: { current.swiftAction },
-                            set: { action in
+                if keyboard.keys.contains(where: \.divertable) {
+                    SettingsSection(title: "Key Remapping", footer: "Click a key to choose its action. Only this keyboard's keys change; the Easy-Switch keys can't be remapped. Quit Logi Options+ so it doesn't handle the same keys.") {
+                        KeyRowPicker(
+                            keys: keyboard.keys.map { key in
+                                KeyCapInfo(id: Int(key.position), label: "F\(key.position)",
+                                           systemImage: Self.keySymbol(taskId: key.taskId), isEnabled: key.divertable)
+                            },
+                            action: { (keyboard.keyActions[UInt8($0)] ?? .systemDefault).swiftAction },
+                            onSelect: { position, action in
                                 Task { await engine.setMxKeyboardKeyAction(position: UInt8(position), action: CoreButtonAction(swift: action)) }
                             }
-                        ))
+                        )
+                    }
+                } else if keyboard.keys.isEmpty {
+                    // The keys haven't been read yet: offer the plain list.
+                    SettingsSection(title: "Key Remapping", footer: "Only this keyboard's keys change.") {
+                        ForEach(1...12, id: \.self) { position in
+                            let current = keyboard.keyActions[UInt8(position)] ?? .systemDefault
+                            ActionPicker(title: "F\(position)", selection: Binding(
+                                get: { current.swiftAction },
+                                set: { action in
+                                    Task { await engine.setMxKeyboardKeyAction(position: UInt8(position), action: CoreButtonAction(swift: action)) }
+                                }
+                            ))
+                        }
                     }
                 }
             }
+        }
+    }
+
+    /// The symbol printed on a key, from its own function. Logitech task numbers, read from an
+    /// MX Mechanical Mini for Mac and an MX Keys Mini.
+    private static func keySymbol(taskId: UInt16) -> String? {
+        switch taskId {
+        case 0x00AE: return "1.circle"           // Easy-Switch 1
+        case 0x00AF: return "2.circle"
+        case 0x00B0: return "3.circle"
+        case 0x00C1: return "light.min"          // Backlight down
+        case 0x00C2: return "light.max"          // Backlight up
+        case 0x00D8: return "waveform.and.mic"   // Dictation
+        case 0x00DD: return "face.smiling"       // Emoji
+        case 0x00DF: return "camera.viewfinder"  // Screenshot
+        case 0x00F1: return "mic.slash"          // Mute microphone
+        case 0x00B1: return "magnifyingglass"    // Search
+        case 0x00FD: return "playpause"          // Play / pause
+        case 0x0004: return "playpause"          // Play / pause (MX Keys Mini)
+        case 0x0003: return "speaker.slash"      // Mute
+        case 0x0002: return "speaker.wave.1"     // Volume down
+        case 0x0001: return "speaker.wave.3"     // Volume up
+        default: return nil
         }
     }
 
@@ -1017,6 +1059,8 @@ private struct CoreDockPortsDiagram: View {
     @State private var selectedID: String?
 
     private var showEthernet: Bool { showsEthernetSlot || layout.ethernetInterface != nil }
+    /// The dock's adapter is always there; only a live link means a cable is plugged in.
+    private var ethernetLinked: Bool { layout.ethernetInterface != nil && layout.ethernetLinkActive == true }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1067,12 +1111,12 @@ private struct CoreDockPortsDiagram: View {
     }
 
     private var ethernetButton: some View {
-        let occupied = layout.ethernetInterface != nil
+        let occupied = ethernetLinked
         let selected = selectedID == "ethernet"
         return Button {
             selectedID = selected ? nil : "ethernet"
         } label: {
-            portMark(occupied: occupied, selected: selected, kind: .usbA, caption: layout.ethernetInterface ?? "—", ethernet: true)
+            portMark(occupied: occupied, selected: selected, kind: .usbA, caption: occupied ? (layout.ethernetInterface ?? "Link") : "—", ethernet: true)
         }
         .buttonStyle(.plain)
     }
@@ -1109,7 +1153,7 @@ private struct CoreDockPortsDiagram: View {
             if let selectedID, selectedID != "ethernet" { return port.id == selectedID }
             return selectedID == nil && !port.devices.isEmpty
         }
-        let showEthernetRow = layout.ethernetInterface != nil && (selectedID == nil || selectedID == "ethernet")
+        let showEthernetRow = ethernetLinked && (selectedID == nil || selectedID == "ethernet")
         if ports.allSatisfy(\.devices.isEmpty) && !showEthernetRow {
             Text(emptyCaption).font(.caption).foregroundStyle(.secondary)
         } else {
@@ -1142,7 +1186,9 @@ private struct CoreDockPortsDiagram: View {
     }
 
     private var emptyCaption: String {
-        if selectedID == "ethernet" { return "No Ethernet interface detected." }
+        if selectedID == "ethernet" {
+            return layout.ethernetInterface == nil ? "No Ethernet interface detected." : "Ethernet: no cable connected."
+        }
         if let selectedID, let port = (layout.thunderbolt + layout.usbA).first(where: { $0.id == selectedID }) {
             return "Nothing is plugged into \(port.title)."
         }

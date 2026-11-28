@@ -505,6 +505,10 @@ pub struct KeyboardLive {
     pub battery_legacy: Option<u8>,
     pub backlight: Option<BacklightConfig>,
     pub backlight_effect: Option<BacklightEffect>,
+    /// Feature index of Backlight (0x1982), looked up once per link.
+    pub backlight_feature: Option<u8>,
+    /// The keyboard reported a backlight change made on the keyboard itself.
+    pub backlight_changed: bool,
     pub fn_standard: Option<bool>,
     pub current_host: Option<u8>,
     /// CIDs this app diverted. Keys outside this set are never handed back.
@@ -526,6 +530,8 @@ impl KeyboardLive {
             battery_legacy: None,
             backlight: None,
             backlight_effect: None,
+            backlight_feature: None,
+            backlight_changed: false,
             fn_standard: None,
             current_host: None,
             diverted: HashSet::new(),
@@ -538,6 +544,12 @@ impl KeyboardLive {
             return Vec::new();
         };
         if norm.len() < 4 || norm[1] != self.device_index {
+            return Vec::new();
+        }
+        // The backlight keys change the configuration on the keyboard, which then reports it
+        // (software ID 0). Replies to this app's own requests carry its non-zero software ID.
+        if self.backlight_feature.is_some_and(|feature| norm[2] == feature) && norm[3] & 0x0F == 0 {
+            self.backlight_changed = true;
             return Vec::new();
         }
         let Some(index) = self.reprog else {
@@ -728,5 +740,29 @@ mod tests {
             .filter(|control| control.diverted)
             .collect();
         assert!(diverted.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod keyboard_backlight_tests {
+    use super::KeyboardLive;
+    use std::collections::HashMap;
+
+    #[test]
+    fn keyboard_backlight_notification_marks_a_change() {
+        let mut keyboard = KeyboardLive::new(0x02, HashMap::new());
+        keyboard.backlight_feature = Some(0x0B);
+        // Long HID++ report: device 2, feature 0x0B, function 0 with software ID 0 (a notification).
+        let mut report = [0u8; 20];
+        report[..4].copy_from_slice(&[0x11, 0x02, 0x0B, 0x00]);
+        assert!(keyboard.handle_report(&report).is_empty());
+        assert!(keyboard.backlight_changed);
+
+        // A reply to this app's own request (non-zero software ID) is not a change.
+        let mut keyboard = KeyboardLive::new(0x02, HashMap::new());
+        keyboard.backlight_feature = Some(0x0B);
+        report[3] = 0x0A;
+        keyboard.handle_report(&report);
+        assert!(!keyboard.backlight_changed);
     }
 }

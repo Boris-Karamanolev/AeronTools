@@ -1703,15 +1703,17 @@ nonisolated public struct CoreDockLayout {
     public var thunderbolt: [CoreDockPort]
     public var usbA: [CoreDockPort]
     public var ethernetInterface: String?
+    public var ethernetLinkActive: Bool?
     public var serialNumber: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(isPresent: Bool, thunderbolt: [CoreDockPort], usbA: [CoreDockPort], ethernetInterface: String?, serialNumber: String?) {
+    public init(isPresent: Bool, thunderbolt: [CoreDockPort], usbA: [CoreDockPort], ethernetInterface: String?, ethernetLinkActive: Bool?, serialNumber: String?) {
         self.isPresent = isPresent
         self.thunderbolt = thunderbolt
         self.usbA = usbA
         self.ethernetInterface = ethernetInterface
+        self.ethernetLinkActive = ethernetLinkActive
         self.serialNumber = serialNumber
     }
 }
@@ -1732,6 +1734,9 @@ nonisolated extension CoreDockLayout: Equatable, Hashable {
         if lhs.ethernetInterface != rhs.ethernetInterface {
             return false
         }
+        if lhs.ethernetLinkActive != rhs.ethernetLinkActive {
+            return false
+        }
         if lhs.serialNumber != rhs.serialNumber {
             return false
         }
@@ -1743,6 +1748,7 @@ nonisolated extension CoreDockLayout: Equatable, Hashable {
         hasher.combine(thunderbolt)
         hasher.combine(usbA)
         hasher.combine(ethernetInterface)
+        hasher.combine(ethernetLinkActive)
         hasher.combine(serialNumber)
     }
 }
@@ -1759,6 +1765,7 @@ nonisolated public struct FfiConverterTypeCoreDockLayout: FfiConverterRustBuffer
                 thunderbolt: FfiConverterSequenceTypeCoreDockPort.read(from: &buf), 
                 usbA: FfiConverterSequenceTypeCoreDockPort.read(from: &buf), 
                 ethernetInterface: FfiConverterOptionString.read(from: &buf), 
+                ethernetLinkActive: FfiConverterOptionBool.read(from: &buf), 
                 serialNumber: FfiConverterOptionString.read(from: &buf)
         )
     }
@@ -1768,6 +1775,7 @@ nonisolated public struct FfiConverterTypeCoreDockLayout: FfiConverterRustBuffer
         FfiConverterSequenceTypeCoreDockPort.write(value.thunderbolt, into: &buf)
         FfiConverterSequenceTypeCoreDockPort.write(value.usbA, into: &buf)
         FfiConverterOptionString.write(value.ethernetInterface, into: &buf)
+        FfiConverterOptionBool.write(value.ethernetLinkActive, into: &buf)
         FfiConverterOptionString.write(value.serialNumber, into: &buf)
     }
 }
@@ -2880,6 +2888,80 @@ nonisolated public func FfiConverterTypeCoreMonitorSettings_lower(_ value: CoreM
 }
 
 
+nonisolated public struct CoreMxKeyboardKey {
+    public var position: UInt8
+    public var taskId: UInt16
+    public var divertable: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(position: UInt8, taskId: UInt16, divertable: Bool) {
+        self.position = position
+        self.taskId = taskId
+        self.divertable = divertable
+    }
+}
+
+
+
+nonisolated extension CoreMxKeyboardKey: Equatable, Hashable {
+    public static func ==(lhs: CoreMxKeyboardKey, rhs: CoreMxKeyboardKey) -> Bool {
+        if lhs.position != rhs.position {
+            return false
+        }
+        if lhs.taskId != rhs.taskId {
+            return false
+        }
+        if lhs.divertable != rhs.divertable {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(position)
+        hasher.combine(taskId)
+        hasher.combine(divertable)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreMxKeyboardKey: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreMxKeyboardKey {
+        return
+            try CoreMxKeyboardKey(
+                position: FfiConverterUInt8.read(from: &buf), 
+                taskId: FfiConverterUInt16.read(from: &buf), 
+                divertable: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoreMxKeyboardKey, into buf: inout [UInt8]) {
+        FfiConverterUInt8.write(value.position, into: &buf)
+        FfiConverterUInt16.write(value.taskId, into: &buf)
+        FfiConverterBool.write(value.divertable, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreMxKeyboardKey_lift(_ buf: RustBuffer) throws -> CoreMxKeyboardKey {
+    return try FfiConverterTypeCoreMxKeyboardKey.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreMxKeyboardKey_lower(_ value: CoreMxKeyboardKey) -> RustBuffer {
+    return FfiConverterTypeCoreMxKeyboardKey.lower(value)
+}
+
+
 nonisolated public struct CoreMxKeyboardState {
     public var connected: Bool
     public var name: String
@@ -2896,10 +2978,12 @@ nonisolated public struct CoreMxKeyboardState {
     public var fnInversion: Bool?
     public var currentHost: UInt8?
     public var keyActions: [UInt8: CoreButtonAction]
+    public var backlightAvailable: Bool
+    public var keys: [CoreMxKeyboardKey]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(connected: Bool, name: String, connection: CoreAccessoryConnection?, batteryPercent: UInt8?, isCharging: Bool, backlightEnabled: Bool, automaticBrightness: Bool, batterySaving: Bool, backlightLevel: UInt8, backlightEffect: CoreBacklightEffect, supportedEffects: [CoreBacklightEffect], durationSeconds: UInt16, fnInversion: Bool?, currentHost: UInt8?, keyActions: [UInt8: CoreButtonAction]) {
+    public init(connected: Bool, name: String, connection: CoreAccessoryConnection?, batteryPercent: UInt8?, isCharging: Bool, backlightEnabled: Bool, automaticBrightness: Bool, batterySaving: Bool, backlightLevel: UInt8, backlightEffect: CoreBacklightEffect, supportedEffects: [CoreBacklightEffect], durationSeconds: UInt16, fnInversion: Bool?, currentHost: UInt8?, keyActions: [UInt8: CoreButtonAction], backlightAvailable: Bool, keys: [CoreMxKeyboardKey]) {
         self.connected = connected
         self.name = name
         self.connection = connection
@@ -2915,6 +2999,8 @@ nonisolated public struct CoreMxKeyboardState {
         self.fnInversion = fnInversion
         self.currentHost = currentHost
         self.keyActions = keyActions
+        self.backlightAvailable = backlightAvailable
+        self.keys = keys
     }
 }
 
@@ -2967,6 +3053,12 @@ nonisolated extension CoreMxKeyboardState: Equatable, Hashable {
         if lhs.keyActions != rhs.keyActions {
             return false
         }
+        if lhs.backlightAvailable != rhs.backlightAvailable {
+            return false
+        }
+        if lhs.keys != rhs.keys {
+            return false
+        }
         return true
     }
 
@@ -2986,6 +3078,8 @@ nonisolated extension CoreMxKeyboardState: Equatable, Hashable {
         hasher.combine(fnInversion)
         hasher.combine(currentHost)
         hasher.combine(keyActions)
+        hasher.combine(backlightAvailable)
+        hasher.combine(keys)
     }
 }
 
@@ -3011,7 +3105,9 @@ nonisolated public struct FfiConverterTypeCoreMxKeyboardState: FfiConverterRustB
                 durationSeconds: FfiConverterUInt16.read(from: &buf), 
                 fnInversion: FfiConverterOptionBool.read(from: &buf), 
                 currentHost: FfiConverterOptionUInt8.read(from: &buf), 
-                keyActions: FfiConverterDictionaryUInt8TypeCoreButtonAction.read(from: &buf)
+                keyActions: FfiConverterDictionaryUInt8TypeCoreButtonAction.read(from: &buf), 
+                backlightAvailable: FfiConverterBool.read(from: &buf), 
+                keys: FfiConverterSequenceTypeCoreMxKeyboardKey.read(from: &buf)
         )
     }
 
@@ -3031,6 +3127,8 @@ nonisolated public struct FfiConverterTypeCoreMxKeyboardState: FfiConverterRustB
         FfiConverterOptionBool.write(value.fnInversion, into: &buf)
         FfiConverterOptionUInt8.write(value.currentHost, into: &buf)
         FfiConverterDictionaryUInt8TypeCoreButtonAction.write(value.keyActions, into: &buf)
+        FfiConverterBool.write(value.backlightAvailable, into: &buf)
+        FfiConverterSequenceTypeCoreMxKeyboardKey.write(value.keys, into: &buf)
     }
 }
 
@@ -5867,6 +5965,31 @@ nonisolated fileprivate struct FfiConverterSequenceTypeCoreInputSourceOption: Ff
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeCoreInputSourceOption.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated fileprivate struct FfiConverterSequenceTypeCoreMxKeyboardKey: FfiConverterRustBuffer {
+    typealias SwiftType = [CoreMxKeyboardKey]
+
+    public static func write(_ value: [CoreMxKeyboardKey], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCoreMxKeyboardKey.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CoreMxKeyboardKey] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CoreMxKeyboardKey]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCoreMxKeyboardKey.read(from: &buf))
         }
         return seq
     }
