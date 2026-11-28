@@ -584,7 +584,7 @@ nonisolated fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 nonisolated public protocol AeronEngineProtocol : AnyObject {
     
     /**
-     * Accessory state only. Cheap enough to poll; `snapshot` also reads displays and sensors.
+     * Accessory state only. `snapshot` also reads displays and sensors.
      */
     func accessoriesSnapshot()  -> CoreAccessoriesSnapshot
     
@@ -652,6 +652,12 @@ nonisolated public protocol AeronEngineProtocol : AnyObject {
     
     func updatePreferences(prefs: CoreAppPreferences)  -> CoreAppSnapshot
     
+    /**
+     * Blocks until accessory state is newer than version `seen` and returns the new version.
+     * Pass 0 for the current version at once. Call it on a dedicated thread, never the main one.
+     */
+    func waitForAccessoriesChange(seen: UInt64)  -> UInt64
+    
 }
 
 /**
@@ -715,7 +721,7 @@ public convenience init() {
 
     
     /**
-     * Accessory state only. Cheap enough to poll; `snapshot` also reads displays and sensors.
+     * Accessory state only. `snapshot` also reads displays and sensors.
      */
 open func accessoriesSnapshot() -> CoreAccessoriesSnapshot {
     return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
@@ -987,6 +993,18 @@ open func updatePreferences(prefs: CoreAppPreferences) -> CoreAppSnapshot {
     return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_update_preferences(self.uniffiClonePointer(),
         FfiConverterTypeCoreAppPreferences.lower(prefs),$0
+    )
+})
+}
+    
+    /**
+     * Blocks until accessory state is newer than version `seen` and returns the new version.
+     * Pass 0 for the current version at once. Call it on a dedicated thread, never the main one.
+     */
+open func waitForAccessoriesChange(seen: UInt64) -> UInt64 {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_method_aeronengine_wait_for_accessories_change(self.uniffiClonePointer(),
+        FfiConverterUInt64.lower(seen),$0
     )
 })
 }
@@ -6130,7 +6148,7 @@ nonisolated private let initializationResult: InitializationResult = {
     if (uniffi_aeron_ffi_checksum_func_aeron_engine_version() != 53734) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_accessories_snapshot() != 33059) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_accessories_snapshot() != 37003) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_prepare_for_termination() != 31823) {
@@ -6227,6 +6245,9 @@ nonisolated private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_update_preferences() != 34294) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_wait_for_accessories_change() != 8312) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_constructor_aeronengine_new() != 33644) {

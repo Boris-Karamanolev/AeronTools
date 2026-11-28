@@ -1,8 +1,11 @@
-//! One read loop per HID path. Command writes and the loop share that handle, so a scan cannot
-//! steal a report the loop is waiting on.
+//! One session per HID path, on two handles. A pump thread blocks on the first until the device
+//! sends a report. The session thread owns the second, sends commands on it and reads their
+//! replies there. It sleeps until a report, a queued write, or a timed job is due, so an idle
+//! device costs no wakeups.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -17,6 +20,7 @@ use aeron_protocols::models::AccessoryButtonAction;
 use hidapi::HidDevice;
 use tracing::debug;
 
+use crate::hid_devices::ChangeHook;
 use crate::hid_input::{
     button_diversions, diverts_thumbwheel, diverts_wheel, GMouseLive, InputEffect, KeyboardLive,
     MxLive,
@@ -67,13 +71,26 @@ pub struct DeviceRuntime {
     pub pending: Vec<DeviceWrite>,
 }
 
+/// Battery isn't reported on its own reliably, so it is read on a timer.
+const BATTERY_REFRESH: Duration = Duration::from_secs(60);
+/// A device that didn't finish setting up is asked again this often. Waking on a receiver brings a
+/// link notification first, so this only backs that up.
+const DISCOVER_RETRY: Duration = Duration::from_secs(30);
+/// Smooth scrolling steps once per frame while it runs.
+const SMOOTH_FRAME: Duration = Duration::from_millis(8);
+
+enum Event {
+    Report(Vec<u8>),
+    /// A write was queued, live state changed, or the session is stopping.
+    Wake,
+}
+
 pub struct PathSession {
     pub path: String,
     pub interest: Interest,
-    #[allow(dead_code)]
-    pub device: Arc<Mutex<HidDevice>>,
     pub runtime: Arc<Mutex<DeviceRuntime>>,
     stop: Arc<AtomicBool>,
+    events: Sender<Event>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -131,33 +148,95 @@ impl DeviceWrite {
 }
 
 impl PathSession {
-    pub fn spawn(path: String, interest: Interest, device: HidDevice, runtime: DeviceRuntime) -> Self {
-        let device = Arc::new(Mutex::new(device));
+    pub fn spawn(
+        path: String,
+        interest: Interest,
+        device: HidDevice,
+        reports: HidDevice,
+        runtime: DeviceRuntime,
+        on_change: Option<ChangeHook>,
+    ) -> Self {
         let runtime = Arc::new(Mutex::new(runtime));
         let stop = Arc::new(AtomicBool::new(false));
-        let thread_device = Arc::clone(&device);
+        let (events, inbox) = mpsc::channel();
+        let label = interest_label(&interest);
+
+        let pump_events = events.clone();
+        let pump_stop = Arc::clone(&stop);
+        // Not joined: it may be blocked in a read until the device sends something or goes away.
+        // It ends then, once it sees the session is gone.
+        let _ = thread::Builder::new()
+            .name(format!("aeron-hid-read-{label}"))
+            .spawn(move || pump(reports, pump_events, pump_stop));
+
         let thread_runtime = Arc::clone(&runtime);
         let thread_stop = Arc::clone(&stop);
         let thread_path = path.clone();
         let thread = thread::Builder::new()
-            .name(format!("aeron-hid-{}", interest_label(&interest)))
-            .spawn(move || reader(thread_path, thread_device, thread_runtime, thread_stop))
+            .name(format!("aeron-hid-{label}"))
+            .spawn(move || reader(thread_path, device, thread_runtime, thread_stop, inbox, on_change))
             .ok();
         Self {
             path,
             interest,
-            device,
             runtime,
             stop,
+            events,
             thread,
         }
     }
 
+    /// Lets the session act on a queued write or changed live state now.
+    pub fn wake(&self) {
+        let _ = self.events.send(Event::Wake);
+    }
+
     pub fn stop(mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.wake();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+/// Blocks on the report handle and forwards each report to the session.
+fn pump(dev: HidDevice, events: Sender<Event>, stop: Arc<AtomicBool>) {
+    let mut buf = [0u8; 64];
+    let mut backoff = Duration::from_millis(50);
+    while !stop.load(Ordering::Relaxed) {
+        match dev.read_timeout(&mut buf, -1) {
+            Ok(0) => {}
+            Ok(n) => {
+                backoff = Duration::from_millis(50);
+                if stop.load(Ordering::Relaxed) || events.send(Event::Report(buf[..n].to_vec())).is_err() {
+                    break;
+                }
+            }
+            // Unplugged: the next device scan stops the session. Until then, retry slowly.
+            Err(_) => {
+                thread::sleep(backoff);
+                backoff = (backoff * 2).min(Duration::from_secs(2));
+            }
+        }
+    }
+}
+
+/// Replies to this app's own requests. The session reads them on its command handle; the copy the
+/// report handle also receives is not a device event.
+fn is_own_reply(report: &[u8]) -> bool {
+    let Some(norm) = hidpp::normalize_report(report) else {
+        return false;
+    };
+    if norm.len() < 5 {
+        return false;
+    }
+    match norm[2] {
+        // HID++ 1.0 register replies and errors.
+        0x80..=0x83 | 0x8F => true,
+        // HID++ 2.0 error: feature, function | software ID, error code.
+        0xFF => norm[4] & 0x0F == SOFTWARE_ID,
+        _ => norm[3] & 0x0F == SOFTWARE_ID,
     }
 }
 
@@ -181,15 +260,20 @@ fn interest_label(interest: &Interest) -> String {
 
 fn reader(
     path: String,
-    device: Arc<Mutex<HidDevice>>,
+    dev: HidDevice,
     runtime: Arc<Mutex<DeviceRuntime>>,
     stop: Arc<AtomicBool>,
+    inbox: Receiver<Event>,
+    on_change: Option<ChangeHook>,
 ) {
     debug!("HID input loop started for {path}");
+    // Republishes the snapshot after work that can change what it shows.
+    let changed = || {
+        if let Some(hook) = &on_change {
+            hook();
+        }
+    };
     {
-        let Ok(dev) = device.lock() else {
-            return;
-        };
         let Ok(mut live) = runtime.lock() else {
             return;
         };
@@ -198,6 +282,7 @@ fn reader(
         absorb_telemetry(&dev, &mut live);
         apply(&dev, &mut live);
     }
+    changed();
     let mut last_battery = Instant::now();
     let mut last_discover = Instant::now();
     let mut smoothing = false;
@@ -207,37 +292,34 @@ fn reader(
                 || live.keyboard.as_ref().is_some_and(|keyboard| keyboard.reprog.is_none() && !keyboard.actions.is_empty())
                 || live.g_mouse.as_ref().is_some_and(|mouse| mouse.spy.is_none() && mouse.wants_spy())
         });
-        if needs_discover && last_discover.elapsed() > Duration::from_secs(5) {
+        if needs_discover && last_discover.elapsed() >= DISCOVER_RETRY {
             last_discover = Instant::now();
-            if let (Ok(dev), Ok(mut live)) = (device.lock(), runtime.lock()) {
+            if let Ok(mut live) = runtime.lock() {
                 discover(&dev, &mut live);
                 absorb_telemetry(&dev, &mut live);
                 apply(&dev, &mut live);
             }
+            changed();
         }
-        let report = match take_deferred_report() {
-            Some(report) => Some(report),
-            None => {
-                let Ok(dev) = device.lock() else {
-                    break;
-                };
-                let mut buf = [0u8; 64];
-                // Smooth scrolling steps every frame; otherwise wake only for reports and queued writes.
-                let timeout = if smoothing { 8 } else { 50 };
-                match dev.read_timeout(&mut buf, timeout) {
-                    Ok(0) => None,
-                    Ok(n) => Some(buf[..n].to_vec()),
-                    Err(_) => {
-                        drop(dev);
-                        std::thread::sleep(Duration::from_millis(50));
-                        None
-                    }
-                }
+        // Sleep until a report, a queued write or the next timed job.
+        let timeout = if smoothing {
+            SMOOTH_FRAME
+        } else {
+            let mut due = last_battery + BATTERY_REFRESH;
+            if needs_discover {
+                due = due.min(last_discover + DISCOVER_RETRY);
             }
+            due.saturating_duration_since(Instant::now())
+        };
+        let report = match inbox.recv_timeout(timeout) {
+            Ok(Event::Report(report)) => Some(report),
+            Ok(Event::Wake) | Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => break,
         };
         if stop.load(Ordering::Relaxed) {
             break;
         }
+        let report = report.filter(|report| !is_own_reply(report));
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_millis() as u64)
@@ -323,34 +405,38 @@ fn reader(
                 }
             }
         }
+        let mut state_changed = false;
         if !writes.is_empty() {
-            let Ok(dev) = device.lock() else {
-                break;
-            };
             let Ok(mut live) = runtime.lock() else {
                 break;
             };
             for write in writes {
                 perform_write(&dev, &mut live, write);
             }
+            state_changed = true;
         }
         if relink {
-            if let (Ok(dev), Ok(mut live)) = (device.lock(), runtime.lock()) {
+            if let Ok(mut live) = runtime.lock() {
                 discover(&dev, &mut live);
                 absorb_telemetry(&dev, &mut live);
                 apply(&dev, &mut live);
             }
+            state_changed = true;
         }
         dispatch(&effects);
-        if last_battery.elapsed() > Duration::from_secs(20) {
+        if last_battery.elapsed() >= BATTERY_REFRESH {
             last_battery = Instant::now();
-            if let (Ok(dev), Ok(mut live)) = (device.lock(), runtime.lock()) {
+            if let Ok(mut live) = runtime.lock() {
                 poll_battery(&dev, &mut live);
                 absorb_telemetry(&dev, &mut live);
             }
+            state_changed = true;
+        }
+        if state_changed {
+            changed();
         }
     }
-    if let (Ok(dev), Ok(mut live)) = (device.lock(), runtime.lock()) {
+    if let Ok(mut live) = runtime.lock() {
         release(&dev, &mut live);
     }
     debug!("HID input loop stopped for {path}");
@@ -1243,27 +1329,6 @@ fn resolve(dev: &HidDevice, device_index: u8, feature_id: u16) -> Option<u8> {
     hidpp::parse_feature_index_reply(&reply)
 }
 
-thread_local! {
-    /// Input reports that arrived while `exchange` waited for a reply (diverted buttons, wheel
-    /// notches, gesture motion). The session loop handles them before reading new ones.
-    static DEFERRED_REPORTS: std::cell::RefCell<std::collections::VecDeque<Vec<u8>>> =
-        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
-}
-
-fn defer_report(report: &[u8]) {
-    DEFERRED_REPORTS.with(|queue| {
-        let mut queue = queue.borrow_mut();
-        if queue.len() >= 256 {
-            queue.pop_front();
-        }
-        queue.push_back(report.to_vec());
-    });
-}
-
-fn take_deferred_report() -> Option<Vec<u8>> {
-    DEFERRED_REPORTS.with(|queue| queue.borrow_mut().pop_front())
-}
-
 fn exchange(dev: &HidDevice, packet: &[u8; 20]) -> Option<Vec<u8>> {
     exchange_within(dev, packet, Duration::from_millis(180))
 }
@@ -1274,9 +1339,14 @@ fn exchange_patient(dev: &HidDevice, packet: &[u8; 20]) -> Option<Vec<u8>> {
     exchange_within(dev, packet, Duration::from_millis(1000))
 }
 
+/// Other reports read here (button presses, wheel motion) are dropped: the report handle has its
+/// own copy, which the session handles.
 fn exchange_within(dev: &HidDevice, packet: &[u8; 20], wait: Duration) -> Option<Vec<u8>> {
-    dev.write(packet).ok()?;
     let mut buf = [0u8; 64];
+    // This handle queues every report the device sends between commands. None of them is the
+    // reply to a request not yet sent.
+    while matches!(dev.read_timeout(&mut buf, 0), Ok(n) if n > 0) {}
+    dev.write(packet).ok()?;
     let deadline = Instant::now() + wait;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -1288,11 +1358,11 @@ fn exchange_within(dev: &HidDevice, packet: &[u8; 20], wait: Duration) -> Option
             return None;
         }
         let Some(norm) = hidpp::normalize_report(&buf[..n]) else {
-            defer_report(&buf[..n]);
+            // Not this reply; the report handle has its own copy.
             continue;
         };
         if norm.len() < 5 || norm[1] != packet[1] {
-            defer_report(&buf[..n]);
+            // Not this reply; the report handle has its own copy.
             continue;
         }
         if (norm[2] == 0xFF || norm[2] == 0x8F) && norm[3] == packet[2] && norm[4] == packet[3] {
@@ -1301,7 +1371,26 @@ fn exchange_within(dev: &HidDevice, packet: &[u8; 20], wait: Duration) -> Option
         if norm[2] == packet[2] && norm[3] == packet[3] {
             return Some(norm);
         }
-        defer_report(&buf[..n]);
+    }
+}
+
+#[cfg(test)]
+mod reply_filter_tests {
+    use super::is_own_reply;
+    use aeron_protocols::hidpp::SOFTWARE_ID;
+
+    #[test]
+    fn drops_replies_to_this_app_and_keeps_device_events() {
+        // Feature reply carrying this app's software ID.
+        assert!(is_own_reply(&[0x11, 0x02, 0x08, 0x10 | SOFTWARE_ID, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        // Error reply to this app's request.
+        assert!(is_own_reply(&[0x11, 0x02, 0xFF, 0x08, 0x10 | SOFTWARE_ID, 0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        // HID++ 1.0 register write reply.
+        assert!(is_own_reply(&[0x10, 0xFF, 0x80, 0x00, 0x00, 0x00, 0x00]));
+        // Diverted button event: software ID 0.
+        assert!(!is_own_reply(&[0x11, 0x02, 0x08, 0x00, 0x00, 0x53, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        // Receiver link notification.
+        assert!(!is_own_reply(&[0x10, 0x02, 0x41, 0x04, 0x61, 0x40, 0x00]));
     }
 }
 

@@ -60,11 +60,24 @@ public final class SharedCoreEngine {
         await task.value
     }
 
-    /// Publishes the engine snapshot. The hardware watcher inside the engine is what talks to devices.
+    /// Publishes accessory changes as the engine reports them. The hardware watcher inside the engine
+    /// is what talks to devices; a dedicated thread blocks until it changes something, so nothing polls.
     public func startWatching() async {
         await startIfNeeded()
-        while !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(400))
+        guard let box else { return }
+        let changes = AsyncStream<Void>(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let thread = Thread {
+                var seen: UInt64 = 0
+                while true {
+                    seen = box.engine.waitForAccessoriesChange(seen: seen)
+                    continuation.yield()
+                }
+            }
+            thread.name = "aeron-accessory-changes"
+            thread.qualityOfService = .utility
+            thread.start()
+        }
+        for await _ in changes {
             await pullSnapshot()
         }
     }

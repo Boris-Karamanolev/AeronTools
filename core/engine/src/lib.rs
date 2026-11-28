@@ -1,6 +1,7 @@
 //! Unified cross-platform hardware controller (`AeronCore`) combining OS backends
 //! (macOS, Linux/SteamOS, and Windows) with `hidapi` peripheral management and settings persistence.
 
+mod device_events;
 pub mod hid_devices;
 mod net_link;
 mod accessory_store;
@@ -135,8 +136,68 @@ struct WatchWake {
     force_hid: bool,
     /// The forced scan follows a system wake: devices may have power-cycled and lost host settings.
     woke: bool,
+    /// The OS reported a device arriving or leaving.
+    devices_changed: bool,
+    /// The OS reported a network link change.
+    network_changed: bool,
+    /// An input session changed what the accessories snapshot shows.
+    republish: bool,
     replies: Vec<mpsc::Sender<()>>,
     shutdown: bool,
+}
+
+/// With no OS device notifications, scan this often as before.
+const FALLBACK_SCAN: Duration = Duration::from_secs(4);
+/// With no OS network notifications, re-read the dock Ethernet link this often while a dock has one.
+const FALLBACK_LINK_CHECK: Duration = Duration::from_secs(5);
+/// A hub or dock brings a burst of attach events; they're collected into one scan.
+const DEVICE_SETTLE: Duration = Duration::from_millis(300);
+/// The full app's display policy still watches the display topology on a timer.
+const DISPLAY_POLICY_TICK: Duration = Duration::from_secs(1);
+
+/// The published accessories snapshot. `version` grows with every change, so a UI can block in
+/// `wait_for_accessories_change` instead of polling for one.
+struct AccessoriesCell {
+    state: Mutex<(AccessoriesSnapshot, u64)>,
+    changed: Condvar,
+}
+
+impl AccessoriesCell {
+    fn new(initial: AccessoriesSnapshot) -> Self {
+        Self {
+            state: Mutex::new((initial, 1)),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn get(&self) -> AccessoriesSnapshot {
+        self.state.lock().expect("accessories mutex poisoned").0.clone()
+    }
+
+    fn publish(&self, latest: AccessoriesSnapshot) {
+        let mut guard = self.state.lock().expect("accessories mutex poisoned");
+        if guard.0 != latest {
+            guard.0 = latest;
+            guard.1 += 1;
+            self.changed.notify_all();
+        }
+    }
+
+    /// Releases every waiter, e.g. before quitting.
+    fn bump(&self) {
+        let mut guard = self.state.lock().expect("accessories mutex poisoned");
+        guard.1 += 1;
+        self.changed.notify_all();
+    }
+
+    fn wait_change(&self, seen: u64) -> u64 {
+        let guard = self.state.lock().expect("accessories mutex poisoned");
+        let guard = self
+            .changed
+            .wait_while(guard, |state| state.1 <= seen)
+            .expect("accessories mutex poisoned");
+        guard.1
+    }
 }
 
 /// Thread-safe application core shared by both the Tauri desktop app and `aeron-daemon`.
@@ -147,7 +208,7 @@ struct WatchWake {
 pub struct AeronCore {
     inner: Arc<Mutex<InnerState>>,
     hid: Arc<Mutex<HidManager>>,
-    hid_snapshot: Arc<Mutex<AccessoriesSnapshot>>,
+    hid_snapshot: Arc<AccessoriesCell>,
     prefs_saver: Arc<(Mutex<PrefsSaveState>, Condvar)>,
     /// Wakes the hardware watcher so HID probes stay on the thread that created the IOHIDManager.
     watch: Arc<(Mutex<WatchWake>, Condvar)>,
@@ -196,7 +257,7 @@ impl AeronCore {
             drive_display_policy,
         }));
         let hid = Arc::new(Mutex::new(hid_mgr));
-        let hid_snapshot = Arc::new(Mutex::new(initial_hid_snapshot));
+        let hid_snapshot = Arc::new(AccessoriesCell::new(initial_hid_snapshot));
 
         // Debounced background preferences writer so dragging monitor sliders does zero disk I/O.
         let prefs_saver = Arc::new((
@@ -248,9 +309,13 @@ impl AeronCore {
                 }
             });
 
-        // Background hardware watcher:
-        // - Every 1s: display topology (auto built-in screen off/on on monitor attach/detach)
-        // - Every 4s: USB/Thunderbolt dock port layout + HID accessories (outside `inner` lock!)
+        // Background hardware watcher. It sleeps until something happens:
+        // - the OS reports a device attached or removed: rescan docks and HID accessories,
+        // - the OS reports a network link change: re-read the dock Ethernet link,
+        // - an input session changed device state: republish the snapshot,
+        // - a rescan was requested (settings opened, system wake),
+        // - a timed job is due: a keep-awake timer ending, devices that only answer when asked.
+        // Scans run outside the `inner` lock.
         let watcher_inner = Arc::downgrade(&inner);
         let watcher_hid = Arc::downgrade(&hid);
         let watcher_hid_snap = Arc::downgrade(&hid_snapshot);
@@ -258,12 +323,42 @@ impl AeronCore {
             Mutex::new(WatchWake {
                 force_hid: false,
                 woke: false,
+                devices_changed: false,
+                network_changed: false,
+                republish: false,
                 replies: Vec::new(),
                 shutdown: false,
             }),
             Condvar::new(),
         ));
         let watcher_wake = Arc::downgrade(&watch);
+
+        let signal = {
+            let watch = Arc::downgrade(&watch);
+            move |set: &dyn Fn(&mut WatchWake)| {
+                let Some(watch) = watch.upgrade() else {
+                    return;
+                };
+                let (lock, cvar) = &*watch;
+                if let Ok(mut guard) = lock.lock() {
+                    set(&mut guard);
+                    cvar.notify_one();
+                };
+            }
+        };
+        let session_signal = signal.clone();
+        if let Ok(mut h) = hid.lock() {
+            h.set_change_hook(Arc::new(move || session_signal(&|wake| wake.republish = true)));
+        }
+        let sources = device_events::start(Arc::new(move |change| match change {
+            device_events::Change::Devices => signal(&|wake| wake.devices_changed = true),
+            device_events::Change::Network => signal(&|wake| wake.network_changed = true),
+        }));
+        if !sources.devices {
+            warn!("No device notifications on this system; scanning every {FALLBACK_SCAN:?}");
+        }
+        let display_tick = cfg!(target_os = "macos") && drive_display_policy;
+
         let (hid_ready_tx, hid_ready_rx) = mpsc::channel();
         let _ = thread::Builder::new()
             .name("aeron-hw-watcher".into())
@@ -273,49 +368,105 @@ impl AeronCore {
                 {
                     if let Ok(mut h) = hid_arc.lock() {
                         h.refresh(true, false);
-                        let latest = h.snapshot();
-                        if let Ok(mut snap) = snap_arc.lock() {
-                            *snap = latest;
-                        }
+                        snap_arc.publish(h.snapshot());
                     }
                 }
                 let _ = hid_ready_tx.send(());
 
-                let mut tick: u64 = 0;
+                let mut last_scan = Instant::now();
+                let mut last_link_check = Instant::now();
                 loop {
-                    let (force, woke, replies) = {
-                        let Some(wake) = watcher_wake.upgrade() else {
-                            break;
-                        };
+                    let (Some(inner_arc), Some(hid_arc), Some(snap_arc), Some(wake)) = (
+                        watcher_inner.upgrade(),
+                        watcher_hid.upgrade(),
+                        watcher_hid_snap.upgrade(),
+                        watcher_wake.upgrade(),
+                    ) else {
+                        break;
+                    };
+
+                    // When the next timed job is due, if any.
+                    let (recheck, dock_ethernet) = match hid_arc.lock() {
+                        Ok(h) => (h.recheck_interval(), h.has_dock_ethernet()),
+                        Err(_) => break,
+                    };
+                    let caffeine_ends = inner_arc.lock().ok().and_then(|guard| {
+                        guard
+                            .caffeine
+                            .is_active
+                            .then_some(guard.caffeine.ends_at_ms)
+                            .flatten()
+                    });
+                    let now = Instant::now();
+                    let mut due: Option<Instant> = None;
+                    let mut consider = |at: Instant| due = Some(due.map_or(at, |d| d.min(at)));
+                    if !sources.devices {
+                        consider(last_scan + FALLBACK_SCAN);
+                    } else if let Some(interval) = recheck {
+                        consider(last_scan + interval);
+                    }
+                    if !sources.network && dock_ethernet {
+                        consider(last_link_check + FALLBACK_LINK_CHECK);
+                    }
+                    if let Some(ends_at) = caffeine_ends {
+                        consider(now + Duration::from_millis(ends_at.saturating_sub(now_ms())));
+                    }
+                    if display_tick {
+                        consider(now + DISPLAY_POLICY_TICK);
+                    }
+
+                    let (force, woke, devices_changed, network_changed, republish, replies) = {
+                        drop((inner_arc, hid_arc, snap_arc));
                         let (lock, cvar) = &*wake;
                         let Ok(guard) = lock.lock() else {
                             break;
                         };
-                        let guard = if guard.force_hid || guard.shutdown {
+                        let pending = |g: &WatchWake| {
+                            g.force_hid || g.shutdown || g.devices_changed || g.network_changed || g.republish
+                        };
+                        let guard = if pending(&guard) {
                             guard
                         } else {
-                            match cvar.wait_timeout(guard, Duration::from_secs(1)) {
+                            let waited = match due {
+                                Some(at) => cvar
+                                    .wait_timeout_while(guard, at.saturating_duration_since(now), |g| !pending(g))
+                                    .map(|(guard, _)| guard)
+                                    .ok(),
+                                None => cvar.wait_while(guard, |g| !pending(g)).ok(),
+                            };
+                            let Some(guard) = waited else {
+                                break;
+                            };
+                            guard
+                        };
+                        // Let a burst of attach events settle into one scan, unless asked to scan now.
+                        let mut guard = if guard.devices_changed && !guard.force_hid && !guard.shutdown {
+                            match cvar.wait_timeout_while(guard, DEVICE_SETTLE, |g| !g.force_hid && !g.shutdown) {
                                 Ok((guard, _)) => guard,
                                 Err(_) => break,
                             }
+                        } else {
+                            guard
                         };
                         if guard.shutdown {
-                            let replies = guard.replies.clone();
+                            let replies = std::mem::take(&mut guard.replies);
                             drop(guard);
                             for reply in replies {
                                 let _ = reply.send(());
                             }
                             break;
                         }
-                        let mut guard = guard;
-                        let force = guard.force_hid;
-                        let woke = std::mem::take(&mut guard.woke);
-                        guard.force_hid = false;
-                        let replies = std::mem::take(&mut guard.replies);
+                        let taken = (
+                            std::mem::take(&mut guard.force_hid),
+                            std::mem::take(&mut guard.woke),
+                            std::mem::take(&mut guard.devices_changed),
+                            std::mem::take(&mut guard.network_changed),
+                            std::mem::take(&mut guard.republish),
+                            std::mem::take(&mut guard.replies),
+                        );
                         drop(guard);
-                        (force, woke, replies)
+                        taken
                     };
-                    tick = tick.wrapping_add(1);
                     let (Some(inner_arc), Some(hid_arc), Some(snap_arc)) = (
                         watcher_inner.upgrade(),
                         watcher_hid.upgrade(),
@@ -327,41 +478,43 @@ impl AeronCore {
                         break;
                     };
 
-                    let should_scan_docks = {
-                        let Ok(mut guard) = inner_arc.lock() else {
-                            for reply in replies.iter().cloned() {
-                                let _ = reply.send(());
-                            }
-                            continue;
-                        };
-                        // A timed keep-awake ends on time even while no UI is polling snapshots.
+                    if let Ok(mut guard) = inner_arc.lock() {
+                        // A timed keep-awake ends on time even while no UI is open.
                         AeronCore::check_caffeine_expiry(&mut guard);
-                        // The menu-bar process doesn't poll displays: Swift owns display state there,
+                        // The menu-bar process doesn't watch displays: Swift owns display state there,
                         // and writes find their DDC service on demand.
                         if guard.drive_display_policy {
                             let auto_off = guard.preferences.auto_turn_off_builtin;
                             guard.backend.poll_display_topology(auto_off);
                         }
-                        force || tick % 4 == 0
-                    };
-
-                    // Dock walks and HID probes stay off `inner`. Windows shells out to
-                    // PowerShell here; holding `inner` across that freezes brightness sliders.
-                    if !should_scan_docks {
-                        for reply in replies {
-                            let _ = reply.send(());
-                        }
-                        continue;
                     }
-                    let (razer, satechi) = scan_host_docks();
-                    let hid_guard = hid_arc.lock();
-                    if let Ok(mut h) = hid_guard {
-                        h.set_dock_layouts(razer, satechi);
-                        h.refresh(force, woke);
-                        let latest = h.snapshot();
-                        let snap_guard = snap_arc.lock();
-                        if let Ok(mut s) = snap_guard {
-                            *s = latest;
+
+                    let now = Instant::now();
+                    let scan = force
+                        || devices_changed
+                        || (!sources.devices && now >= last_scan + FALLBACK_SCAN)
+                        || recheck.is_some_and(|interval| now >= last_scan + interval);
+                    let link_check = network_changed
+                        || (!sources.network && dock_ethernet && now >= last_link_check + FALLBACK_LINK_CHECK);
+
+                    if scan {
+                        // Dock walks and HID probes stay off `inner`. Windows shells out to
+                        // PowerShell here; holding `inner` across that freezes brightness sliders.
+                        let (razer, satechi) = scan_host_docks();
+                        if let Ok(mut h) = hid_arc.lock() {
+                            h.set_dock_layouts(razer, satechi);
+                            h.refresh(force, woke);
+                            snap_arc.publish(h.snapshot());
+                        }
+                        last_scan = Instant::now();
+                        last_link_check = last_scan;
+                    } else if link_check || republish {
+                        if let Ok(mut h) = hid_arc.lock() {
+                            if link_check {
+                                h.refresh_link_state();
+                                last_link_check = Instant::now();
+                            }
+                            snap_arc.publish(h.snapshot());
                         }
                     }
                     for reply in replies {
@@ -414,10 +567,21 @@ impl AeronCore {
 
     /// Accessory state only: a cheap read of what the hardware watcher last published.
     pub fn accessories_snapshot(&self) -> AccessoriesSnapshot {
-        self.hid_snapshot
-            .lock()
-            .expect("hid_snapshot mutex poisoned")
-            .clone()
+        self.hid_snapshot.get()
+    }
+
+    /// Blocks until the accessories snapshot is newer than version `seen`, then returns its version.
+    /// Pass 0 to get the current version at once. Lets a UI follow accessories without polling.
+    pub fn wait_for_accessories_change(&self, seen: u64) -> u64 {
+        self.hid_snapshot.wait_change(seen)
+    }
+
+    /// Lets the watcher recompute when its next timed job is due.
+    fn nudge_watcher(&self) {
+        let (lock, cvar) = &*self.watch;
+        if lock.lock().is_ok() {
+            cvar.notify_one();
+        }
     }
 
     pub fn snapshot(&self) -> AppSnapshot {
@@ -444,11 +608,7 @@ impl AeronCore {
         let preferences = guard.preferences.clone();
         drop(guard);
 
-        let accessories = self
-            .hid_snapshot
-            .lock()
-            .expect("hid_snapshot mutex poisoned")
-            .clone();
+        let accessories = self.hid_snapshot.get();
 
         AppSnapshot {
             platform,
@@ -593,6 +753,8 @@ impl AeronCore {
                 None
             };
         }
+        // A timer ends on the watcher thread, which sleeps until then.
+        self.nudge_watcher();
         Ok(self.snapshot())
     }
 
@@ -664,6 +826,7 @@ impl AeronCore {
                 cvar.notify_all();
             }
         }
+        self.hid_snapshot.bump();
         // Flush any pending debounced preferences to disk immediately
         let (lock, cvar) = &*self.prefs_saver;
         if let Ok(mut guard) = lock.lock() {
@@ -693,8 +856,7 @@ impl AeronCore {
         {
             let mut h = self.hid.lock().expect("hid mutex poisoned");
             f(&mut h);
-            let latest = h.snapshot();
-            *self.hid_snapshot.lock().expect("hid_snapshot mutex poisoned") = latest;
+            self.hid_snapshot.publish(h.snapshot());
         }
         self.snapshot()
     }
@@ -874,5 +1036,36 @@ fn save_preferences(prefs: &AppPreferences) {
             }
         }
         Err(err) => warn!("Failed serializing preferences: {err}"),
+    }
+}
+
+#[cfg(test)]
+mod accessories_cell_tests {
+    use super::*;
+
+    #[test]
+    fn version_moves_only_when_the_snapshot_changes() {
+        let cell = AccessoriesCell::new(hid_devices::default_accessories_snapshot());
+        assert_eq!(cell.wait_change(0), 1);
+        cell.publish(hid_devices::default_accessories_snapshot());
+        assert_eq!(cell.wait_change(0), 1);
+        let mut changed = hid_devices::default_accessories_snapshot();
+        changed.mx_master.connected = !changed.mx_master.connected;
+        cell.publish(changed);
+        assert_eq!(cell.wait_change(1), 2);
+    }
+
+    #[test]
+    fn a_waiter_wakes_on_publish() {
+        let cell = Arc::new(AccessoriesCell::new(hid_devices::default_accessories_snapshot()));
+        let waiter = {
+            let cell = Arc::clone(&cell);
+            thread::spawn(move || cell.wait_change(1))
+        };
+        thread::sleep(Duration::from_millis(50));
+        let mut changed = hid_devices::default_accessories_snapshot();
+        changed.mx_keyboard.connected = !changed.mx_keyboard.connected;
+        cell.publish(changed);
+        assert_eq!(waiter.join().unwrap(), 2);
     }
 }

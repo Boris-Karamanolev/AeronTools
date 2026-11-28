@@ -3,6 +3,7 @@
 //! Keychron 4K (receiver, USB cable, BLE), and Razer Chroma protocols across macOS, Linux, and Windows.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
@@ -58,7 +59,18 @@ pub struct HidManager {
     g_mouse_hosted: bool,
     /// Settings the Keychron mouse didn't take (it was dozing), retried on the next scan.
     keychron_pending_write: Option<(String, KeychronSettingsBlock)>,
+    /// The last scan found a device that only answers when asked: a wireless one behind a receiver
+    /// with no input session, whose sleep, wake and battery raise no OS event.
+    needs_recheck: bool,
+    /// Called when an input session changes what the snapshot shows, so it is published right away.
+    change_hook: Option<ChangeHook>,
 }
+
+pub type ChangeHook = Arc<dyn Fn() + Send + Sync>;
+
+/// How often the devices behind `needs_recheck` are asked again. Opening a settings page or a
+/// wake still rescans at once.
+const ACCESSORY_RECHECK: Duration = Duration::from_secs(60);
 
 impl Default for HidManager {
     fn default() -> Self {
@@ -137,6 +149,33 @@ impl HidManager {
             receiver_notifications: HashSet::new(),
             g_mouse_hosted: false,
             keychron_pending_write: None,
+            needs_recheck: false,
+            change_hook: None,
+        }
+    }
+
+    pub fn set_change_hook(&mut self, hook: ChangeHook) {
+        self.change_hook = Some(hook);
+    }
+
+    /// How long the watcher may wait before scanning again with no OS event, if it must at all.
+    pub fn recheck_interval(&self) -> Option<Duration> {
+        self.needs_recheck.then_some(ACCESSORY_RECHECK)
+    }
+
+    /// A dock with an Ethernet port is attached, so its link state is worth following.
+    pub fn has_dock_ethernet(&self) -> bool {
+        self.state.razer_dock.ports.ethernet_interface.is_some()
+            || self.state.satechi_hub.ports.ethernet_interface.is_some()
+    }
+
+    /// Re-reads the dock Ethernet link state after a network change, without rescanning devices.
+    pub fn refresh_link_state(&mut self) {
+        for layout in [&mut self.state.razer_dock.ports, &mut self.state.satechi_hub.ports] {
+            layout.ethernet_link_active = layout
+                .ethernet_interface
+                .as_deref()
+                .and_then(crate::net_link::link_active);
         }
     }
 
@@ -254,13 +293,7 @@ impl HidManager {
         }
     }
 
-    pub fn set_dock_layouts(&mut self, mut razer: DockLayout, mut satechi: DockLayout) {
-        for layout in [&mut razer, &mut satechi] {
-            layout.ethernet_link_active = layout
-                .ethernet_interface
-                .as_deref()
-                .and_then(crate::net_link::link_active);
-        }
+    pub fn set_dock_layouts(&mut self, razer: DockLayout, satechi: DockLayout) {
         self.state.razer_dock.ports = razer;
         self.state.razer_dock.connected =
             self.state.razer_dock.ports.is_present || self.razer_dock_path.is_some();
@@ -269,6 +302,7 @@ impl HidManager {
         }
         self.state.satechi_hub.connected = satechi.is_present;
         self.state.satechi_hub.ports = satechi;
+        self.refresh_link_state();
     }
 
     /// Creates the HID manager on the calling thread, or refuses to enumerate
@@ -323,6 +357,7 @@ impl HidManager {
             return;
         }
 
+        self.needs_recheck = false;
         self.mx_master_path = None;
         self.mx_keyboard_path = None;
         self.logitech_g_mouse_path = None;
@@ -455,6 +490,8 @@ impl HidManager {
         }
         self.keychron_links
             .retain(|path, _| seen_keychron_paths.contains(path));
+        // The receiver only says whether the mouse is linked when asked.
+        self.needs_recheck |= !seen_keychron_paths.is_empty();
         self.receiver_notifications
             .retain(|path| seen_logitech_paths.contains(path));
         self.state.razer_dock.connected =
@@ -477,6 +514,7 @@ impl HidManager {
             if let Ok(mut live) = session.runtime.lock() {
                 f(&mut live);
             }
+            session.wake();
         }
     }
 
@@ -487,6 +525,7 @@ impl HidManager {
         if let Ok(mut live) = session.runtime.lock() {
             write.queue_into(&mut live.pending);
         }
+        session.wake();
     }
 
     #[cfg(target_os = "macos")]
@@ -539,7 +578,9 @@ impl HidManager {
 
     #[cfg(target_os = "macos")]
     fn start_session(&mut self, path: String, interest: Interest) {
-        let Some(device) = self.open_path(&path) else {
+        // One handle only reads, so its thread can block until a report arrives. The other sends
+        // commands and reads their replies. Each handle gets its own copy of every report.
+        let (Some(device), Some(reports)) = (self.open_path(&path), self.open_path(&path)) else {
             return;
         };
         let runtime = DeviceRuntime {
@@ -577,7 +618,7 @@ impl HidManager {
             pending: Vec::new(),
         };
         self.sessions
-            .push(PathSession::spawn(path, interest, device, runtime));
+            .push(PathSession::spawn(path, interest, device, reports, runtime, self.change_hook.clone()));
     }
 
     fn open_path(&self, path: &str) -> Option<HidDevice> {
@@ -779,6 +820,8 @@ impl HidManager {
         let Some(dev) = self.open_path(path) else {
             return;
         };
+        // No input session hears this device's link changes or battery, so ask again later.
+        self.needs_recheck = true;
 
         let is_bolt = pid == hidpp::BOLT_RECEIVER_PRODUCT_ID;
         let is_unifying = pid == hidpp::UNIFYING_RECEIVER_PRODUCT_ID;
@@ -1628,6 +1671,7 @@ impl HidManager {
                         }
                         live.pending.push(DeviceWrite::MxDpi(clamped));
                     }
+                    session.wake();
                 }
                 accessory_store::save(&self.state, &self.stored);
                 return;
@@ -1671,6 +1715,7 @@ impl HidManager {
                             threshold: clamped,
                         });
                     }
+                    session.wake();
                 }
                 accessory_store::save(&self.state, &self.stored);
                 return;
@@ -1726,6 +1771,7 @@ impl HidManager {
                         mx.apply_options(opts);
                     }
                 }
+                session.wake();
             }
         }
         accessory_store::save(&self.state, &self.stored);
@@ -1857,6 +1903,7 @@ impl HidManager {
                         mouse.dirty = true;
                     }
                 }
+                session.wake();
             }
         }
         accessory_store::save(&self.state, &self.stored);
@@ -2009,6 +2056,7 @@ impl HidManager {
                         keyboard.dirty = true;
                     }
                 }
+                session.wake();
             }
         }
         accessory_store::save(&self.state, &self.stored);
