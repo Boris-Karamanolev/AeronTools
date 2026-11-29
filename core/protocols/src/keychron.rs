@@ -75,8 +75,11 @@ pub fn report_rate_code(hz: u16) -> Option<u8> {
     (0u8..=5).find(|&c| (125u16 << c) == hz)
 }
 
+/// The nearest DPI the mouse takes. Clamped before it's rounded to a step: rounding a value
+/// near `u16::MAX` up would overflow.
 pub fn clamp_dpi(dpi: u16) -> u16 {
-    let rounded = ((dpi as f64 / DPI_STEP as f64).round() as u16) * DPI_STEP;
+    let in_range = dpi.clamp(DPI_MIN, DPI_MAX);
+    let rounded = ((in_range as f64 / DPI_STEP as f64).round() as u16) * DPI_STEP;
     rounded.clamp(DPI_MIN, DPI_MAX)
 }
 
@@ -130,15 +133,25 @@ impl KeychronSettingsBlock {
         self.raw[7 - 4] = stage.min((self.stage_count() - 1) as u8);
     }
 
-    pub fn dpi(&self, stage: usize) -> u16 {
-        let offset = (8 - 4) + stage * 4;
-        u16::from_le_bytes([self.raw[offset], self.raw[offset + 1]])
+    /// Where a stage's DPI entry starts in `raw`. `None` for a stage the mouse doesn't have: the
+    /// active stage is a byte the mouse reports.
+    fn stage_offset(stage: usize) -> Option<usize> {
+        (stage < STAGE_COUNT).then(|| (8 - 4) + stage * 4)
     }
 
+    /// The DPI of a stage, or 0 for a stage the mouse doesn't have.
+    pub fn dpi(&self, stage: usize) -> u16 {
+        Self::stage_offset(stage)
+            .map_or(0, |offset| u16::from_le_bytes([self.raw[offset], self.raw[offset + 1]]))
+    }
+
+    /// Sets the DPI of a stage. A stage the mouse doesn't have is left alone.
     pub fn set_dpi(&mut self, stage: usize, dpi: u16) {
+        let Some(offset) = Self::stage_offset(stage) else {
+            return;
+        };
         let clamped = clamp_dpi(dpi);
         let bytes = clamped.to_le_bytes();
-        let offset = (8 - 4) + stage * 4;
         self.raw[offset..offset + 2].copy_from_slice(&bytes);
         self.raw[offset + 2..offset + 4].copy_from_slice(&bytes);
     }
@@ -189,6 +202,30 @@ impl KeychronSettingsBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dpi_is_clamped_to_the_range_and_rounded_to_a_step() {
+        assert_eq!(clamp_dpi(0), DPI_MIN);
+        assert_eq!(clamp_dpi(1624), 1600);
+        assert_eq!(clamp_dpi(1625), 1650);
+        assert_eq!(clamp_dpi(DPI_MAX), DPI_MAX);
+        // Rounding these up to a step doesn't fit in 16 bits.
+        assert_eq!(clamp_dpi(65_530), DPI_MAX);
+        assert_eq!(clamp_dpi(u16::MAX), DPI_MAX);
+    }
+
+    #[test]
+    fn a_stage_the_mouse_does_not_have_reads_as_zero_and_is_not_written() {
+        let mut block = KeychronSettingsBlock { raw: [0xAB; 52] };
+        let before = block.clone();
+        for stage in [STAGE_COUNT, 12, 255, usize::MAX] {
+            assert_eq!(block.dpi(stage), 0, "stage {stage}");
+            block.set_dpi(stage, 1600);
+            assert_eq!(block, before, "stage {stage}");
+        }
+        block.set_dpi(STAGE_COUNT - 1, 1600);
+        assert_eq!(block.dpi(STAGE_COUNT - 1), 1600);
+    }
 
     #[test]
     fn keychron_packet_checksum_and_rate_codes() {

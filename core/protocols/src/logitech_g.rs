@@ -160,15 +160,20 @@ pub fn read_memory_params(sector: u16, offset: usize) -> [u8; 4] {
     ]
 }
 
+/// Where to read a sector's 16-byte chunks from; the last one ends at the sector's end. The size
+/// comes from the device: a sector shorter than one chunk has none.
 pub fn sector_read_offsets(sector_size: usize) -> Vec<usize> {
-    let mut offsets: Vec<usize> = (0..sector_size.saturating_sub(16)).step_by(16).collect();
-    offsets.push(sector_size - 16);
+    let Some(last) = sector_size.checked_sub(16) else {
+        return Vec::new();
+    };
+    let mut offsets: Vec<usize> = (0..last).step_by(16).collect();
+    offsets.push(last);
     offsets
 }
 
 pub fn assemble_sector(chunks: &[Vec<u8>], sector_size: usize) -> Option<Vec<u8>> {
     let offsets = sector_read_offsets(sector_size);
-    if chunks.len() != offsets.len() || chunks.iter().any(|chunk| chunk.len() < 16) {
+    if offsets.is_empty() || chunks.len() != offsets.len() || chunks.iter().any(|chunk| chunk.len() < 16) {
         return None;
     }
     let mut sector = vec![0u8; sector_size];
@@ -189,8 +194,14 @@ pub fn write_memory_start_params(sector: u16, length: usize) -> [u8; 6] {
     ]
 }
 
+/// The binding that makes a button act as mouse button `button` (1 to 16, one per bit of the
+/// mask). Any other number gives a binding with no button.
 pub fn mouse_button_binding(button: usize) -> [u8; 4] {
-    let mask = 1u16 << (button.saturating_sub(1) as u16);
+    let mask = button
+        .checked_sub(1)
+        .and_then(|bit| u32::try_from(bit).ok())
+        .and_then(|bit| 1u16.checked_shl(bit))
+        .unwrap_or(0);
     [0x80, 0x01, (mask >> 8) as u8, (mask & 0xFF) as u8]
 }
 
@@ -255,12 +266,16 @@ pub fn patched_profile_sector(sector: &[u8], patch: &ProfilePatch) -> Option<Vec
         patched[offset + 3] = hi;
     }
     for (&button, binding) in &patch.button_bindings {
-        if button < 1 {
-            continue;
-        }
-        let offset = PROFILE_BUTTON_TABLE_OFFSET + (button - 1) * 4;
-        if offset + 4 <= patched.len() - 2 && patched[offset] == 0x80 {
-            patched[offset..offset + 4].copy_from_slice(binding);
+        // A button the sector has no entry for is skipped, however large its number.
+        let entry = button
+            .checked_sub(1)
+            .and_then(|index| index.checked_mul(4))
+            .and_then(|offset| offset.checked_add(PROFILE_BUTTON_TABLE_OFFSET))
+            .filter(|offset| offset.saturating_add(4) <= patched.len() - 2);
+        if let Some(offset) = entry {
+            if patched[offset] == 0x80 {
+                patched[offset..offset + 4].copy_from_slice(binding);
+            }
         }
     }
     if let Some(triggers) = patch.triggers {
@@ -281,6 +296,45 @@ pub fn patched_profile_sector(sector: &[u8], patch: &ProfilePatch) -> Option<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sector_shorter_than_one_chunk_has_nothing_to_read() {
+        for size in [0, 1, 15] {
+            assert!(sector_read_offsets(size).is_empty(), "size {size}");
+            assert_eq!(assemble_sector(&[], size), None);
+            assert_eq!(assemble_sector(&[vec![0; 16]], size), None);
+        }
+        assert_eq!(sector_read_offsets(16), [0]);
+        assert_eq!(sector_read_offsets(40), [0, 16, 24]);
+        assert_eq!(assemble_sector(&[vec![7; 16]], 16), Some(vec![7; 16]));
+    }
+
+    #[test]
+    fn button_numbers_outside_the_mask_bind_no_button() {
+        assert_eq!(mouse_button_binding(1), [0x80, 0x01, 0x00, 0x01]);
+        assert_eq!(mouse_button_binding(16), [0x80, 0x01, 0x80, 0x00]);
+        for button in [0, 17, 64, usize::MAX] {
+            assert_eq!(mouse_button_binding(button), [0x80, 0x01, 0x00, 0x00], "button {button}");
+            assert!(!button_pressed(button, 0xFFFF), "button {button}");
+        }
+    }
+
+    #[test]
+    fn a_binding_for_a_button_the_sector_has_no_entry_for_is_skipped() {
+        let mut sector = vec![0u8; 255];
+        sector[PROFILE_BUTTON_TABLE_OFFSET] = 0x80;
+        let crc = profile_crc(&sector[..253]);
+        sector[253..].copy_from_slice(&crc.to_be_bytes());
+
+        let mut patch = ProfilePatch::default();
+        for button in [0, 1, 60, usize::MAX / 2, usize::MAX] {
+            patch.button_bindings.insert(button, key_binding(0x04, 0));
+        }
+        let patched = patched_profile_sector(&sector, &patch).unwrap();
+        assert_eq!(patched[PROFILE_BUTTON_TABLE_OFFSET..PROFILE_BUTTON_TABLE_OFFSET + 4], key_binding(0x04, 0));
+        assert_eq!(patched[PROFILE_BUTTON_TABLE_OFFSET + 4..253], sector[PROFILE_BUTTON_TABLE_OFFSET + 4..253]);
+        assert!(has_valid_crc(&patched));
+    }
 
     #[test]
     fn crc_and_profile_patching_preserve_integrity() {
