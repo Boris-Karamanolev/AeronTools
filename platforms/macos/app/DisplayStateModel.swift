@@ -230,8 +230,8 @@ public final class DisplayStateModel {
     var audioSwitchTask: Task<Void, Never>?
     var keyboardRestoreTask: Task<Void, Never>?
     var connectTasks: [CGDirectDisplayID: Task<Void, Never>] = [:]
-    var lastMatchedBuiltinBrightness: Float?
-    var lastScheduleIsNight: Bool?
+    /// What brightness automation last applied; the engine decides from it whether to act again.
+    var automationMemory = CoreAutomationMemory(lastMatched: nil, lastWasNight: nil)
     var scheduleTask: Task<Void, Never>?
     // Native displays reporting brightness changes, and those polled where macOS offers no notification.
     var observedBrightnessIDs = Set<CGDirectDisplayID>()

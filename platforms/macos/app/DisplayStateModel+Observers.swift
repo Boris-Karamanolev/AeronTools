@@ -65,7 +65,6 @@ extension DisplayStateModel {
             for delay in [1, 2, 4] {
                 try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled else { return }
-                restoreIfRealExternalsGone()
                 refreshDisplays()
             }
         }
@@ -85,7 +84,6 @@ extension DisplayStateModel {
                 // Display events normally handle this; the slow check only backs up a missed unplug.
                 try? await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled else { return }
-                restoreIfRealExternalsGone()
                 refreshDisplays()
             }
         }
@@ -119,14 +117,7 @@ extension DisplayStateModel {
             scheduleSettleChecks()
         }
 
-        if let bID = builtinDisplayID, !isDisplayActive(bID) {
-            restoreIfRealExternalsGone()
-        } else if !added.isEmpty && autoTurnOffBuiltin {
-            refreshDisplays()
-            checkAutoTurnOff()
-            return
-        }
-        refreshDisplays()
+        refreshDisplays(externalAdded: !added.isEmpty)
     }
 
     /// Routes sound to a newly connected monitor when it's currently playing through the MacBook speakers.
@@ -147,18 +138,5 @@ extension DisplayStateModel {
                 guard !Task.isCancelled else { return }
             }
         }
-    }
-
-    // Unplugging the last external makes macOS add a placeholder display, so counting externals
-    // or watching removal events is unreliable. Instead: panel off + every known real external gone → turn on.
-    func restoreIfRealExternalsGone() {
-        guard !WirelessDisplayManager.shared.hasActiveVirtualDisplay,
-              let panelID = savedPanelID ?? builtinDisplayID,
-              !isDisplayActive(panelID),
-              !realExternalIDs.isEmpty,
-              !realExternalIDs.contains(where: { isDisplayActive($0) }) else { return }
-
-        dlog("All external displays disconnected; turning built-in display back on")
-        turnOnBuiltin()
     }
 }

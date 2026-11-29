@@ -37,18 +37,8 @@ nonisolated extension BrightnessAutomation {
     }
 }
 
+/// Local time as minutes after midnight, which the engine's brightness schedule uses.
 nonisolated enum BrightnessSchedule {
-    /// Whether `minuteOfDay` (0..<1440) falls in the night window, which may wrap past midnight.
-    static func isNight(minuteOfDay: Int, nightStart: Int, dayStart: Int) -> Bool {
-        if nightStart == dayStart {
-            return false
-        }
-        if nightStart < dayStart {
-            return minuteOfDay >= nightStart && minuteOfDay < dayStart
-        }
-        return minuteOfDay >= nightStart || minuteOfDay < dayStart
-    }
-
     static func minuteOfDay(_ date: Date, calendar: Calendar = .current) -> Int {
         let components = calendar.dateComponents([.hour, .minute], from: date)
         return (components.hour ?? 0) * 60 + (components.minute ?? 0)

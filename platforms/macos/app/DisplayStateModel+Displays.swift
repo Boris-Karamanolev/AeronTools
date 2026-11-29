@@ -8,8 +8,9 @@ import Observation
 extension DisplayStateModel {
     // MARK: - Refresh Display Hierarchy
 
-    /// Runs after every display event, so it only publishes when something actually changed.
-    public func refreshDisplays() {
+    /// Runs after every display event, so it only publishes when something actually changed. Then asks the engine
+    /// whether the built-in screen should go off or back on. `externalAdded` is set when the event added a monitor.
+    public func refreshDisplays(externalAdded: Bool = false) {
         guard !isTransitioning else { return }
 
         let screenMap = getScreenNames()
@@ -63,12 +64,10 @@ extension DisplayStateModel {
             realExternalIDs = Set(detected.map(\.id))
         }
 
-        // Covers launch with a monitor already attached, where no "display added" event arrives.
-        let newPhysicalExternalCount = detected.count
-        if autoTurnOffBuiltin && previousExternalCount == 0 && newPhysicalExternalCount > 0 && !isBuiltinTurnedOff {
-            checkAutoTurnOff()
-        }
-        previousExternalCount = newPhysicalExternalCount
+        // Also covers launch with a monitor already attached, where no "display added" event arrives.
+        let previousCount = previousExternalCount
+        previousExternalCount = detected.count
+        applyBuiltinPolicy(externalAdded: externalAdded, previousExternalCount: previousCount)
 
         updateBrightnessObservers()
         updateCaffeine()
@@ -135,26 +134,35 @@ extension DisplayStateModel {
             mutateDisplay(id) { $0.hasHardwareControl = isNative || hasDDC }
             applyGamma(for: id)
 
-            // Brightness: automation wins, then saved settings, then whatever the monitor reports.
-            if let level = automationBrightness() {
+            // The engine picks each level's source: automation, then the saved level, then the monitor's own.
+            switch displayInitialBrightness(automation: automationBrightness(), saved: saved?.brightness,
+                                            native: isNative, hasDdc: hasDDC) {
+            case .set(let level):
                 updateBrightness(for: id, level: level)
-            } else if let brightness = saved?.brightness, !isNative {
-                updateBrightness(for: id, level: brightness)
-            } else if hasDDC, !isNative, let reading = await engine.readDisplayValue(DDCVCP.brightness, from: engineID), reading.max > 0 {
-                guard !Task.isCancelled else { return }
-                mutateDisplay(id) { $0.brightness = Float(reading.current) / Float(reading.max) }
+            case .readFromMonitor:
+                if let reading = await engine.readDisplayValue(DDCVCP.brightness, from: engineID), reading.max > 0 {
+                    guard !Task.isCancelled else { return }
+                    mutateDisplay(id) { $0.brightness = Float(reading.current) / Float(reading.max) }
+                }
+            case .keep:
+                break
             }
 
             guard hasDDC, !Task.isCancelled else { return }
 
-            if let volume = saved?.volume {
-                updateVolume(for: id, level: volume)
+            switch displayInitialVolume(saved: saved?.volume, hasDdc: hasDDC) {
+            case .set(let level):
+                updateVolume(for: id, level: level)
                 if saved?.isMuted == true {
                     setMonitorMuted(true, for: id)
                 }
-            } else if let reading = await engine.readDisplayValue(DDCVCP.volume, from: engineID), reading.max > 0 {
-                guard !Task.isCancelled else { return }
-                mutateDisplay(id) { $0.volume = Float(reading.current) / Float(reading.max) }
+            case .readFromMonitor:
+                if let reading = await engine.readDisplayValue(DDCVCP.volume, from: engineID), reading.max > 0 {
+                    guard !Task.isCancelled else { return }
+                    mutateDisplay(id) { $0.volume = Float(reading.current) / Float(reading.max) }
+                }
+            case .keep:
+                break
             }
 
             await refreshInputSource(for: id)
@@ -180,6 +188,34 @@ extension DisplayStateModel {
         return id != 0 ? id : nil
     }
 
+    /// Asks the engine whether to turn the built-in screen off or back on, and does it.
+    func applyBuiltinPolicy(externalAdded: Bool, previousExternalCount: Int) {
+        let panelID = savedPanelID ?? builtinDisplayID
+        let observation = CoreScreenObservation(
+            builtinPresent: panelID != nil,
+            builtinOff: panelID.map { !isDisplayActive($0) } ?? false,
+            externalCount: UInt32(externalDisplays.count),
+            previousExternalCount: UInt32(previousExternalCount),
+            externalAdded: externalAdded,
+            knownExternalsRecorded: !realExternalIDs.isEmpty,
+            anyKnownExternalActive: realExternalIDs.contains { isDisplayActive($0) },
+            virtualDisplayActive: WirelessDisplayManager.shared.hasActiveVirtualDisplay,
+            transitioning: isTransitioning
+        )
+        switch displayBuiltinAction(observation: observation, autoTurnOff: autoTurnOffBuiltin) {
+        case .turnOn:
+            dlog("All external displays disconnected; turning built-in display back on")
+            turnOnBuiltin()
+        case .turnOff:
+            if let bID = builtinDisplayID {
+                turnOffBuiltinDisplay(displayID: bID)
+            }
+        case .keep:
+            break
+        }
+    }
+
+    /// Applies the auto-off setting right away, e.g. when it's switched on with a monitor already connected.
     public func checkAutoTurnOff() {
         guard autoTurnOffBuiltin, hasExternalDisplays, !isBuiltinTurnedOff, !isTransitioning, let bID = builtinDisplayID else {
             return
