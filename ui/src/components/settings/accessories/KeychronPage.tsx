@@ -1,9 +1,26 @@
 import { DPIControlRow, LabeledRow, MacSegmented, MacSelect, MacToggle, SettingsSection } from "../../SettingsPrimitives";
 import { GAMING_MOUSE_DPI_PRESETS, formatRateHz } from "../format";
-import type { SettingsPageProps } from "../pageProps";
+import type { SettingsActions, SettingsPageProps } from "../pageProps";
+
+type KeychronSettings = Parameters<SettingsActions["onKeychronUpdate"]>[0];
 
 /** Keychron M3 Mini 4K: DPI stages, report rate and sensor. */
 export function KeychronPage({ acc, onKeychronUpdate }: SettingsPageProps) {
+  const mouse = acc.keychronM3Mini;
+  const activeDpi = mouse.stageDpis[mouse.activeStage] ?? 1600;
+
+  // The mouse takes all of its settings in one write, so every change sends the full set.
+  const update = (patch: Partial<KeychronSettings>) =>
+    onKeychronUpdate({
+      activeStage: mouse.activeStage,
+      dpi: activeDpi,
+      reportRateHz: mouse.reportRateHz,
+      liftOffMm: mouse.liftOffMm,
+      motionSync: mouse.motionSync,
+      angleSnapping: mouse.angleSnapping,
+      ...patch,
+    });
+
   return (
     <>
       <SettingsSection
@@ -12,61 +29,35 @@ export function KeychronPage({ acc, onKeychronUpdate }: SettingsPageProps) {
       >
         <LabeledRow title="Active DPI Stage">
           <MacSegmented<number>
-            value={acc.keychronM3Mini.activeStage}
-            options={acc.keychronM3Mini.stageDpis.map((dpi, idx) => ({
+            value={mouse.activeStage}
+            options={mouse.stageDpis.map((dpi, idx) => ({
               value: idx,
               label: `S${idx + 1} · ${dpi}`,
             }))}
             onChange={(stage) =>
-              onKeychronUpdate({
-                activeStage: stage,
-                dpi: acc.keychronM3Mini.stageDpis[stage] ?? 1600,
-                reportRateHz: acc.keychronM3Mini.reportRateHz,
-                liftOffMm: acc.keychronM3Mini.liftOffMm,
-                motionSync: acc.keychronM3Mini.motionSync,
-                angleSnapping: acc.keychronM3Mini.angleSnapping,
-              })
+              update({ activeStage: stage, dpi: mouse.stageDpis[stage] ?? 1600 })
             }
           />
         </LabeledRow>
 
         <DPIControlRow
-          dpi={acc.keychronM3Mini.stageDpis[acc.keychronM3Mini.activeStage] ?? 1600}
+          dpi={activeDpi}
           presets={GAMING_MOUSE_DPI_PRESETS}
           min={100}
           max={26000}
-          onCommit={(dpi) =>
-            onKeychronUpdate({
-              activeStage: acc.keychronM3Mini.activeStage,
-              dpi,
-              reportRateHz: acc.keychronM3Mini.reportRateHz,
-              liftOffMm: acc.keychronM3Mini.liftOffMm,
-              motionSync: acc.keychronM3Mini.motionSync,
-              angleSnapping: acc.keychronM3Mini.angleSnapping,
-            })
-          }
+          onCommit={(dpi) => update({ dpi })}
         />
 
         <LabeledRow title="Report Rate">
           <MacSelect<number>
-            value={acc.keychronM3Mini.reportRateHz}
+            value={mouse.reportRateHz}
             options={[125, 250, 500, 1000, 2000, 4000]
-              .filter((hz) => hz <= acc.keychronM3Mini.maxReportRateHz)
+              .filter((hz) => hz <= mouse.maxReportRateHz)
               .map((hz) => ({
                 value: hz,
                 label: formatRateHz(hz),
               }))}
-            onChange={(reportRateHz) =>
-              onKeychronUpdate({
-                activeStage: acc.keychronM3Mini.activeStage,
-                dpi:
-                  acc.keychronM3Mini.stageDpis[acc.keychronM3Mini.activeStage] ?? 1600,
-                reportRateHz,
-                liftOffMm: acc.keychronM3Mini.liftOffMm,
-                motionSync: acc.keychronM3Mini.motionSync,
-                angleSnapping: acc.keychronM3Mini.angleSnapping,
-              })
-            }
+            onChange={(reportRateHz) => update({ reportRateHz })}
           />
         </LabeledRow>
       </SettingsSection>
@@ -74,58 +65,24 @@ export function KeychronPage({ acc, onKeychronUpdate }: SettingsPageProps) {
       <SettingsSection title="Sensor">
         <LabeledRow title="Lift-off distance">
           <MacSegmented<number>
-            value={acc.keychronM3Mini.liftOffMm}
+            value={mouse.liftOffMm}
             options={[
               { value: 1, label: "1 mm" },
               { value: 2, label: "2 mm" },
             ]}
-            onChange={(liftOffMm) =>
-              onKeychronUpdate({
-                activeStage: acc.keychronM3Mini.activeStage,
-                dpi:
-                  acc.keychronM3Mini.stageDpis[acc.keychronM3Mini.activeStage] ?? 1600,
-                reportRateHz: acc.keychronM3Mini.reportRateHz,
-                liftOffMm,
-                motionSync: acc.keychronM3Mini.motionSync,
-                angleSnapping: acc.keychronM3Mini.angleSnapping,
-              })
-            }
+            onChange={(liftOffMm) => update({ liftOffMm })}
           />
         </LabeledRow>
         <LabeledRow title="Motion sync">
-          <MacToggle
-            checked={acc.keychronM3Mini.motionSync}
-            onChange={(motionSync) =>
-              onKeychronUpdate({
-                activeStage: acc.keychronM3Mini.activeStage,
-                dpi:
-                  acc.keychronM3Mini.stageDpis[acc.keychronM3Mini.activeStage] ?? 1600,
-                reportRateHz: acc.keychronM3Mini.reportRateHz,
-                liftOffMm: acc.keychronM3Mini.liftOffMm,
-                motionSync,
-                angleSnapping: acc.keychronM3Mini.angleSnapping,
-              })
-            }
-          />
+          <MacToggle checked={mouse.motionSync} onChange={(motionSync) => update({ motionSync })} />
         </LabeledRow>
         <LabeledRow title="Angle snapping">
           <MacToggle
-            checked={acc.keychronM3Mini.angleSnapping}
-            onChange={(angleSnapping) =>
-              onKeychronUpdate({
-                activeStage: acc.keychronM3Mini.activeStage,
-                dpi:
-                  acc.keychronM3Mini.stageDpis[acc.keychronM3Mini.activeStage] ?? 1600,
-                reportRateHz: acc.keychronM3Mini.reportRateHz,
-                liftOffMm: acc.keychronM3Mini.liftOffMm,
-                motionSync: acc.keychronM3Mini.motionSync,
-                angleSnapping,
-              })
-            }
+            checked={mouse.angleSnapping}
+            onChange={(angleSnapping) => update({ angleSnapping })}
           />
         </LabeledRow>
       </SettingsSection>
-
     </>
   );
 }
