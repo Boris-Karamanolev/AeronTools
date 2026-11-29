@@ -5,7 +5,7 @@ import SwiftUI
 extension AccessoriesSettingsTabView {
     var gKeyboardSettings: some View {
         Group {
-            if let keyboard = engine.snapshot?.accessories.logitechGKeyboard {
+            if let keyboard = engine.accessories?.logitechGKeyboard {
                 SettingsSection(title: "Lighting", footer: "Quit G HUB so it doesn't overwrite onboard effects.") {
                     if !keyboard.supportedEffects.isEmpty {
                         Picker("Effect", selection: Binding(

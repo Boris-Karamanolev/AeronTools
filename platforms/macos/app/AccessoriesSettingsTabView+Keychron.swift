@@ -5,7 +5,7 @@ import SwiftUI
 extension AccessoriesSettingsTabView {
     var keychronSettings: some View {
         Group {
-            if let mouse = engine.snapshot?.accessories.keychronM3Mini {
+            if let mouse = engine.accessories?.keychronM3Mini {
                 let overBluetooth = mouse.connection == .bluetoothLe
                 if overBluetooth {
                     SettingsSection(title: "Connection", footer: "The 2.4 GHz receiver is required to change settings. Battery still updates over Bluetooth.") {

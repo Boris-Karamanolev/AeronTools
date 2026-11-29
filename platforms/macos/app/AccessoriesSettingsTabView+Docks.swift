@@ -5,7 +5,7 @@ import SwiftUI
 extension AccessoriesSettingsTabView {
     var razerSettings: some View {
         Group {
-            if let dock = engine.snapshot?.accessories.razerDock {
+            if let dock = engine.accessories?.razerDock {
                 SettingsSection(title: "Ports", footer: "Thunderbolt devices take the first free Thunderbolt port, since macOS doesn't tell which one they're in.") {
                     CoreDockPortsDiagram(layout: dock.ports, showsEthernetSlot: true)
                 }
@@ -111,7 +111,7 @@ extension AccessoriesSettingsTabView {
 
     var satechiSettings: some View {
         Group {
-            if let hub = engine.snapshot?.accessories.satechiHub {
+            if let hub = engine.accessories?.satechiHub {
                 SettingsSection(title: "Ports", footer: "Thunderbolt devices take the first free Thunderbolt port, since macOS doesn't tell which one they're in.") {
                     CoreDockPortsDiagram(layout: hub.ports, showsEthernetSlot: false)
                 }
