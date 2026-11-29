@@ -29,6 +29,8 @@ pub(crate) struct WatchWake {
     network_changed: bool,
     /// An input session changed what the accessories snapshot shows.
     republish: bool,
+    /// A timed job changed, so the next due time has to be worked out again.
+    recompute: bool,
     replies: Vec<mpsc::Sender<()>>,
     pub(crate) shutdown: bool,
 }
@@ -85,6 +87,7 @@ pub(crate) fn start(
             devices_changed: false,
             network_changed: false,
             republish: false,
+            recompute: false,
             replies: Vec::new(),
             shutdown: false,
         }),
@@ -178,7 +181,12 @@ pub(crate) fn start(
                         break;
                     };
                     let pending = |g: &WatchWake| {
-                        g.force_hid || g.shutdown || g.devices_changed || g.network_changed || g.republish
+                        g.force_hid
+                            || g.shutdown
+                            || g.devices_changed
+                            || g.network_changed
+                            || g.republish
+                            || g.recompute
                     };
                     let guard = if pending(&guard) {
                         guard
@@ -220,6 +228,7 @@ pub(crate) fn start(
                         std::mem::take(&mut guard.republish),
                         std::mem::take(&mut guard.replies),
                     );
+                    guard.recompute = false;
                     drop(guard);
                     taken
                 };
@@ -304,7 +313,8 @@ impl AeronCore {
     /// Lets the watcher recompute when its next timed job is due.
     pub(crate) fn nudge_watcher(&self) {
         let (lock, cvar) = &*self.watch;
-        if lock.lock().is_ok() {
+        if let Ok(mut guard) = lock.lock() {
+            guard.recompute = true;
             cvar.notify_one();
         }
     }
