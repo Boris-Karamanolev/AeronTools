@@ -7,34 +7,15 @@ struct WirelessDisplayCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .center, spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(wireless.isStreaming ? Color.green.opacity(0.18) : Color.accentColor.opacity(0.15))
-                        .frame(width: 30, height: 30)
-                    Image(systemName: "tv.and.mediabox")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(wireless.isStreaming ? Color.green : Color.accentColor)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Wireless Display")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(wireless.isStreaming ? Color.green : Color.secondary)
-                            .frame(width: 5, height: 5)
-                        Text(statusSubtitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer()
-
+            CardHeader(
+                systemImage: "tv.and.mediabox",
+                title: "Wireless Display",
+                status: statusSubtitle,
+                tint: wireless.isStreaming ? .green : .accentColor,
+                dotColor: wireless.isStreaming ? .green : .secondary,
+                plateOpacity: wireless.isStreaming ? 0.18 : 0.15,
+                dotSpacing: 5
+            ) {
                 Button(wireless.isStreaming ? "Stop" : "Start") {
                     wireless.toggleSession()
                 }
@@ -91,15 +72,7 @@ struct WirelessDisplayCardView: View {
                 .font(.system(size: 11))
             }
         }
-        .padding(11)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .quaternaryLabelColor).opacity(0.15))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                )
-        )
+        .cardStyle()
     }
 
     private var statusSubtitle: String {

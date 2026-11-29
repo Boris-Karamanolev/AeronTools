@@ -93,15 +93,7 @@ struct ExternalDisplayCard: View {
                     .frame(width: 36, alignment: .trailing)
             }
         }
-        .padding(11)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .quaternaryLabelColor).opacity(0.15))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                )
-        )
+        .cardStyle()
     }
 }
 
@@ -201,14 +193,6 @@ struct MacBookDisplayCard: View {
             .font(.system(size: 12, weight: .medium))
             .disabled(!model.canTurnOffBuiltin && !model.isBuiltinTurnedOff)
         }
-        .padding(11)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .quaternaryLabelColor).opacity(0.15))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                )
-        )
+        .cardStyle()
     }
 }
