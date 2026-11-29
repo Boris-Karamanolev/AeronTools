@@ -1,12 +1,11 @@
 //! Preferences on disk: loading and saving the file, and the debounced background saver a running
 //! engine writes through.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use aeron_protocols::models::AppPreferences;
-use tracing::warn;
 
+use crate::disk;
 use crate::saver::DebouncedSaver;
 
 /// Starts the debounced background preferences writer, so dragging monitor sliders does no disk
@@ -28,15 +27,10 @@ pub fn load_preferences() -> AppPreferences {
     load_from(preferences_path().as_deref())
 }
 
-/// The preferences saved in `path`, or the defaults.
+/// The preferences saved in `path`, or the defaults. A file that can't be parsed is moved aside
+/// (`preferences.json.corrupt`) rather than left for the next save to replace.
 pub(crate) fn load_from(path: Option<&Path>) -> AppPreferences {
-    let Some(path) = path else {
-        return AppPreferences::default();
-    };
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    path.and_then(|path| disk::read_json(path, "preferences")).unwrap_or_default()
 }
 
 /// Writes the preferences file at once. A running engine keeps its own copy, so an app with an
@@ -45,19 +39,9 @@ pub fn save_preferences(prefs: &AppPreferences) {
     save_to(preferences_path().as_deref(), prefs);
 }
 
+/// Replaces the file in one step, so a crash mid-save leaves the old preferences, not half a file.
 fn save_to(path: Option<&Path>, prefs: &AppPreferences) {
-    let Some(path) = path else {
-        return;
-    };
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    match serde_json::to_string_pretty(prefs) {
-        Ok(json) => {
-            if let Err(err) = fs::write(path, json) {
-                warn!("Failed saving preferences to {}: {err}", path.display());
-            }
-        }
-        Err(err) => warn!("Failed serializing preferences: {err}"),
+    if let Some(path) = path {
+        disk::write_json(path, prefs, "preferences");
     }
 }

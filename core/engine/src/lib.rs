@@ -11,6 +11,7 @@ mod ddc_queue;
 mod display_list;
 pub mod display_policy;
 mod device_events;
+mod disk;
 pub mod hid_devices;
 mod net_link;
 mod accessory_store;

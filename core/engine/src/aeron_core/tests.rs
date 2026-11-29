@@ -1,8 +1,6 @@
 //! End-to-end tests of `AeronCore` over a fake backend: the real watcher, preferences saver and
 //! DDC/CI write queue, with no HID devices, no power assertion and no monitors.
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
@@ -15,6 +13,7 @@ use aeron_protocols::models::{
 
 use super::{now_ms, AeronCore};
 use crate::ddc_queue::{DdcWriteQueue, Spacing};
+use crate::disk::{self, testing::TempDir};
 use crate::display_list::common_input_sources;
 use crate::preferences;
 use crate::saver::DEBOUNCE;
@@ -126,33 +125,6 @@ impl DdcReader for FakeReader {
     }
 }
 
-/// A directory of its own under the system's temporary one, removed when dropped.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let name = format!(
-            "aeron-engine-test-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).expect("temporary directory");
-        Self(dir)
-    }
-
-    fn preferences_file(&self) -> PathBuf {
-        self.0.join("preferences.json")
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// An engine over the fake backend, with what it asked the backend for. It keeps its preferences
 /// in a temporary directory and stops its threads when dropped.
 struct TestEngine {
@@ -169,7 +141,7 @@ impl TestEngine {
     fn in_dir(dir: TempDir) -> Self {
         let (asked_tx, asked) = mpsc::channel();
         let backend = Box::new(FakeBackend::new(asked_tx));
-        let core = AeronCore::for_tests(backend, dir.preferences_file());
+        let core = AeronCore::for_tests(backend, dir.file("preferences.json"));
         Self { core, asked, dir }
     }
 
@@ -185,7 +157,7 @@ impl TestEngine {
     }
 
     fn saved_preferences(&self) -> AppPreferences {
-        preferences::load_from(Some(&self.dir.preferences_file()))
+        preferences::load_from(Some(&self.dir.file("preferences.json")))
     }
 }
 
@@ -226,7 +198,7 @@ fn a_timed_keep_awake_ends_on_time_with_no_other_timed_job() {
 fn preferences_round_trip_through_the_engine_and_its_file() {
     let engine = TestEngine::new();
     assert_eq!(engine.core.preferences(), AppPreferences::default());
-    assert!(!engine.dir.preferences_file().exists());
+    assert!(!engine.dir.file("preferences.json").exists());
 
     let mut prefs = AppPreferences {
         low_battery_threshold: 37,
@@ -322,7 +294,7 @@ fn a_debounced_save_writes_the_preferences_as_they_are_when_it_runs() {
     engine.core.inner.lock().unwrap().preferences.low_battery_threshold = 33;
 
     let waited = Instant::now();
-    while !engine.dir.preferences_file().exists() {
+    while !engine.dir.file("preferences.json").exists() {
         assert!(waited.elapsed() < SOON, "the debounced save never ran");
         thread::sleep(Duration::from_millis(20));
     }
@@ -350,4 +322,24 @@ fn levels_set_from_two_threads_are_all_in_the_saved_preferences() {
     let engine = engine.restarted();
     let saved = engine.saved_preferences().monitor_settings["fake-monitor"].clone();
     assert_eq!((saved.brightness, saved.volume), (Some(1.0), Some(1.0)));
+}
+
+#[test]
+fn corrupt_preferences_are_moved_aside_instead_of_being_overwritten() {
+    let dir = TempDir::new();
+    let garbage = br#"{"lowBatteryThreshold": 3"#;
+    std::fs::write(dir.file("preferences.json"), garbage).unwrap();
+
+    // The engine starts on the defaults, and the file is kept under another name.
+    let engine = TestEngine::in_dir(dir);
+    assert_eq!(engine.core.preferences(), AppPreferences::default());
+    assert_eq!(engine.dir.file_names(), ["preferences.json.corrupt"]);
+
+    // The next save doesn't touch it, and leaves no temporary file behind.
+    let prefs = AppPreferences { low_battery_threshold: 44, ..AppPreferences::default() };
+    engine.core.update_preferences(prefs.clone());
+    assert_eq!(engine.saved_preferences(), prefs);
+    assert_eq!(engine.dir.file_names(), ["preferences.json", "preferences.json.corrupt"]);
+    let kept = disk::corrupt_path(&engine.dir.file("preferences.json"));
+    assert_eq!(std::fs::read(kept).unwrap(), garbage);
 }
