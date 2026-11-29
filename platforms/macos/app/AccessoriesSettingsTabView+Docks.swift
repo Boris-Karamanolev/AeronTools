@@ -10,15 +10,12 @@ extension AccessoriesSettingsTabView {
                     CoreDockPortsDiagram(layout: dock.ports, showsEthernetSlot: true)
                 }
                 SettingsSection(title: "Lighting", footer: "Saved on the dock, so it keeps its Chroma underglow without the app.") {
-                    if let lighting = dock.lighting {
-                        Picker("Effect", selection: Binding(
-                            get: { lighting.mode ?? .off },
-                            set: { mode in
-                                var next = lighting
-                                next.mode = mode
-                                setRazer(lighting: next)
-                            }
-                        )) {
+                    if let lighting = pending(AccessorySettings.razerLighting) {
+                        Picker("Effect", selection: engineBinding(
+                            AccessorySettings.razerLighting,
+                            get: { $0.mode ?? .off },
+                            default: lighting.mode ?? .off
+                        ) { $0.mode = $1 }) {
                             Text("Off").tag(CoreRazerMode.off)
                             Text("Static").tag(CoreRazerMode.staticColor)
                             Text("Breathing").tag(CoreRazerMode.breathing)
@@ -26,36 +23,26 @@ extension AccessoriesSettingsTabView {
                             Text("Wave").tag(CoreRazerMode.wave)
                         }
                         if lighting.mode == .staticColor {
-                            razerColorPicker("Color", lighting: lighting, primary: true)
+                            razerColorPicker("Color", \.primary)
                         }
                         if lighting.mode == .breathing {
-                            Picker("Colors", selection: Binding(
-                                get: { lighting.breathing },
-                                set: { style in
-                                    var next = lighting
-                                    next.breathing = style
-                                    setRazer(lighting: next)
-                                }
+                            Picker("Colors", selection: engineBinding(
+                                AccessorySettings.razerLighting, keyPath: \.breathing, default: lighting.breathing
                             )) {
                                 Text("Single").tag(CoreBreathingStyle.single)
                                 Text("Dual").tag(CoreBreathingStyle.dual)
                                 Text("Random").tag(CoreBreathingStyle.random)
                             }
                             if lighting.breathing != .random {
-                                razerColorPicker(lighting.breathing == .dual ? "First Color" : "Color", lighting: lighting, primary: true)
+                                razerColorPicker(lighting.breathing == .dual ? "First Color" : "Color", \.primary)
                             }
                             if lighting.breathing == .dual {
-                                razerColorPicker("Second Color", lighting: lighting, primary: false)
+                                razerColorPicker("Second Color", \.secondary)
                             }
                         }
                         if lighting.mode == .wave {
-                            Picker("Direction", selection: Binding(
-                                get: { lighting.waveDirection },
-                                set: { direction in
-                                    var next = lighting
-                                    next.waveDirection = direction
-                                    setRazer(lighting: next)
-                                }
+                            Picker("Direction", selection: engineBinding(
+                                AccessorySettings.razerLighting, keyPath: \.waveDirection, default: lighting.waveDirection
                             )) {
                                 Text("Left → Right").tag(CoreWaveDirection.leftToRight)
                                 Text("Right → Left").tag(CoreWaveDirection.rightToLeft)
@@ -69,7 +56,8 @@ extension AccessoriesSettingsTabView {
                                 lowestLabel: "Off",
                                 commitsWhileDragging: true
                             ) { percent in
-                                setRazer(brightness: razerRaw(percent), lighting: nil)
+                                // Brightness is sent on its own, without the lighting group.
+                                Task { await engine.setRazerDockLighting(brightness: razerRaw(percent), lighting: nil) }
                             }
                         }
                     } else {
@@ -90,23 +78,14 @@ extension AccessoriesSettingsTabView {
         }
     }
 
-    func razerColorPicker(_ title: String, lighting: CoreRazerLighting, primary: Bool) -> some View {
-        ColorPicker(title, selection: Binding(
-            get: { Color(razer: primary ? lighting.primary : lighting.secondary) },
-            set: { color in
-                var next = lighting
-                if primary {
-                    next.primary = color.razerRgb
-                } else {
-                    next.secondary = color.razerRgb
-                }
-                setRazer(lighting: next)
-            }
-        ), supportsOpacity: false)
-    }
-
-    func setRazer(brightness: UInt8? = nil, lighting: CoreRazerLighting? = nil) {
-        Task { await engine.setRazerDockLighting(brightness: brightness, lighting: lighting) }
+    func razerColorPicker(_ title: String, _ keyPath: WritableKeyPath<CoreRazerLighting, CoreRazerRgb>) -> some View {
+        ColorPicker(title, selection: engineBinding(
+            AccessorySettings.razerLighting,
+            get: { (lighting: CoreRazerLighting) in Color(razer: lighting[keyPath: keyPath]) },
+            default: Color.white
+        ) { (lighting: inout CoreRazerLighting, color: Color) in
+            lighting[keyPath: keyPath] = color.razerRgb
+        }, supportsOpacity: false)
     }
 
     var satechiSettings: some View {

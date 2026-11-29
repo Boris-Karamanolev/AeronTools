@@ -7,7 +7,9 @@ extension AccessoriesSettingsTabView {
 
     var mxMasterSettings: some View {
         Group {
-            if let mx {
+            if let mx,
+               let options = pending(AccessorySettings.mxMasterOptions),
+               let smartShift = pending(AccessorySettings.mxSmartShift) {
                 SettingsSection(title: "Performance", footer: "SmartShift switches the wheel to free-spin when you flick it.") {
                     DPIControl(
                         dpi: Int(mx.dpi),
@@ -17,20 +19,21 @@ extension AccessoriesSettingsTabView {
                         let snapped = snapDpi(dpi, min: Int(mx.minDpi), max: Int(mx.maxDpi), step: Int(mx.dpiStep))
                         Task { await engine.setMxMasterDpi(UInt16(snapped)) }
                     }
-                    Picker("Wheel Mode", selection: Binding(
-                        get: { mx.wheelMode },
-                        set: { mode in Task { await engine.setMxMasterSmartShift(wheelMode: mode, smartShiftEnabled: mx.smartShiftEnabled, threshold: mx.smartShiftThreshold) } }
+                    Picker("Wheel Mode", selection: engineBinding(
+                        AccessorySettings.mxSmartShift, keyPath: \.wheelMode, default: smartShift.wheelMode
                     )) {
                         Text("Ratchet").tag(CoreWheelMode.ratchet)
                         Text("Free-spin").tag(CoreWheelMode.freeSpin)
                     }
-                    Toggle("SmartShift", isOn: Binding(
-                        get: { mx.smartShiftEnabled },
-                        set: { enabled in Task { await engine.setMxMasterSmartShift(wheelMode: mx.wheelMode, smartShiftEnabled: enabled, threshold: mx.smartShiftThreshold) } }
+                    Toggle("SmartShift", isOn: engineBinding(
+                        AccessorySettings.mxSmartShift, keyPath: \.enabled, default: smartShift.enabled
                     ))
-                    if mx.smartShiftEnabled && mx.wheelMode == .ratchet {
-                        LevelSlider(title: "SmartShift Sensitivity", value: Int(mx.smartShiftThreshold), range: 1...50) { value in
-                            Task { await engine.setMxMasterSmartShift(wheelMode: mx.wheelMode, smartShiftEnabled: true, threshold: UInt8(value)) }
+                    if smartShift.enabled && smartShift.wheelMode == .ratchet {
+                        LevelSlider(title: "SmartShift Sensitivity", value: Int(smartShift.threshold), range: 1...50) { value in
+                            edit(AccessorySettings.mxSmartShift) {
+                                $0.enabled = true
+                                $0.threshold = UInt8(value)
+                            }
                         }
                     }
                 }
@@ -40,9 +43,8 @@ extension AccessoriesSettingsTabView {
                     ValueSlider(title: "Scroll Speed", value: mxSpeed, range: 0.5...3.0, step: 0.25, format: { String(format: "%.2f×", $0) })
                 }
                 SettingsSection(title: "Thumbwheel") {
-                    Picker("Action", selection: Binding(
-                        get: { mx.options.thumbwheelAction },
-                        set: { action in updateMx { $0.thumbwheelAction = action } }
+                    Picker("Action", selection: engineBinding(
+                        AccessorySettings.mxMasterOptions, keyPath: \.thumbwheelAction, default: options.thumbwheelAction
                     )) {
                         Text("Horizontal Scroll").tag(CoreThumbwheelAction.horizontalScroll)
                         Text("Display Brightness").tag(CoreThumbwheelAction.displayBrightness)
@@ -54,20 +56,20 @@ extension AccessoriesSettingsTabView {
                     Toggle("Invert direction", isOn: mxBinding(\.invertThumbwheel))
                 }
                 SettingsSection(title: "Buttons", footer: "System Default keeps the button's normal behavior.") {
-                    buttonPicker("Middle", mx.options.middleButtonAction) { action in updateMx { $0.middleButtonAction = action } }
-                    buttonPicker("Back", mx.options.backButtonAction) { action in updateMx { $0.backButtonAction = action } }
-                    buttonPicker("Forward", mx.options.forwardButtonAction) { action in updateMx { $0.forwardButtonAction = action } }
-                    buttonPicker("Gesture", mx.options.gestureButtonAction) { action in updateMx { $0.gestureButtonAction = action } }
-                    buttonPicker("Mode Shift", mx.options.modeShiftButtonAction) { action in updateMx { $0.modeShiftButtonAction = action } }
-                    buttonPicker("Haptic Panel", mx.options.hapticPanelButtonAction) { action in updateMx { $0.hapticPanelButtonAction = action } }
+                    mxButtonPicker("Middle", \.middleButtonAction)
+                    mxButtonPicker("Back", \.backButtonAction)
+                    mxButtonPicker("Forward", \.forwardButtonAction)
+                    mxButtonPicker("Gesture", \.gestureButtonAction)
+                    mxButtonPicker("Mode Shift", \.modeShiftButtonAction)
+                    mxButtonPicker("Haptic Panel", \.hapticPanelButtonAction)
                 }
                 SettingsSection(title: "Gestures") {
                     Toggle("Hold-and-drag gestures", isOn: mxBinding(\.gesturesEnabled))
-                    if mx.options.gesturesEnabled {
-                        buttonPicker("Up", mx.options.gestureUpAction) { action in updateMx { $0.gestureUpAction = action } }
-                        buttonPicker("Down", mx.options.gestureDownAction) { action in updateMx { $0.gestureDownAction = action } }
-                        buttonPicker("Left", mx.options.gestureLeftAction) { action in updateMx { $0.gestureLeftAction = action } }
-                        buttonPicker("Right", mx.options.gestureRightAction) { action in updateMx { $0.gestureRightAction = action } }
+                    if options.gesturesEnabled {
+                        mxButtonPicker("Up", \.gestureUpAction)
+                        mxButtonPicker("Down", \.gestureDownAction)
+                        mxButtonPicker("Left", \.gestureLeftAction)
+                        mxButtonPicker("Right", \.gestureRightAction)
                     }
                 }
                 SettingsSection(
@@ -81,22 +83,18 @@ extension AccessoriesSettingsTabView {
     }
 
     var mxSpeed: Binding<Double> {
-        Binding(
-            get: { mx?.options.scrollSpeedMultiplier ?? 1 },
-            set: { value in updateMx { $0.scrollSpeedMultiplier = value } }
-        )
+        engineBinding(AccessorySettings.mxMasterOptions, keyPath: \.scrollSpeedMultiplier, default: 1)
     }
 
     func mxBinding(_ keyPath: WritableKeyPath<CoreMxMasterOptions, Bool>) -> Binding<Bool> {
-        Binding(
-            get: { mx?.options[keyPath: keyPath] ?? false },
-            set: { value in updateMx { $0[keyPath: keyPath] = value } }
-        )
+        engineBinding(AccessorySettings.mxMasterOptions, keyPath: keyPath, default: false)
     }
 
-    func updateMx(_ change: @escaping (inout CoreMxMasterOptions) -> Void) {
-        guard var options = mx?.options else { return }
-        change(&options)
-        Task { await engine.setMxMasterOptions(options) }
+    func mxButtonPicker(_ title: String, _ keyPath: WritableKeyPath<CoreMxMasterOptions, CoreButtonAction>) -> some View {
+        ActionPicker(
+            title: title,
+            selection: engineBinding(AccessorySettings.mxMasterOptions, keyPath: keyPath, default: .systemDefault),
+            actions: CoreButtonAction.allCases
+        )
     }
 }

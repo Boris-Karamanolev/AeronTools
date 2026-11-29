@@ -7,51 +7,47 @@ extension AccessoriesSettingsTabView {
         Group {
             if let keyboard = engine.accessories?.mxKeyboard {
                 // Until the keyboard reports its backlight, the fields are placeholders.
-                if keyboard.backlightAvailable {
+                if keyboard.backlightAvailable, let backlight = pending(AccessorySettings.mxKeyboardBacklight) {
                 SettingsSection(title: "Backlight", footer: "Battery saving turns the backlight off below 10% battery. The keyboard's own backlight keys still work.") {
-                    Toggle("Backlight", isOn: Binding(
-                        get: { keyboard.backlightEnabled },
-                        set: { enabled in setKeyboard(keyboard, enabled: enabled) }
+                    Toggle("Backlight", isOn: engineBinding(
+                        AccessorySettings.mxKeyboardBacklight, keyPath: \.enabled, default: backlight.enabled
                     ))
                     if keyboard.supportedEffects.count > 1 {
-                        Picker("Effect", selection: Binding(
-                            get: { keyboard.backlightEffect },
-                            set: { effect in setKeyboard(keyboard, effect: effect) }
+                        Picker("Effect", selection: engineBinding(
+                            AccessorySettings.mxKeyboardBacklight, keyPath: \.effect, default: backlight.effect
                         )) {
                             ForEach(keyboard.supportedEffects, id: \.self) { effect in
                                 Text(effect.title).tag(effect)
                             }
                         }
-                        .disabled(!keyboard.backlightEnabled)
+                        .disabled(!backlight.enabled)
                     }
-                    Toggle("Automatic brightness", isOn: Binding(
-                        get: { keyboard.automaticBrightness },
-                        set: { auto in setKeyboard(keyboard, automatic: auto) }
+                    Toggle("Automatic brightness", isOn: engineBinding(
+                        AccessorySettings.mxKeyboardBacklight, keyPath: \.automatic, default: backlight.automatic
                     ))
-                    .disabled(!keyboard.backlightEnabled)
-                    if !keyboard.automaticBrightness {
-                        LevelSlider(title: "Brightness", value: Int(keyboard.backlightLevel), range: 1...7, commitsWhileDragging: true) { level in
-                            setKeyboard(keyboard, level: UInt8(level))
+                    .disabled(!backlight.enabled)
+                    if !backlight.automatic {
+                        LevelSlider(title: "Brightness", value: Int(backlight.level), range: 1...7, commitsWhileDragging: true) { level in
+                            edit(AccessorySettings.mxKeyboardBacklight) { $0.level = UInt8(level) }
                         }
-                        .disabled(!keyboard.backlightEnabled)
+                        .disabled(!backlight.enabled)
                     }
-                    Picker("Turn off after", selection: Binding(
-                        get: { keyboard.durationSeconds },
-                        set: { seconds in setKeyboard(keyboard, durationSeconds: seconds) }
+                    Picker("Turn off after", selection: engineBinding(
+                        AccessorySettings.mxKeyboardBacklight, keyPath: \.durationSeconds, default: backlight.durationSeconds
                     )) {
-                        ForEach(backlightDurations(including: keyboard.durationSeconds), id: \.self) { seconds in
+                        ForEach(backlightDurations(including: backlight.durationSeconds), id: \.self) { seconds in
                             Text(formatDuration(seconds)).tag(seconds)
                         }
                     }
-                    .disabled(!keyboard.backlightEnabled)
-                    Toggle("Battery saving", isOn: Binding(
-                        get: { keyboard.batterySaving },
-                        set: { saving in setKeyboard(keyboard, batterySaving: saving) }
+                    .disabled(!backlight.enabled)
+                    Toggle("Battery saving", isOn: engineBinding(
+                        AccessorySettings.mxKeyboardBacklight, keyPath: \.batterySaving, default: backlight.batterySaving
                     ))
-                    .disabled(!keyboard.backlightEnabled)
+                    .disabled(!backlight.enabled)
                 }
                 }
                 SettingsSection(title: "Keys", footer: "When on, press Fn for the media functions printed on the keys.") {
+                    // One value, sent on its own: there are no sibling fields to keep in step.
                     Toggle("Use F1–F12 as standard function keys", isOn: Binding(
                         get: { keyboard.fnInversion ?? false },
                         set: { standard in Task { await engine.setMxKeyboardFnInversion(standardFn: standard) } }
@@ -108,27 +104,6 @@ extension AccessoriesSettingsTabView {
         case 0x0002: return "speaker.wave.1"     // Volume down
         case 0x0001: return "speaker.wave.3"     // Volume up
         default: return nil
-        }
-    }
-
-    func setKeyboard(
-        _ keyboard: CoreMxKeyboardState,
-        enabled: Bool? = nil,
-        automatic: Bool? = nil,
-        batterySaving: Bool? = nil,
-        level: UInt8? = nil,
-        durationSeconds: UInt16? = nil,
-        effect: CoreBacklightEffect? = nil
-    ) {
-        Task {
-            await engine.setMxKeyboardBacklight(
-                enabled: enabled ?? keyboard.backlightEnabled,
-                autoBrightness: automatic ?? keyboard.automaticBrightness,
-                batterySaving: batterySaving ?? keyboard.batterySaving,
-                level: level ?? keyboard.backlightLevel,
-                durationSeconds: durationSeconds ?? keyboard.durationSeconds,
-                effect: effect ?? keyboard.backlightEffect
-            )
         }
     }
 }
