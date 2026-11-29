@@ -165,7 +165,7 @@ fn post_key(code: u16, command: bool, shift: bool, control: bool, option: bool) 
     if option {
         flags |= MASK_OPTION;
     }
-    if matches!(code, 0x7B | 0x7C | 0x7D | 0x7E) {
+    if matches!(code, 0x7B..=0x7E) {
         flags |= MASK_SECONDARY_FN | MASK_NUMERIC_PAD;
     }
     unsafe {

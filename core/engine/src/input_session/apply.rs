@@ -311,10 +311,8 @@ fn apply_g_mouse(dev: &dyn HidTransport, mouse: &mut GMouseLive, release_all: bo
         write_g_report_rate(dev, exchange, mouse.device_index, mouse.report_rate_hz);
     }
     release_g_buttons(dev, mouse, false);
-    if mouse.saves_profile && mouse.profile_dirty {
-        if save_g_profile(dev, mouse) {
-            mouse.profile_dirty = false;
-        }
+    if mouse.saves_profile && mouse.profile_dirty && save_g_profile(dev, mouse) {
+        mouse.profile_dirty = false;
     }
 }
 

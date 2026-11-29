@@ -241,8 +241,10 @@ mod tests {
 
     #[test]
     fn automation_acts_only_on_change() {
-        let mut prefs = AppPreferences::default();
-        prefs.brightness_automation = BrightnessAutomation::MatchMacBook;
+        let mut prefs = AppPreferences {
+            brightness_automation: BrightnessAutomation::MatchMacBook,
+            ..Default::default()
+        };
         let mut memory = AutomationMemory::default();
         assert_eq!(automation_step(&prefs, &mut memory, Some(0.5), 0, true), Some(0.5));
         assert_eq!(automation_step(&prefs, &mut memory, Some(0.505), 0, true), None);
