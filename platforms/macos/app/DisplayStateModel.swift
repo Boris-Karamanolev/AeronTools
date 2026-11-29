@@ -216,7 +216,8 @@ public final class DisplayStateModel {
     public var isCaffeineActive: Bool { keepAwake.isActive }
     public var isCaffeineAutomatic: Bool { keepAwake.isAutomatic }
 
-    // MARK: Private State
+    // MARK: Internal State
+    // Shared with the extensions in the other `DisplayStateModel+…` files.
 
     var builtinDisplayID: CGDirectDisplayID?
     var isTransitioning: Bool = false
