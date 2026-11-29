@@ -39,6 +39,74 @@ nonisolated fileprivate extension ForeignBytes {
     init(bufferPointer: UnsafeBufferPointer<UInt8>) {
         self.init(len: Int32(bufferPointer.count), data: bufferPointer.baseAddress)
     }
+
+    init(rawBufferPointer: UnsafeRawBufferPointer) {
+        self.init(
+            len: Int32(rawBufferPointer.count),
+            data: rawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+        )
+    }
+
+    init(mutableRawBufferPointer: UnsafeMutableRawBufferPointer) {
+        self.init(
+            len: Int32(mutableRawBufferPointer.count),
+            data: mutableRawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+        )
+    }
+}
+
+// Converter for `&[u8]` / `[ByRef] bytes` arguments.
+//
+// Conforms to `FfiConverter` so the compiler enforces the full converter
+// method set. Only the scope-bound `lower(_:_body:)` overload is sound —
+// zero-copy byte buffers only flow foreign -> Rust, and only in argument
+// position. The four protocol-witness methods (`lift`, `lower`, `read`,
+// `write`) `fatalError` at runtime if anyone reaches them.
+//
+// The scope-bound `lower` takes a closure because the `ForeignBytes`
+// pointer is only guaranteed valid for the duration of
+// `Data.withUnsafeBytes`. Callers must run the full FFI call inside
+// the closure body.
+nonisolated fileprivate enum FfiConverterByRefBytes: FfiConverter {
+    typealias SwiftType = Data
+    typealias FfiType = ForeignBytes
+
+    static func lower<R>(_ value: Data, _ body: (ForeignBytes) throws -> R) rethrows -> R {
+        return try value.withUnsafeBytes { rawBuf in
+            try body(ForeignBytes(rawBufferPointer: rawBuf))
+        }
+    }
+
+    static func lower(_ value: Data) -> ForeignBytes {
+        fatalError("ByRef bytes cannot use the plain lower: returning ForeignBytes escapes the Data.withUnsafeBytes scope. Use the scope-bound lower(_:_body:) overload instead.")
+    }
+
+    static func lift(_ value: ForeignBytes) throws -> Data {
+        fatalError("ByRef bytes cannot be lifted: zero-copy &[u8] only flows foreign->Rust")
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Data {
+        fatalError("ByRef bytes cannot be read from a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
+
+    static func write(_ value: Data, into buf: inout [UInt8]) {
+        fatalError("ByRef bytes cannot be written to a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
+}
+
+// Converter for `&mut [u8]` / `[ByMutRef] bytes` arguments.
+//
+// Zero-copy and foreign -> Rust only, like `FfiConverterByRefBytes`, but the
+// buffer is writable: Rust's writes through the pointer land directly in the
+// caller's `Data`. The scope-bound `lower(_:_body:)` takes the `Data` `inout`
+// and runs the full FFI call inside `withUnsafeMutableBytes`, whose pointer is
+// only valid for the closure's duration.
+nonisolated fileprivate enum FfiConverterByMutRefBytes {
+    static func lower<R>(_ value: inout Data, _ body: (ForeignBytes) throws -> R) rethrows -> R {
+        return try value.withUnsafeMutableBytes { rawBuf in
+            try body(ForeignBytes(mutableRawBufferPointer: rawBuf))
+        }
+    }
 }
 
 // For every type used in the interface, we provide helper methods for conveniently
@@ -281,7 +349,7 @@ nonisolated private func makeRustCall<T, E: Swift.Error>(
     _ callback: (UnsafeMutablePointer<RustCallStatus>) -> T,
     errorHandler: ((RustBuffer) throws -> E)?
 ) throws -> T {
-    uniffiEnsureInitialized()
+    uniffiEnsureAeronProtocolsInitialized()
     var callStatus = RustCallStatus.init()
     let returnedVal = callback(&callStatus)
     try uniffiCheckCallStatus(callStatus: callStatus, errorHandler: errorHandler)
@@ -352,18 +420,29 @@ nonisolated private func uniffiTraitInterfaceCallWithError<T, E>(
         callStatus.pointee.errorBuf = FfiConverterString.lower(String(describing: error))
     }
 }
-nonisolated fileprivate class UniffiHandleMap<T> {
-    private var map: [UInt64: T] = [:]
+// Initial value and increment amount for handles. 
+// These ensure that SWIFT handles always have the lowest bit set
+nonisolated fileprivate let UNIFFI_HANDLEMAP_INITIAL: UInt64 = 1
+nonisolated fileprivate let UNIFFI_HANDLEMAP_DELTA: UInt64 = 2
+
+nonisolated fileprivate final class UniffiHandleMap<T>: @unchecked Sendable {
+    // All mutation happens with this lock held, which is why we implement @unchecked Sendable.
     private let lock = NSLock()
-    private var currentHandle: UInt64 = 1
+    private var map: [UInt64: T] = [:]
+    private var currentHandle: UInt64 = UNIFFI_HANDLEMAP_INITIAL
 
     func insert(obj: T) -> UInt64 {
         lock.withLock {
-            let handle = currentHandle
-            currentHandle += 1
-            map[handle] = obj
-            return handle
+            return doInsert(obj)
         }
+    }
+
+    // Low-level insert function, this assumes `lock` is held.
+    private func doInsert(_ obj: T) -> UInt64 {
+        let handle = currentHandle
+        currentHandle += UNIFFI_HANDLEMAP_DELTA
+        map[handle] = obj
+        return handle
     }
 
      func get(handle: UInt64) throws -> T {
@@ -372,6 +451,15 @@ nonisolated fileprivate class UniffiHandleMap<T> {
                 throw UniffiInternalError.unexpectedStaleHandle
             }
             return obj
+        }
+    }
+
+     func clone(handle: UInt64) throws -> UInt64 {
+        try lock.withLock {
+            guard let obj = map[handle] else {
+                throw UniffiInternalError.unexpectedStaleHandle
+            }
+            return doInsert(obj)
         }
     }
 
@@ -531,7 +619,11 @@ nonisolated fileprivate struct FfiConverterString: FfiConverter {
             return String()
         }
         let bytes = UnsafeBufferPointer<UInt8>(start: value.data!, count: Int(value.len))
-        return String(bytes: bytes, encoding: String.Encoding.utf8)!
+        // Use Swift's native UTF-8 decoder; `String(bytes:encoding:.utf8)` goes
+        // through Foundation's NSString and silently strips a leading U+FEFF BOM.
+        // Invalid UTF-8 substitutes U+FFFD instead of trapping (unreachable
+        // given Rust's `String` invariant).
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     public static func lower(_ value: String) -> RustBuffer {
@@ -547,7 +639,8 @@ nonisolated fileprivate struct FfiConverterString: FfiConverter {
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> String {
         let len: Int32 = try readInt(&buf)
-        return String(bytes: try readBytes(&buf, count: Int(len)), encoding: String.Encoding.utf8)!
+        // See `lift` above for why we avoid Foundation's NSString-backed decoder here.
+        return String(decoding: try readBytes(&buf, count: Int(len)), as: UTF8.self)
     }
 
     public static func write(_ value: String, into buf: inout [UInt8]) {
@@ -576,10 +669,84 @@ nonisolated fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 }
 
 
+nonisolated public struct CoreAccessoriesSnapshot: Equatable, Hashable {
+    public var mxMaster: CoreMxMasterState
+    public var mxKeyboard: CoreMxKeyboardState
+    public var logitechGMouse: CoreLogitechGMouseState
+    public var logitechGKeyboard: CoreLogitechGKeyboardState
+    public var keychronM3Mini: CoreKeychronM3MiniState
+    public var razerDock: CoreRazerDockState
+    public var satechiHub: CoreSatechiHubState
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(mxMaster: CoreMxMasterState, mxKeyboard: CoreMxKeyboardState, logitechGMouse: CoreLogitechGMouseState, logitechGKeyboard: CoreLogitechGKeyboardState, keychronM3Mini: CoreKeychronM3MiniState, razerDock: CoreRazerDockState, satechiHub: CoreSatechiHubState) {
+        self.mxMaster = mxMaster
+        self.mxKeyboard = mxKeyboard
+        self.logitechGMouse = logitechGMouse
+        self.logitechGKeyboard = logitechGKeyboard
+        self.keychronM3Mini = keychronM3Mini
+        self.razerDock = razerDock
+        self.satechiHub = satechiHub
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+nonisolated extension CoreAccessoriesSnapshot: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreAccessoriesSnapshot: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreAccessoriesSnapshot {
+        return
+            try CoreAccessoriesSnapshot(
+                mxMaster: FfiConverterTypeCoreMxMasterState.read(from: &buf), 
+                mxKeyboard: FfiConverterTypeCoreMxKeyboardState.read(from: &buf), 
+                logitechGMouse: FfiConverterTypeCoreLogitechGMouseState.read(from: &buf), 
+                logitechGKeyboard: FfiConverterTypeCoreLogitechGKeyboardState.read(from: &buf), 
+                keychronM3Mini: FfiConverterTypeCoreKeychronM3MiniState.read(from: &buf), 
+                razerDock: FfiConverterTypeCoreRazerDockState.read(from: &buf), 
+                satechiHub: FfiConverterTypeCoreSatechiHubState.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoreAccessoriesSnapshot, into buf: inout [UInt8]) {
+        FfiConverterTypeCoreMxMasterState.write(value.mxMaster, into: &buf)
+        FfiConverterTypeCoreMxKeyboardState.write(value.mxKeyboard, into: &buf)
+        FfiConverterTypeCoreLogitechGMouseState.write(value.logitechGMouse, into: &buf)
+        FfiConverterTypeCoreLogitechGKeyboardState.write(value.logitechGKeyboard, into: &buf)
+        FfiConverterTypeCoreKeychronM3MiniState.write(value.keychronM3Mini, into: &buf)
+        FfiConverterTypeCoreRazerDockState.write(value.razerDock, into: &buf)
+        FfiConverterTypeCoreSatechiHubState.write(value.satechiHub, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreAccessoriesSnapshot_lift(_ buf: RustBuffer) throws -> CoreAccessoriesSnapshot {
+    return try FfiConverterTypeCoreAccessoriesSnapshot.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable nonisolated public func FfiConverterTypeCoreAccessoriesSnapshot_lower(_ value: CoreAccessoriesSnapshot) -> RustBuffer {
+    return FfiConverterTypeCoreAccessoriesSnapshot.lower(value)
+}
+
+
 /**
  * A field missing from a saved file takes its default, so older files and other platforms' files load.
  */
-nonisolated public struct CoreAppPreferences {
+nonisolated public struct CoreAppPreferences: Equatable, Hashable {
     public var showAccessoriesCard: Bool
     public var showWattageMeter: Bool
     public var showBatteryHealth: Bool
@@ -671,148 +838,20 @@ nonisolated public struct CoreAppPreferences {
         self.hotkeys = hotkeys
         self.monitorSettings = monitorSettings
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreAppPreferences: Equatable, Hashable {
-    public static func ==(lhs: CoreAppPreferences, rhs: CoreAppPreferences) -> Bool {
-        if lhs.showAccessoriesCard != rhs.showAccessoriesCard {
-            return false
-        }
-        if lhs.showWattageMeter != rhs.showWattageMeter {
-            return false
-        }
-        if lhs.showBatteryHealth != rhs.showBatteryHealth {
-            return false
-        }
-        if lhs.showThermals != rhs.showThermals {
-            return false
-        }
-        if lhs.autoTurnOffBuiltin != rhs.autoTurnOffBuiltin {
-            return false
-        }
-        if lhs.showInputSwitching != rhs.showInputSwitching {
-            return false
-        }
-        if lhs.mediaKeysControlPointerDisplay != rhs.mediaKeysControlPointerDisplay {
-            return false
-        }
-        if lhs.launchAtLogin != rhs.launchAtLogin {
-            return false
-        }
-        if lhs.lowBatteryAlertEnabled != rhs.lowBatteryAlertEnabled {
-            return false
-        }
-        if lhs.lowBatteryThreshold != rhs.lowBatteryThreshold {
-            return false
-        }
-        if lhs.caffeineWithExternalDisplay != rhs.caffeineWithExternalDisplay {
-            return false
-        }
-        if lhs.caffeineOnPowerAdapter != rhs.caffeineOnPowerAdapter {
-            return false
-        }
-        if lhs.caffeineWhileStreaming != rhs.caffeineWhileStreaming {
-            return false
-        }
-        if lhs.turnOffKeyboardWithScreen != rhs.turnOffKeyboardWithScreen {
-            return false
-        }
-        if lhs.quitAppOnLastWindowClosed != rhs.quitAppOnLastWindowClosed {
-            return false
-        }
-        if lhs.switchAudioToMonitor != rhs.switchAudioToMonitor {
-            return false
-        }
-        if lhs.showMenuBarIcon != rhs.showMenuBarIcon {
-            return false
-        }
-        if lhs.showDockIcon != rhs.showDockIcon {
-            return false
-        }
-        if lhs.showWirelessDisplayCard != rhs.showWirelessDisplayCard {
-            return false
-        }
-        if lhs.showResolutionMenu != rhs.showResolutionMenu {
-            return false
-        }
-        if lhs.menuBarStat != rhs.menuBarStat {
-            return false
-        }
-        if lhs.brightnessAutomation != rhs.brightnessAutomation {
-            return false
-        }
-        if lhs.scheduleNightStart != rhs.scheduleNightStart {
-            return false
-        }
-        if lhs.scheduleDayStart != rhs.scheduleDayStart {
-            return false
-        }
-        if lhs.scheduleDayBrightness != rhs.scheduleDayBrightness {
-            return false
-        }
-        if lhs.scheduleNightBrightness != rhs.scheduleNightBrightness {
-            return false
-        }
-        if lhs.macHotkeys != rhs.macHotkeys {
-            return false
-        }
-        if lhs.wirelessDisplay != rhs.wirelessDisplay {
-            return false
-        }
-        if lhs.daemonPort != rhs.daemonPort {
-            return false
-        }
-        if lhs.hotkeys != rhs.hotkeys {
-            return false
-        }
-        if lhs.monitorSettings != rhs.monitorSettings {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(showAccessoriesCard)
-        hasher.combine(showWattageMeter)
-        hasher.combine(showBatteryHealth)
-        hasher.combine(showThermals)
-        hasher.combine(autoTurnOffBuiltin)
-        hasher.combine(showInputSwitching)
-        hasher.combine(mediaKeysControlPointerDisplay)
-        hasher.combine(launchAtLogin)
-        hasher.combine(lowBatteryAlertEnabled)
-        hasher.combine(lowBatteryThreshold)
-        hasher.combine(caffeineWithExternalDisplay)
-        hasher.combine(caffeineOnPowerAdapter)
-        hasher.combine(caffeineWhileStreaming)
-        hasher.combine(turnOffKeyboardWithScreen)
-        hasher.combine(quitAppOnLastWindowClosed)
-        hasher.combine(switchAudioToMonitor)
-        hasher.combine(showMenuBarIcon)
-        hasher.combine(showDockIcon)
-        hasher.combine(showWirelessDisplayCard)
-        hasher.combine(showResolutionMenu)
-        hasher.combine(menuBarStat)
-        hasher.combine(brightnessAutomation)
-        hasher.combine(scheduleNightStart)
-        hasher.combine(scheduleDayStart)
-        hasher.combine(scheduleDayBrightness)
-        hasher.combine(scheduleNightBrightness)
-        hasher.combine(macHotkeys)
-        hasher.combine(wirelessDisplay)
-        hasher.combine(daemonPort)
-        hasher.combine(hotkeys)
-        hasher.combine(monitorSettings)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreAppPreferences: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeAppPreferences: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreAppPreferences: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreAppPreferences {
         return
             try CoreAppPreferences(
@@ -836,17 +875,17 @@ nonisolated public struct FfiConverterTypeAppPreferences: FfiConverterRustBuffer
                 showDockIcon: FfiConverterBool.read(from: &buf), 
                 showWirelessDisplayCard: FfiConverterBool.read(from: &buf), 
                 showResolutionMenu: FfiConverterBool.read(from: &buf), 
-                menuBarStat: FfiConverterTypeMenuBarStat.read(from: &buf), 
-                brightnessAutomation: FfiConverterTypeBrightnessAutomation.read(from: &buf), 
+                menuBarStat: FfiConverterTypeCoreMenuBarStat.read(from: &buf), 
+                brightnessAutomation: FfiConverterTypeCoreBrightnessAutomation.read(from: &buf), 
                 scheduleNightStart: FfiConverterUInt16.read(from: &buf), 
                 scheduleDayStart: FfiConverterUInt16.read(from: &buf), 
                 scheduleDayBrightness: FfiConverterFloat.read(from: &buf), 
                 scheduleNightBrightness: FfiConverterFloat.read(from: &buf), 
-                macHotkeys: FfiConverterSequenceTypeMacHotkey.read(from: &buf), 
-                wirelessDisplay: FfiConverterTypeWirelessDisplaySettings.read(from: &buf), 
+                macHotkeys: FfiConverterSequenceTypeCoreMacHotkey.read(from: &buf), 
+                wirelessDisplay: FfiConverterTypeCoreWirelessDisplaySettings.read(from: &buf), 
                 daemonPort: FfiConverterUInt16.read(from: &buf), 
-                hotkeys: FfiConverterSequenceTypeHotkeyBinding.read(from: &buf), 
-                monitorSettings: FfiConverterDictionaryStringTypeMonitorSettings.read(from: &buf)
+                hotkeys: FfiConverterSequenceTypeCoreHotkeyBinding.read(from: &buf), 
+                monitorSettings: FfiConverterDictionaryStringTypeCoreMonitorSettings.read(from: &buf)
         )
     }
 
@@ -871,17 +910,17 @@ nonisolated public struct FfiConverterTypeAppPreferences: FfiConverterRustBuffer
         FfiConverterBool.write(value.showDockIcon, into: &buf)
         FfiConverterBool.write(value.showWirelessDisplayCard, into: &buf)
         FfiConverterBool.write(value.showResolutionMenu, into: &buf)
-        FfiConverterTypeMenuBarStat.write(value.menuBarStat, into: &buf)
-        FfiConverterTypeBrightnessAutomation.write(value.brightnessAutomation, into: &buf)
+        FfiConverterTypeCoreMenuBarStat.write(value.menuBarStat, into: &buf)
+        FfiConverterTypeCoreBrightnessAutomation.write(value.brightnessAutomation, into: &buf)
         FfiConverterUInt16.write(value.scheduleNightStart, into: &buf)
         FfiConverterUInt16.write(value.scheduleDayStart, into: &buf)
         FfiConverterFloat.write(value.scheduleDayBrightness, into: &buf)
         FfiConverterFloat.write(value.scheduleNightBrightness, into: &buf)
-        FfiConverterSequenceTypeMacHotkey.write(value.macHotkeys, into: &buf)
-        FfiConverterTypeWirelessDisplaySettings.write(value.wirelessDisplay, into: &buf)
+        FfiConverterSequenceTypeCoreMacHotkey.write(value.macHotkeys, into: &buf)
+        FfiConverterTypeCoreWirelessDisplaySettings.write(value.wirelessDisplay, into: &buf)
         FfiConverterUInt16.write(value.daemonPort, into: &buf)
-        FfiConverterSequenceTypeHotkeyBinding.write(value.hotkeys, into: &buf)
-        FfiConverterDictionaryStringTypeMonitorSettings.write(value.monitorSettings, into: &buf)
+        FfiConverterSequenceTypeCoreHotkeyBinding.write(value.hotkeys, into: &buf)
+        FfiConverterDictionaryStringTypeCoreMonitorSettings.write(value.monitorSettings, into: &buf)
     }
 }
 
@@ -889,19 +928,19 @@ nonisolated public struct FfiConverterTypeAppPreferences: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeAppPreferences_lift(_ buf: RustBuffer) throws -> CoreAppPreferences {
-    return try FfiConverterTypeAppPreferences.lift(buf)
+nonisolated public func FfiConverterTypeCoreAppPreferences_lift(_ buf: RustBuffer) throws -> CoreAppPreferences {
+    return try FfiConverterTypeCoreAppPreferences.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeAppPreferences_lower(_ value: CoreAppPreferences) -> RustBuffer {
-    return FfiConverterTypeAppPreferences.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreAppPreferences_lower(_ value: CoreAppPreferences) -> RustBuffer {
+    return FfiConverterTypeCoreAppPreferences.lower(value)
 }
 
 
-nonisolated public struct CoreBuiltinDisplayState {
+nonisolated public struct CoreBuiltinDisplayState: Equatable, Hashable {
     public var present: Bool
     public var isTurnedOff: Bool
     public var canTurnOff: Bool
@@ -913,36 +952,20 @@ nonisolated public struct CoreBuiltinDisplayState {
         self.isTurnedOff = isTurnedOff
         self.canTurnOff = canTurnOff
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreBuiltinDisplayState: Equatable, Hashable {
-    public static func ==(lhs: CoreBuiltinDisplayState, rhs: CoreBuiltinDisplayState) -> Bool {
-        if lhs.present != rhs.present {
-            return false
-        }
-        if lhs.isTurnedOff != rhs.isTurnedOff {
-            return false
-        }
-        if lhs.canTurnOff != rhs.canTurnOff {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(present)
-        hasher.combine(isTurnedOff)
-        hasher.combine(canTurnOff)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreBuiltinDisplayState: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeBuiltinDisplayState: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreBuiltinDisplayState: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreBuiltinDisplayState {
         return
             try CoreBuiltinDisplayState(
@@ -963,19 +986,19 @@ nonisolated public struct FfiConverterTypeBuiltinDisplayState: FfiConverterRustB
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeBuiltinDisplayState_lift(_ buf: RustBuffer) throws -> CoreBuiltinDisplayState {
-    return try FfiConverterTypeBuiltinDisplayState.lift(buf)
+nonisolated public func FfiConverterTypeCoreBuiltinDisplayState_lift(_ buf: RustBuffer) throws -> CoreBuiltinDisplayState {
+    return try FfiConverterTypeCoreBuiltinDisplayState.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeBuiltinDisplayState_lower(_ value: CoreBuiltinDisplayState) -> RustBuffer {
-    return FfiConverterTypeBuiltinDisplayState.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreBuiltinDisplayState_lower(_ value: CoreBuiltinDisplayState) -> RustBuffer {
+    return FfiConverterTypeCoreBuiltinDisplayState.lower(value)
 }
 
 
-nonisolated public struct CoreCaffeineState {
+nonisolated public struct CoreCaffeineState: Equatable, Hashable {
     /**
      * Keep-awake is on, by hand or by a rule. This is what holds the system awake.
      */
@@ -1013,40 +1036,20 @@ nonisolated public struct CoreCaffeineState {
         self.isAutomatic = isAutomatic
         self.isManual = isManual
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreCaffeineState: Equatable, Hashable {
-    public static func ==(lhs: CoreCaffeineState, rhs: CoreCaffeineState) -> Bool {
-        if lhs.isActive != rhs.isActive {
-            return false
-        }
-        if lhs.endsAtMs != rhs.endsAtMs {
-            return false
-        }
-        if lhs.isAutomatic != rhs.isAutomatic {
-            return false
-        }
-        if lhs.isManual != rhs.isManual {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(isActive)
-        hasher.combine(endsAtMs)
-        hasher.combine(isAutomatic)
-        hasher.combine(isManual)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreCaffeineState: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeCaffeineState: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreCaffeineState: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreCaffeineState {
         return
             try CoreCaffeineState(
@@ -1069,19 +1072,19 @@ nonisolated public struct FfiConverterTypeCaffeineState: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeCaffeineState_lift(_ buf: RustBuffer) throws -> CoreCaffeineState {
-    return try FfiConverterTypeCaffeineState.lift(buf)
+nonisolated public func FfiConverterTypeCoreCaffeineState_lift(_ buf: RustBuffer) throws -> CoreCaffeineState {
+    return try FfiConverterTypeCoreCaffeineState.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeCaffeineState_lower(_ value: CoreCaffeineState) -> RustBuffer {
-    return FfiConverterTypeCaffeineState.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreCaffeineState_lower(_ value: CoreCaffeineState) -> RustBuffer {
+    return FfiConverterTypeCoreCaffeineState.lower(value)
 }
 
 
-nonisolated public struct CoreDockAttachedDevice {
+nonisolated public struct CoreDockAttachedDevice: Equatable, Hashable {
     public var id: String
     public var name: String
     public var detail: String
@@ -1095,40 +1098,20 @@ nonisolated public struct CoreDockAttachedDevice {
         self.detail = detail
         self.icon = icon
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreDockAttachedDevice: Equatable, Hashable {
-    public static func ==(lhs: CoreDockAttachedDevice, rhs: CoreDockAttachedDevice) -> Bool {
-        if lhs.id != rhs.id {
-            return false
-        }
-        if lhs.name != rhs.name {
-            return false
-        }
-        if lhs.detail != rhs.detail {
-            return false
-        }
-        if lhs.icon != rhs.icon {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(id)
-        hasher.combine(name)
-        hasher.combine(detail)
-        hasher.combine(icon)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreDockAttachedDevice: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeDockAttachedDevice: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreDockAttachedDevice: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreDockAttachedDevice {
         return
             try CoreDockAttachedDevice(
@@ -1151,19 +1134,19 @@ nonisolated public struct FfiConverterTypeDockAttachedDevice: FfiConverterRustBu
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeDockAttachedDevice_lift(_ buf: RustBuffer) throws -> CoreDockAttachedDevice {
-    return try FfiConverterTypeDockAttachedDevice.lift(buf)
+nonisolated public func FfiConverterTypeCoreDockAttachedDevice_lift(_ buf: RustBuffer) throws -> CoreDockAttachedDevice {
+    return try FfiConverterTypeCoreDockAttachedDevice.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeDockAttachedDevice_lower(_ value: CoreDockAttachedDevice) -> RustBuffer {
-    return FfiConverterTypeDockAttachedDevice.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreDockAttachedDevice_lower(_ value: CoreDockAttachedDevice) -> RustBuffer {
+    return FfiConverterTypeCoreDockAttachedDevice.lower(value)
 }
 
 
-nonisolated public struct CoreDockLayout {
+nonisolated public struct CoreDockLayout: Equatable, Hashable {
     public var isPresent: Bool
     public var thunderbolt: [CoreDockPort]
     public var usbA: [CoreDockPort]
@@ -1189,54 +1172,26 @@ nonisolated public struct CoreDockLayout {
         self.ethernetLinkActive = ethernetLinkActive
         self.serialNumber = serialNumber
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreDockLayout: Equatable, Hashable {
-    public static func ==(lhs: CoreDockLayout, rhs: CoreDockLayout) -> Bool {
-        if lhs.isPresent != rhs.isPresent {
-            return false
-        }
-        if lhs.thunderbolt != rhs.thunderbolt {
-            return false
-        }
-        if lhs.usbA != rhs.usbA {
-            return false
-        }
-        if lhs.ethernetInterface != rhs.ethernetInterface {
-            return false
-        }
-        if lhs.ethernetLinkActive != rhs.ethernetLinkActive {
-            return false
-        }
-        if lhs.serialNumber != rhs.serialNumber {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(isPresent)
-        hasher.combine(thunderbolt)
-        hasher.combine(usbA)
-        hasher.combine(ethernetInterface)
-        hasher.combine(ethernetLinkActive)
-        hasher.combine(serialNumber)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreDockLayout: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeDockLayout: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreDockLayout: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreDockLayout {
         return
             try CoreDockLayout(
                 isPresent: FfiConverterBool.read(from: &buf), 
-                thunderbolt: FfiConverterSequenceTypeDockPort.read(from: &buf), 
-                usbA: FfiConverterSequenceTypeDockPort.read(from: &buf), 
+                thunderbolt: FfiConverterSequenceTypeCoreDockPort.read(from: &buf), 
+                usbA: FfiConverterSequenceTypeCoreDockPort.read(from: &buf), 
                 ethernetInterface: FfiConverterOptionString.read(from: &buf), 
                 ethernetLinkActive: FfiConverterOptionBool.read(from: &buf), 
                 serialNumber: FfiConverterOptionString.read(from: &buf)
@@ -1245,8 +1200,8 @@ nonisolated public struct FfiConverterTypeDockLayout: FfiConverterRustBuffer {
 
     public static func write(_ value: CoreDockLayout, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.isPresent, into: &buf)
-        FfiConverterSequenceTypeDockPort.write(value.thunderbolt, into: &buf)
-        FfiConverterSequenceTypeDockPort.write(value.usbA, into: &buf)
+        FfiConverterSequenceTypeCoreDockPort.write(value.thunderbolt, into: &buf)
+        FfiConverterSequenceTypeCoreDockPort.write(value.usbA, into: &buf)
         FfiConverterOptionString.write(value.ethernetInterface, into: &buf)
         FfiConverterOptionBool.write(value.ethernetLinkActive, into: &buf)
         FfiConverterOptionString.write(value.serialNumber, into: &buf)
@@ -1257,19 +1212,19 @@ nonisolated public struct FfiConverterTypeDockLayout: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeDockLayout_lift(_ buf: RustBuffer) throws -> CoreDockLayout {
-    return try FfiConverterTypeDockLayout.lift(buf)
+nonisolated public func FfiConverterTypeCoreDockLayout_lift(_ buf: RustBuffer) throws -> CoreDockLayout {
+    return try FfiConverterTypeCoreDockLayout.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeDockLayout_lower(_ value: CoreDockLayout) -> RustBuffer {
-    return FfiConverterTypeDockLayout.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreDockLayout_lower(_ value: CoreDockLayout) -> RustBuffer {
+    return FfiConverterTypeCoreDockLayout.lower(value)
 }
 
 
-nonisolated public struct CoreDockPort {
+nonisolated public struct CoreDockPort: Equatable, Hashable {
     public var id: String
     public var kind: CoreDockPortKind
     public var number: UInt8
@@ -1285,61 +1240,37 @@ nonisolated public struct CoreDockPort {
         self.title = title
         self.devices = devices
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreDockPort: Equatable, Hashable {
-    public static func ==(lhs: CoreDockPort, rhs: CoreDockPort) -> Bool {
-        if lhs.id != rhs.id {
-            return false
-        }
-        if lhs.kind != rhs.kind {
-            return false
-        }
-        if lhs.number != rhs.number {
-            return false
-        }
-        if lhs.title != rhs.title {
-            return false
-        }
-        if lhs.devices != rhs.devices {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(id)
-        hasher.combine(kind)
-        hasher.combine(number)
-        hasher.combine(title)
-        hasher.combine(devices)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreDockPort: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeDockPort: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreDockPort: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreDockPort {
         return
             try CoreDockPort(
                 id: FfiConverterString.read(from: &buf), 
-                kind: FfiConverterTypeDockPortKind.read(from: &buf), 
+                kind: FfiConverterTypeCoreDockPortKind.read(from: &buf), 
                 number: FfiConverterUInt8.read(from: &buf), 
                 title: FfiConverterString.read(from: &buf), 
-                devices: FfiConverterSequenceTypeDockAttachedDevice.read(from: &buf)
+                devices: FfiConverterSequenceTypeCoreDockAttachedDevice.read(from: &buf)
         )
     }
 
     public static func write(_ value: CoreDockPort, into buf: inout [UInt8]) {
         FfiConverterString.write(value.id, into: &buf)
-        FfiConverterTypeDockPortKind.write(value.kind, into: &buf)
+        FfiConverterTypeCoreDockPortKind.write(value.kind, into: &buf)
         FfiConverterUInt8.write(value.number, into: &buf)
         FfiConverterString.write(value.title, into: &buf)
-        FfiConverterSequenceTypeDockAttachedDevice.write(value.devices, into: &buf)
+        FfiConverterSequenceTypeCoreDockAttachedDevice.write(value.devices, into: &buf)
     }
 }
 
@@ -1347,19 +1278,91 @@ nonisolated public struct FfiConverterTypeDockPort: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeDockPort_lift(_ buf: RustBuffer) throws -> CoreDockPort {
-    return try FfiConverterTypeDockPort.lift(buf)
+nonisolated public func FfiConverterTypeCoreDockPort_lift(_ buf: RustBuffer) throws -> CoreDockPort {
+    return try FfiConverterTypeCoreDockPort.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeDockPort_lower(_ value: CoreDockPort) -> RustBuffer {
-    return FfiConverterTypeDockPort.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreDockPort_lower(_ value: CoreDockPort) -> RustBuffer {
+    return FfiConverterTypeCoreDockPort.lower(value)
 }
 
 
-nonisolated public struct CoreGameModeState {
+nonisolated public struct CoreFanReading: Equatable, Hashable {
+    public var index: UInt32
+    public var name: String
+    public var rpm: UInt32
+    public var maxRpm: UInt32?
+    /**
+     * Software set the fan's speed instead of the system.
+     */
+    public var isManual: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(index: UInt32, name: String, rpm: UInt32, maxRpm: UInt32?, 
+        /**
+         * Software set the fan's speed instead of the system.
+         */isManual: Bool) {
+        self.index = index
+        self.name = name
+        self.rpm = rpm
+        self.maxRpm = maxRpm
+        self.isManual = isManual
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+nonisolated extension CoreFanReading: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreFanReading: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreFanReading {
+        return
+            try CoreFanReading(
+                index: FfiConverterUInt32.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                rpm: FfiConverterUInt32.read(from: &buf), 
+                maxRpm: FfiConverterOptionUInt32.read(from: &buf), 
+                isManual: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoreFanReading, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.index, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterUInt32.write(value.rpm, into: &buf)
+        FfiConverterOptionUInt32.write(value.maxRpm, into: &buf)
+        FfiConverterBool.write(value.isManual, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreFanReading_lift(_ buf: RustBuffer) throws -> CoreFanReading {
+    return try FfiConverterTypeCoreFanReading.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable nonisolated public func FfiConverterTypeCoreFanReading_lower(_ value: CoreFanReading) -> RustBuffer {
+    return FfiConverterTypeCoreFanReading.lower(value)
+}
+
+
+nonisolated public struct CoreGameModeState: Equatable, Hashable {
     public var supported: Bool
     public var isActive: Bool
     public var policy: CoreGameModePolicy
@@ -1373,46 +1376,26 @@ nonisolated public struct CoreGameModeState {
         self.policy = policy
         self.backendName = backendName
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreGameModeState: Equatable, Hashable {
-    public static func ==(lhs: CoreGameModeState, rhs: CoreGameModeState) -> Bool {
-        if lhs.supported != rhs.supported {
-            return false
-        }
-        if lhs.isActive != rhs.isActive {
-            return false
-        }
-        if lhs.policy != rhs.policy {
-            return false
-        }
-        if lhs.backendName != rhs.backendName {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(supported)
-        hasher.combine(isActive)
-        hasher.combine(policy)
-        hasher.combine(backendName)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreGameModeState: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeGameModeState: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreGameModeState: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreGameModeState {
         return
             try CoreGameModeState(
                 supported: FfiConverterBool.read(from: &buf), 
                 isActive: FfiConverterBool.read(from: &buf), 
-                policy: FfiConverterTypeGameModePolicy.read(from: &buf), 
+                policy: FfiConverterTypeCoreGameModePolicy.read(from: &buf), 
                 backendName: FfiConverterString.read(from: &buf)
         )
     }
@@ -1420,7 +1403,7 @@ nonisolated public struct FfiConverterTypeGameModeState: FfiConverterRustBuffer 
     public static func write(_ value: CoreGameModeState, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.supported, into: &buf)
         FfiConverterBool.write(value.isActive, into: &buf)
-        FfiConverterTypeGameModePolicy.write(value.policy, into: &buf)
+        FfiConverterTypeCoreGameModePolicy.write(value.policy, into: &buf)
         FfiConverterString.write(value.backendName, into: &buf)
     }
 }
@@ -1429,19 +1412,19 @@ nonisolated public struct FfiConverterTypeGameModeState: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeGameModeState_lift(_ buf: RustBuffer) throws -> CoreGameModeState {
-    return try FfiConverterTypeGameModeState.lift(buf)
+nonisolated public func FfiConverterTypeCoreGameModeState_lift(_ buf: RustBuffer) throws -> CoreGameModeState {
+    return try FfiConverterTypeCoreGameModeState.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeGameModeState_lower(_ value: CoreGameModeState) -> RustBuffer {
-    return FfiConverterTypeGameModeState.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreGameModeState_lower(_ value: CoreGameModeState) -> RustBuffer {
+    return FfiConverterTypeCoreGameModeState.lower(value)
 }
 
 
-nonisolated public struct CoreHotkeyBinding {
+nonisolated public struct CoreHotkeyBinding: Equatable, Hashable {
     public var action: String
     public var label: String
     public var accelerator: String?
@@ -1453,36 +1436,20 @@ nonisolated public struct CoreHotkeyBinding {
         self.label = label
         self.accelerator = accelerator
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreHotkeyBinding: Equatable, Hashable {
-    public static func ==(lhs: CoreHotkeyBinding, rhs: CoreHotkeyBinding) -> Bool {
-        if lhs.action != rhs.action {
-            return false
-        }
-        if lhs.label != rhs.label {
-            return false
-        }
-        if lhs.accelerator != rhs.accelerator {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(action)
-        hasher.combine(label)
-        hasher.combine(accelerator)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreHotkeyBinding: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeHotkeyBinding: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreHotkeyBinding: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreHotkeyBinding {
         return
             try CoreHotkeyBinding(
@@ -1503,19 +1470,19 @@ nonisolated public struct FfiConverterTypeHotkeyBinding: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeHotkeyBinding_lift(_ buf: RustBuffer) throws -> CoreHotkeyBinding {
-    return try FfiConverterTypeHotkeyBinding.lift(buf)
+nonisolated public func FfiConverterTypeCoreHotkeyBinding_lift(_ buf: RustBuffer) throws -> CoreHotkeyBinding {
+    return try FfiConverterTypeCoreHotkeyBinding.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeHotkeyBinding_lower(_ value: CoreHotkeyBinding) -> RustBuffer {
-    return FfiConverterTypeHotkeyBinding.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreHotkeyBinding_lower(_ value: CoreHotkeyBinding) -> RustBuffer {
+    return FfiConverterTypeCoreHotkeyBinding.lower(value)
 }
 
 
-nonisolated public struct CoreKeychronM3MiniState {
+nonisolated public struct CoreKeychronM3MiniState: Equatable, Hashable {
     public var connected: Bool
     public var name: String
     public var connection: CoreAccessoryConnection?
@@ -1549,86 +1516,26 @@ nonisolated public struct CoreKeychronM3MiniState {
         self.backButtonAction = backButtonAction
         self.forwardButtonAction = forwardButtonAction
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreKeychronM3MiniState: Equatable, Hashable {
-    public static func ==(lhs: CoreKeychronM3MiniState, rhs: CoreKeychronM3MiniState) -> Bool {
-        if lhs.connected != rhs.connected {
-            return false
-        }
-        if lhs.name != rhs.name {
-            return false
-        }
-        if lhs.connection != rhs.connection {
-            return false
-        }
-        if lhs.batteryPercent != rhs.batteryPercent {
-            return false
-        }
-        if lhs.isCharging != rhs.isCharging {
-            return false
-        }
-        if lhs.activeStage != rhs.activeStage {
-            return false
-        }
-        if lhs.stageDpis != rhs.stageDpis {
-            return false
-        }
-        if lhs.reportRateHz != rhs.reportRateHz {
-            return false
-        }
-        if lhs.maxReportRateHz != rhs.maxReportRateHz {
-            return false
-        }
-        if lhs.liftOffMm != rhs.liftOffMm {
-            return false
-        }
-        if lhs.motionSync != rhs.motionSync {
-            return false
-        }
-        if lhs.angleSnapping != rhs.angleSnapping {
-            return false
-        }
-        if lhs.backButtonAction != rhs.backButtonAction {
-            return false
-        }
-        if lhs.forwardButtonAction != rhs.forwardButtonAction {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(connected)
-        hasher.combine(name)
-        hasher.combine(connection)
-        hasher.combine(batteryPercent)
-        hasher.combine(isCharging)
-        hasher.combine(activeStage)
-        hasher.combine(stageDpis)
-        hasher.combine(reportRateHz)
-        hasher.combine(maxReportRateHz)
-        hasher.combine(liftOffMm)
-        hasher.combine(motionSync)
-        hasher.combine(angleSnapping)
-        hasher.combine(backButtonAction)
-        hasher.combine(forwardButtonAction)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreKeychronM3MiniState: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeKeychronM3MiniState: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreKeychronM3MiniState: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreKeychronM3MiniState {
         return
             try CoreKeychronM3MiniState(
                 connected: FfiConverterBool.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
-                connection: FfiConverterOptionTypeAccessoryConnection.read(from: &buf), 
+                connection: FfiConverterOptionTypeCoreAccessoryConnection.read(from: &buf), 
                 batteryPercent: FfiConverterOptionUInt8.read(from: &buf), 
                 isCharging: FfiConverterBool.read(from: &buf), 
                 activeStage: FfiConverterUInt8.read(from: &buf), 
@@ -1638,15 +1545,15 @@ nonisolated public struct FfiConverterTypeKeychronM3MiniState: FfiConverterRustB
                 liftOffMm: FfiConverterUInt8.read(from: &buf), 
                 motionSync: FfiConverterBool.read(from: &buf), 
                 angleSnapping: FfiConverterBool.read(from: &buf), 
-                backButtonAction: FfiConverterTypeAccessoryButtonAction.read(from: &buf), 
-                forwardButtonAction: FfiConverterTypeAccessoryButtonAction.read(from: &buf)
+                backButtonAction: FfiConverterTypeCoreButtonAction.read(from: &buf), 
+                forwardButtonAction: FfiConverterTypeCoreButtonAction.read(from: &buf)
         )
     }
 
     public static func write(_ value: CoreKeychronM3MiniState, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.connected, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
-        FfiConverterOptionTypeAccessoryConnection.write(value.connection, into: &buf)
+        FfiConverterOptionTypeCoreAccessoryConnection.write(value.connection, into: &buf)
         FfiConverterOptionUInt8.write(value.batteryPercent, into: &buf)
         FfiConverterBool.write(value.isCharging, into: &buf)
         FfiConverterUInt8.write(value.activeStage, into: &buf)
@@ -1656,8 +1563,8 @@ nonisolated public struct FfiConverterTypeKeychronM3MiniState: FfiConverterRustB
         FfiConverterUInt8.write(value.liftOffMm, into: &buf)
         FfiConverterBool.write(value.motionSync, into: &buf)
         FfiConverterBool.write(value.angleSnapping, into: &buf)
-        FfiConverterTypeAccessoryButtonAction.write(value.backButtonAction, into: &buf)
-        FfiConverterTypeAccessoryButtonAction.write(value.forwardButtonAction, into: &buf)
+        FfiConverterTypeCoreButtonAction.write(value.backButtonAction, into: &buf)
+        FfiConverterTypeCoreButtonAction.write(value.forwardButtonAction, into: &buf)
     }
 }
 
@@ -1665,19 +1572,19 @@ nonisolated public struct FfiConverterTypeKeychronM3MiniState: FfiConverterRustB
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeKeychronM3MiniState_lift(_ buf: RustBuffer) throws -> CoreKeychronM3MiniState {
-    return try FfiConverterTypeKeychronM3MiniState.lift(buf)
+nonisolated public func FfiConverterTypeCoreKeychronM3MiniState_lift(_ buf: RustBuffer) throws -> CoreKeychronM3MiniState {
+    return try FfiConverterTypeCoreKeychronM3MiniState.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeKeychronM3MiniState_lower(_ value: CoreKeychronM3MiniState) -> RustBuffer {
-    return FfiConverterTypeKeychronM3MiniState.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreKeychronM3MiniState_lower(_ value: CoreKeychronM3MiniState) -> RustBuffer {
+    return FfiConverterTypeCoreKeychronM3MiniState.lower(value)
 }
 
 
-nonisolated public struct CoreLogitechGKeyboardState {
+nonisolated public struct CoreLogitechGKeyboardState: Equatable, Hashable {
     public var connected: Bool
     public var name: String
     public var connection: CoreAccessoryConnection?
@@ -1703,76 +1610,32 @@ nonisolated public struct CoreLogitechGKeyboardState {
         self.supportedEffects = supportedEffects
         self.gameModeOn = gameModeOn
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreLogitechGKeyboardState: Equatable, Hashable {
-    public static func ==(lhs: CoreLogitechGKeyboardState, rhs: CoreLogitechGKeyboardState) -> Bool {
-        if lhs.connected != rhs.connected {
-            return false
-        }
-        if lhs.name != rhs.name {
-            return false
-        }
-        if lhs.connection != rhs.connection {
-            return false
-        }
-        if lhs.batteryPercent != rhs.batteryPercent {
-            return false
-        }
-        if lhs.isCharging != rhs.isCharging {
-            return false
-        }
-        if lhs.brightness != rhs.brightness {
-            return false
-        }
-        if lhs.maxBrightness != rhs.maxBrightness {
-            return false
-        }
-        if lhs.lighting != rhs.lighting {
-            return false
-        }
-        if lhs.supportedEffects != rhs.supportedEffects {
-            return false
-        }
-        if lhs.gameModeOn != rhs.gameModeOn {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(connected)
-        hasher.combine(name)
-        hasher.combine(connection)
-        hasher.combine(batteryPercent)
-        hasher.combine(isCharging)
-        hasher.combine(brightness)
-        hasher.combine(maxBrightness)
-        hasher.combine(lighting)
-        hasher.combine(supportedEffects)
-        hasher.combine(gameModeOn)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreLogitechGKeyboardState: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeLogitechGKeyboardState: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreLogitechGKeyboardState: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreLogitechGKeyboardState {
         return
             try CoreLogitechGKeyboardState(
                 connected: FfiConverterBool.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
-                connection: FfiConverterOptionTypeAccessoryConnection.read(from: &buf), 
+                connection: FfiConverterOptionTypeCoreAccessoryConnection.read(from: &buf), 
                 batteryPercent: FfiConverterOptionUInt8.read(from: &buf), 
                 isCharging: FfiConverterBool.read(from: &buf), 
                 brightness: FfiConverterUInt16.read(from: &buf), 
                 maxBrightness: FfiConverterUInt16.read(from: &buf), 
-                lighting: FfiConverterTypeRgbLighting.read(from: &buf), 
-                supportedEffects: FfiConverterSequenceTypeRgbEffect.read(from: &buf), 
+                lighting: FfiConverterTypeCoreRgbLighting.read(from: &buf), 
+                supportedEffects: FfiConverterSequenceTypeCoreRgbEffect.read(from: &buf), 
                 gameModeOn: FfiConverterBool.read(from: &buf)
         )
     }
@@ -1780,13 +1643,13 @@ nonisolated public struct FfiConverterTypeLogitechGKeyboardState: FfiConverterRu
     public static func write(_ value: CoreLogitechGKeyboardState, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.connected, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
-        FfiConverterOptionTypeAccessoryConnection.write(value.connection, into: &buf)
+        FfiConverterOptionTypeCoreAccessoryConnection.write(value.connection, into: &buf)
         FfiConverterOptionUInt8.write(value.batteryPercent, into: &buf)
         FfiConverterBool.write(value.isCharging, into: &buf)
         FfiConverterUInt16.write(value.brightness, into: &buf)
         FfiConverterUInt16.write(value.maxBrightness, into: &buf)
-        FfiConverterTypeRgbLighting.write(value.lighting, into: &buf)
-        FfiConverterSequenceTypeRgbEffect.write(value.supportedEffects, into: &buf)
+        FfiConverterTypeCoreRgbLighting.write(value.lighting, into: &buf)
+        FfiConverterSequenceTypeCoreRgbEffect.write(value.supportedEffects, into: &buf)
         FfiConverterBool.write(value.gameModeOn, into: &buf)
     }
 }
@@ -1795,19 +1658,19 @@ nonisolated public struct FfiConverterTypeLogitechGKeyboardState: FfiConverterRu
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeLogitechGKeyboardState_lift(_ buf: RustBuffer) throws -> CoreLogitechGKeyboardState {
-    return try FfiConverterTypeLogitechGKeyboardState.lift(buf)
+nonisolated public func FfiConverterTypeCoreLogitechGKeyboardState_lift(_ buf: RustBuffer) throws -> CoreLogitechGKeyboardState {
+    return try FfiConverterTypeCoreLogitechGKeyboardState.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeLogitechGKeyboardState_lower(_ value: CoreLogitechGKeyboardState) -> RustBuffer {
-    return FfiConverterTypeLogitechGKeyboardState.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreLogitechGKeyboardState_lower(_ value: CoreLogitechGKeyboardState) -> RustBuffer {
+    return FfiConverterTypeCoreLogitechGKeyboardState.lower(value)
 }
 
 
-nonisolated public struct CoreLogitechGMouseState {
+nonisolated public struct CoreLogitechGMouseState: Equatable, Hashable {
     public var connected: Bool
     public var name: String
     public var connection: CoreAccessoryConnection?
@@ -1843,90 +1706,26 @@ nonisolated public struct CoreLogitechGMouseState {
         self.forwardButtonAction = forwardButtonAction
         self.savesToOnboardProfile = savesToOnboardProfile
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreLogitechGMouseState: Equatable, Hashable {
-    public static func ==(lhs: CoreLogitechGMouseState, rhs: CoreLogitechGMouseState) -> Bool {
-        if lhs.connected != rhs.connected {
-            return false
-        }
-        if lhs.name != rhs.name {
-            return false
-        }
-        if lhs.connection != rhs.connection {
-            return false
-        }
-        if lhs.batteryPercent != rhs.batteryPercent {
-            return false
-        }
-        if lhs.isCharging != rhs.isCharging {
-            return false
-        }
-        if lhs.dpi != rhs.dpi {
-            return false
-        }
-        if lhs.minDpi != rhs.minDpi {
-            return false
-        }
-        if lhs.maxDpi != rhs.maxDpi {
-            return false
-        }
-        if lhs.reportRateHz != rhs.reportRateHz {
-            return false
-        }
-        if lhs.supportedReportRates != rhs.supportedReportRates {
-            return false
-        }
-        if lhs.liftOffDistance != rhs.liftOffDistance {
-            return false
-        }
-        if lhs.triggers != rhs.triggers {
-            return false
-        }
-        if lhs.backButtonAction != rhs.backButtonAction {
-            return false
-        }
-        if lhs.forwardButtonAction != rhs.forwardButtonAction {
-            return false
-        }
-        if lhs.savesToOnboardProfile != rhs.savesToOnboardProfile {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(connected)
-        hasher.combine(name)
-        hasher.combine(connection)
-        hasher.combine(batteryPercent)
-        hasher.combine(isCharging)
-        hasher.combine(dpi)
-        hasher.combine(minDpi)
-        hasher.combine(maxDpi)
-        hasher.combine(reportRateHz)
-        hasher.combine(supportedReportRates)
-        hasher.combine(liftOffDistance)
-        hasher.combine(triggers)
-        hasher.combine(backButtonAction)
-        hasher.combine(forwardButtonAction)
-        hasher.combine(savesToOnboardProfile)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreLogitechGMouseState: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeLogitechGMouseState: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreLogitechGMouseState: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreLogitechGMouseState {
         return
             try CoreLogitechGMouseState(
                 connected: FfiConverterBool.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
-                connection: FfiConverterOptionTypeAccessoryConnection.read(from: &buf), 
+                connection: FfiConverterOptionTypeCoreAccessoryConnection.read(from: &buf), 
                 batteryPercent: FfiConverterOptionUInt8.read(from: &buf), 
                 isCharging: FfiConverterBool.read(from: &buf), 
                 dpi: FfiConverterUInt16.read(from: &buf), 
@@ -1935,9 +1734,9 @@ nonisolated public struct FfiConverterTypeLogitechGMouseState: FfiConverterRustB
                 reportRateHz: FfiConverterUInt16.read(from: &buf), 
                 supportedReportRates: FfiConverterSequenceUInt16.read(from: &buf), 
                 liftOffDistance: FfiConverterUInt8.read(from: &buf), 
-                triggers: FfiConverterOptionTypeTriggerSettings.read(from: &buf), 
-                backButtonAction: FfiConverterTypeAccessoryButtonAction.read(from: &buf), 
-                forwardButtonAction: FfiConverterTypeAccessoryButtonAction.read(from: &buf), 
+                triggers: FfiConverterOptionTypeCoreTriggerSettings.read(from: &buf), 
+                backButtonAction: FfiConverterTypeCoreButtonAction.read(from: &buf), 
+                forwardButtonAction: FfiConverterTypeCoreButtonAction.read(from: &buf), 
                 savesToOnboardProfile: FfiConverterBool.read(from: &buf)
         )
     }
@@ -1945,7 +1744,7 @@ nonisolated public struct FfiConverterTypeLogitechGMouseState: FfiConverterRustB
     public static func write(_ value: CoreLogitechGMouseState, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.connected, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
-        FfiConverterOptionTypeAccessoryConnection.write(value.connection, into: &buf)
+        FfiConverterOptionTypeCoreAccessoryConnection.write(value.connection, into: &buf)
         FfiConverterOptionUInt8.write(value.batteryPercent, into: &buf)
         FfiConverterBool.write(value.isCharging, into: &buf)
         FfiConverterUInt16.write(value.dpi, into: &buf)
@@ -1954,9 +1753,9 @@ nonisolated public struct FfiConverterTypeLogitechGMouseState: FfiConverterRustB
         FfiConverterUInt16.write(value.reportRateHz, into: &buf)
         FfiConverterSequenceUInt16.write(value.supportedReportRates, into: &buf)
         FfiConverterUInt8.write(value.liftOffDistance, into: &buf)
-        FfiConverterOptionTypeTriggerSettings.write(value.triggers, into: &buf)
-        FfiConverterTypeAccessoryButtonAction.write(value.backButtonAction, into: &buf)
-        FfiConverterTypeAccessoryButtonAction.write(value.forwardButtonAction, into: &buf)
+        FfiConverterOptionTypeCoreTriggerSettings.write(value.triggers, into: &buf)
+        FfiConverterTypeCoreButtonAction.write(value.backButtonAction, into: &buf)
+        FfiConverterTypeCoreButtonAction.write(value.forwardButtonAction, into: &buf)
         FfiConverterBool.write(value.savesToOnboardProfile, into: &buf)
     }
 }
@@ -1965,22 +1764,22 @@ nonisolated public struct FfiConverterTypeLogitechGMouseState: FfiConverterRustB
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeLogitechGMouseState_lift(_ buf: RustBuffer) throws -> CoreLogitechGMouseState {
-    return try FfiConverterTypeLogitechGMouseState.lift(buf)
+nonisolated public func FfiConverterTypeCoreLogitechGMouseState_lift(_ buf: RustBuffer) throws -> CoreLogitechGMouseState {
+    return try FfiConverterTypeCoreLogitechGMouseState.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeLogitechGMouseState_lower(_ value: CoreLogitechGMouseState) -> RustBuffer {
-    return FfiConverterTypeLogitechGMouseState.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreLogitechGMouseState_lower(_ value: CoreLogitechGMouseState) -> RustBuffer {
+    return FfiConverterTypeCoreLogitechGMouseState.lower(value)
 }
 
 
 /**
  * A global shortcut in the Mac app: a Carbon virtual key code and modifier flags.
  */
-nonisolated public struct CoreMacHotkey {
+nonisolated public struct CoreMacHotkey: Equatable, Hashable {
     /**
      * The Mac app's `HotKeyAction` raw value, e.g. `toggleCaffeine`.
      */
@@ -2006,40 +1805,20 @@ nonisolated public struct CoreMacHotkey {
         self.carbonModifiers = carbonModifiers
         self.keyLabel = keyLabel
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreMacHotkey: Equatable, Hashable {
-    public static func ==(lhs: CoreMacHotkey, rhs: CoreMacHotkey) -> Bool {
-        if lhs.action != rhs.action {
-            return false
-        }
-        if lhs.keyCode != rhs.keyCode {
-            return false
-        }
-        if lhs.carbonModifiers != rhs.carbonModifiers {
-            return false
-        }
-        if lhs.keyLabel != rhs.keyLabel {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(action)
-        hasher.combine(keyCode)
-        hasher.combine(carbonModifiers)
-        hasher.combine(keyLabel)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreMacHotkey: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeMacHotkey: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreMacHotkey: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreMacHotkey {
         return
             try CoreMacHotkey(
@@ -2062,22 +1841,22 @@ nonisolated public struct FfiConverterTypeMacHotkey: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeMacHotkey_lift(_ buf: RustBuffer) throws -> CoreMacHotkey {
-    return try FfiConverterTypeMacHotkey.lift(buf)
+nonisolated public func FfiConverterTypeCoreMacHotkey_lift(_ buf: RustBuffer) throws -> CoreMacHotkey {
+    return try FfiConverterTypeCoreMacHotkey.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeMacHotkey_lower(_ value: CoreMacHotkey) -> RustBuffer {
-    return FfiConverterTypeMacHotkey.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreMacHotkey_lower(_ value: CoreMacHotkey) -> RustBuffer {
+    return FfiConverterTypeCoreMacHotkey.lower(value)
 }
 
 
 /**
  * Persisted per-monitor settings keyed by EDID identity.
  */
-nonisolated public struct CoreMonitorSettings {
+nonisolated public struct CoreMonitorSettings: Equatable, Hashable {
     public var brightness: Float?
     public var volume: Float?
     public var isMuted: Bool
@@ -2091,40 +1870,20 @@ nonisolated public struct CoreMonitorSettings {
         self.isMuted = isMuted
         self.inputSources = inputSources
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreMonitorSettings: Equatable, Hashable {
-    public static func ==(lhs: CoreMonitorSettings, rhs: CoreMonitorSettings) -> Bool {
-        if lhs.brightness != rhs.brightness {
-            return false
-        }
-        if lhs.volume != rhs.volume {
-            return false
-        }
-        if lhs.isMuted != rhs.isMuted {
-            return false
-        }
-        if lhs.inputSources != rhs.inputSources {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(brightness)
-        hasher.combine(volume)
-        hasher.combine(isMuted)
-        hasher.combine(inputSources)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreMonitorSettings: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeMonitorSettings: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreMonitorSettings: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreMonitorSettings {
         return
             try CoreMonitorSettings(
@@ -2147,22 +1906,22 @@ nonisolated public struct FfiConverterTypeMonitorSettings: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeMonitorSettings_lift(_ buf: RustBuffer) throws -> CoreMonitorSettings {
-    return try FfiConverterTypeMonitorSettings.lift(buf)
+nonisolated public func FfiConverterTypeCoreMonitorSettings_lift(_ buf: RustBuffer) throws -> CoreMonitorSettings {
+    return try FfiConverterTypeCoreMonitorSettings.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeMonitorSettings_lower(_ value: CoreMonitorSettings) -> RustBuffer {
-    return FfiConverterTypeMonitorSettings.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreMonitorSettings_lower(_ value: CoreMonitorSettings) -> RustBuffer {
+    return FfiConverterTypeCoreMonitorSettings.lower(value)
 }
 
 
 /**
  * One F-row key: what's printed on it (its task ID) and whether it can be remapped.
  */
-nonisolated public struct CoreMxKeyboardKey {
+nonisolated public struct CoreMxKeyboardKey: Equatable, Hashable {
     /**
      * 1-based F-key position.
      */
@@ -2180,36 +1939,20 @@ nonisolated public struct CoreMxKeyboardKey {
         self.taskId = taskId
         self.divertable = divertable
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreMxKeyboardKey: Equatable, Hashable {
-    public static func ==(lhs: CoreMxKeyboardKey, rhs: CoreMxKeyboardKey) -> Bool {
-        if lhs.position != rhs.position {
-            return false
-        }
-        if lhs.taskId != rhs.taskId {
-            return false
-        }
-        if lhs.divertable != rhs.divertable {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(position)
-        hasher.combine(taskId)
-        hasher.combine(divertable)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreMxKeyboardKey: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeMxKeyboardKey: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreMxKeyboardKey: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreMxKeyboardKey {
         return
             try CoreMxKeyboardKey(
@@ -2230,19 +1973,19 @@ nonisolated public struct FfiConverterTypeMxKeyboardKey: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeMxKeyboardKey_lift(_ buf: RustBuffer) throws -> CoreMxKeyboardKey {
-    return try FfiConverterTypeMxKeyboardKey.lift(buf)
+nonisolated public func FfiConverterTypeCoreMxKeyboardKey_lift(_ buf: RustBuffer) throws -> CoreMxKeyboardKey {
+    return try FfiConverterTypeCoreMxKeyboardKey.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeMxKeyboardKey_lower(_ value: CoreMxKeyboardKey) -> RustBuffer {
-    return FfiConverterTypeMxKeyboardKey.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreMxKeyboardKey_lower(_ value: CoreMxKeyboardKey) -> RustBuffer {
+    return FfiConverterTypeCoreMxKeyboardKey.lower(value)
 }
 
 
-nonisolated public struct CoreMxKeyboardState {
+nonisolated public struct CoreMxKeyboardState: Equatable, Hashable {
     public var connected: Bool
     public var name: String
     public var connection: CoreAccessoryConnection?
@@ -2302,133 +2045,61 @@ nonisolated public struct CoreMxKeyboardState {
         self.backlightAvailable = backlightAvailable
         self.keys = keys
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreMxKeyboardState: Equatable, Hashable {
-    public static func ==(lhs: CoreMxKeyboardState, rhs: CoreMxKeyboardState) -> Bool {
-        if lhs.connected != rhs.connected {
-            return false
-        }
-        if lhs.name != rhs.name {
-            return false
-        }
-        if lhs.connection != rhs.connection {
-            return false
-        }
-        if lhs.batteryPercent != rhs.batteryPercent {
-            return false
-        }
-        if lhs.isCharging != rhs.isCharging {
-            return false
-        }
-        if lhs.backlightEnabled != rhs.backlightEnabled {
-            return false
-        }
-        if lhs.automaticBrightness != rhs.automaticBrightness {
-            return false
-        }
-        if lhs.batterySaving != rhs.batterySaving {
-            return false
-        }
-        if lhs.backlightLevel != rhs.backlightLevel {
-            return false
-        }
-        if lhs.backlightEffect != rhs.backlightEffect {
-            return false
-        }
-        if lhs.supportedEffects != rhs.supportedEffects {
-            return false
-        }
-        if lhs.durationSeconds != rhs.durationSeconds {
-            return false
-        }
-        if lhs.fnInversion != rhs.fnInversion {
-            return false
-        }
-        if lhs.currentHost != rhs.currentHost {
-            return false
-        }
-        if lhs.keyActions != rhs.keyActions {
-            return false
-        }
-        if lhs.backlightAvailable != rhs.backlightAvailable {
-            return false
-        }
-        if lhs.keys != rhs.keys {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(connected)
-        hasher.combine(name)
-        hasher.combine(connection)
-        hasher.combine(batteryPercent)
-        hasher.combine(isCharging)
-        hasher.combine(backlightEnabled)
-        hasher.combine(automaticBrightness)
-        hasher.combine(batterySaving)
-        hasher.combine(backlightLevel)
-        hasher.combine(backlightEffect)
-        hasher.combine(supportedEffects)
-        hasher.combine(durationSeconds)
-        hasher.combine(fnInversion)
-        hasher.combine(currentHost)
-        hasher.combine(keyActions)
-        hasher.combine(backlightAvailable)
-        hasher.combine(keys)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreMxKeyboardState: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeMxKeyboardState: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreMxKeyboardState: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreMxKeyboardState {
         return
             try CoreMxKeyboardState(
                 connected: FfiConverterBool.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
-                connection: FfiConverterOptionTypeAccessoryConnection.read(from: &buf), 
+                connection: FfiConverterOptionTypeCoreAccessoryConnection.read(from: &buf), 
                 batteryPercent: FfiConverterOptionUInt8.read(from: &buf), 
                 isCharging: FfiConverterBool.read(from: &buf), 
                 backlightEnabled: FfiConverterBool.read(from: &buf), 
                 automaticBrightness: FfiConverterBool.read(from: &buf), 
                 batterySaving: FfiConverterBool.read(from: &buf), 
                 backlightLevel: FfiConverterUInt8.read(from: &buf), 
-                backlightEffect: FfiConverterTypeBacklightEffect.read(from: &buf), 
-                supportedEffects: FfiConverterSequenceTypeBacklightEffect.read(from: &buf), 
+                backlightEffect: FfiConverterTypeCoreBacklightEffect.read(from: &buf), 
+                supportedEffects: FfiConverterSequenceTypeCoreBacklightEffect.read(from: &buf), 
                 durationSeconds: FfiConverterUInt16.read(from: &buf), 
                 fnInversion: FfiConverterOptionBool.read(from: &buf), 
                 currentHost: FfiConverterOptionUInt8.read(from: &buf), 
-                keyActions: FfiConverterDictionaryUInt8TypeAccessoryButtonAction.read(from: &buf), 
+                keyActions: FfiConverterDictionaryUInt8TypeCoreButtonAction.read(from: &buf), 
                 backlightAvailable: FfiConverterBool.read(from: &buf), 
-                keys: FfiConverterSequenceTypeMxKeyboardKey.read(from: &buf)
+                keys: FfiConverterSequenceTypeCoreMxKeyboardKey.read(from: &buf)
         )
     }
 
     public static func write(_ value: CoreMxKeyboardState, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.connected, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
-        FfiConverterOptionTypeAccessoryConnection.write(value.connection, into: &buf)
+        FfiConverterOptionTypeCoreAccessoryConnection.write(value.connection, into: &buf)
         FfiConverterOptionUInt8.write(value.batteryPercent, into: &buf)
         FfiConverterBool.write(value.isCharging, into: &buf)
         FfiConverterBool.write(value.backlightEnabled, into: &buf)
         FfiConverterBool.write(value.automaticBrightness, into: &buf)
         FfiConverterBool.write(value.batterySaving, into: &buf)
         FfiConverterUInt8.write(value.backlightLevel, into: &buf)
-        FfiConverterTypeBacklightEffect.write(value.backlightEffect, into: &buf)
-        FfiConverterSequenceTypeBacklightEffect.write(value.supportedEffects, into: &buf)
+        FfiConverterTypeCoreBacklightEffect.write(value.backlightEffect, into: &buf)
+        FfiConverterSequenceTypeCoreBacklightEffect.write(value.supportedEffects, into: &buf)
         FfiConverterUInt16.write(value.durationSeconds, into: &buf)
         FfiConverterOptionBool.write(value.fnInversion, into: &buf)
         FfiConverterOptionUInt8.write(value.currentHost, into: &buf)
-        FfiConverterDictionaryUInt8TypeAccessoryButtonAction.write(value.keyActions, into: &buf)
+        FfiConverterDictionaryUInt8TypeCoreButtonAction.write(value.keyActions, into: &buf)
         FfiConverterBool.write(value.backlightAvailable, into: &buf)
-        FfiConverterSequenceTypeMxKeyboardKey.write(value.keys, into: &buf)
+        FfiConverterSequenceTypeCoreMxKeyboardKey.write(value.keys, into: &buf)
     }
 }
 
@@ -2436,22 +2107,22 @@ nonisolated public struct FfiConverterTypeMxKeyboardState: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeMxKeyboardState_lift(_ buf: RustBuffer) throws -> CoreMxKeyboardState {
-    return try FfiConverterTypeMxKeyboardState.lift(buf)
+nonisolated public func FfiConverterTypeCoreMxKeyboardState_lift(_ buf: RustBuffer) throws -> CoreMxKeyboardState {
+    return try FfiConverterTypeCoreMxKeyboardState.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeMxKeyboardState_lower(_ value: CoreMxKeyboardState) -> RustBuffer {
-    return FfiConverterTypeMxKeyboardState.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreMxKeyboardState_lower(_ value: CoreMxKeyboardState) -> RustBuffer {
+    return FfiConverterTypeCoreMxKeyboardState.lower(value)
 }
 
 
 /**
  * Editable MX Master behavioral settings (scrolling, thumbwheel, buttons, gestures, onboard memory).
  */
-nonisolated public struct CoreMxMasterOptions {
+nonisolated public struct CoreMxMasterOptions: Equatable, Hashable {
     public var standardVerticalScroll: Bool
     public var smoothScrolling: Bool
     public var scrollSpeedMultiplier: Double
@@ -2491,111 +2162,39 @@ nonisolated public struct CoreMxMasterOptions {
         self.gestureRightAction = gestureRightAction
         self.savesToMouse = savesToMouse
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreMxMasterOptions: Equatable, Hashable {
-    public static func ==(lhs: CoreMxMasterOptions, rhs: CoreMxMasterOptions) -> Bool {
-        if lhs.standardVerticalScroll != rhs.standardVerticalScroll {
-            return false
-        }
-        if lhs.smoothScrolling != rhs.smoothScrolling {
-            return false
-        }
-        if lhs.scrollSpeedMultiplier != rhs.scrollSpeedMultiplier {
-            return false
-        }
-        if lhs.thumbwheelAction != rhs.thumbwheelAction {
-            return false
-        }
-        if lhs.invertThumbwheel != rhs.invertThumbwheel {
-            return false
-        }
-        if lhs.middleButtonAction != rhs.middleButtonAction {
-            return false
-        }
-        if lhs.backButtonAction != rhs.backButtonAction {
-            return false
-        }
-        if lhs.forwardButtonAction != rhs.forwardButtonAction {
-            return false
-        }
-        if lhs.gestureButtonAction != rhs.gestureButtonAction {
-            return false
-        }
-        if lhs.modeShiftButtonAction != rhs.modeShiftButtonAction {
-            return false
-        }
-        if lhs.hapticPanelButtonAction != rhs.hapticPanelButtonAction {
-            return false
-        }
-        if lhs.gesturesEnabled != rhs.gesturesEnabled {
-            return false
-        }
-        if lhs.gestureUpAction != rhs.gestureUpAction {
-            return false
-        }
-        if lhs.gestureDownAction != rhs.gestureDownAction {
-            return false
-        }
-        if lhs.gestureLeftAction != rhs.gestureLeftAction {
-            return false
-        }
-        if lhs.gestureRightAction != rhs.gestureRightAction {
-            return false
-        }
-        if lhs.savesToMouse != rhs.savesToMouse {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(standardVerticalScroll)
-        hasher.combine(smoothScrolling)
-        hasher.combine(scrollSpeedMultiplier)
-        hasher.combine(thumbwheelAction)
-        hasher.combine(invertThumbwheel)
-        hasher.combine(middleButtonAction)
-        hasher.combine(backButtonAction)
-        hasher.combine(forwardButtonAction)
-        hasher.combine(gestureButtonAction)
-        hasher.combine(modeShiftButtonAction)
-        hasher.combine(hapticPanelButtonAction)
-        hasher.combine(gesturesEnabled)
-        hasher.combine(gestureUpAction)
-        hasher.combine(gestureDownAction)
-        hasher.combine(gestureLeftAction)
-        hasher.combine(gestureRightAction)
-        hasher.combine(savesToMouse)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreMxMasterOptions: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeMxMasterOptions: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreMxMasterOptions: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreMxMasterOptions {
         return
             try CoreMxMasterOptions(
                 standardVerticalScroll: FfiConverterBool.read(from: &buf), 
                 smoothScrolling: FfiConverterBool.read(from: &buf), 
                 scrollSpeedMultiplier: FfiConverterDouble.read(from: &buf), 
-                thumbwheelAction: FfiConverterTypeMxThumbwheelAction.read(from: &buf), 
+                thumbwheelAction: FfiConverterTypeCoreThumbwheelAction.read(from: &buf), 
                 invertThumbwheel: FfiConverterBool.read(from: &buf), 
-                middleButtonAction: FfiConverterTypeAccessoryButtonAction.read(from: &buf), 
-                backButtonAction: FfiConverterTypeAccessoryButtonAction.read(from: &buf), 
-                forwardButtonAction: FfiConverterTypeAccessoryButtonAction.read(from: &buf), 
-                gestureButtonAction: FfiConverterTypeAccessoryButtonAction.read(from: &buf), 
-                modeShiftButtonAction: FfiConverterTypeAccessoryButtonAction.read(from: &buf), 
-                hapticPanelButtonAction: FfiConverterTypeAccessoryButtonAction.read(from: &buf), 
+                middleButtonAction: FfiConverterTypeCoreButtonAction.read(from: &buf), 
+                backButtonAction: FfiConverterTypeCoreButtonAction.read(from: &buf), 
+                forwardButtonAction: FfiConverterTypeCoreButtonAction.read(from: &buf), 
+                gestureButtonAction: FfiConverterTypeCoreButtonAction.read(from: &buf), 
+                modeShiftButtonAction: FfiConverterTypeCoreButtonAction.read(from: &buf), 
+                hapticPanelButtonAction: FfiConverterTypeCoreButtonAction.read(from: &buf), 
                 gesturesEnabled: FfiConverterBool.read(from: &buf), 
-                gestureUpAction: FfiConverterTypeAccessoryButtonAction.read(from: &buf), 
-                gestureDownAction: FfiConverterTypeAccessoryButtonAction.read(from: &buf), 
-                gestureLeftAction: FfiConverterTypeAccessoryButtonAction.read(from: &buf), 
-                gestureRightAction: FfiConverterTypeAccessoryButtonAction.read(from: &buf), 
+                gestureUpAction: FfiConverterTypeCoreButtonAction.read(from: &buf), 
+                gestureDownAction: FfiConverterTypeCoreButtonAction.read(from: &buf), 
+                gestureLeftAction: FfiConverterTypeCoreButtonAction.read(from: &buf), 
+                gestureRightAction: FfiConverterTypeCoreButtonAction.read(from: &buf), 
                 savesToMouse: FfiConverterBool.read(from: &buf)
         )
     }
@@ -2604,19 +2203,19 @@ nonisolated public struct FfiConverterTypeMxMasterOptions: FfiConverterRustBuffe
         FfiConverterBool.write(value.standardVerticalScroll, into: &buf)
         FfiConverterBool.write(value.smoothScrolling, into: &buf)
         FfiConverterDouble.write(value.scrollSpeedMultiplier, into: &buf)
-        FfiConverterTypeMxThumbwheelAction.write(value.thumbwheelAction, into: &buf)
+        FfiConverterTypeCoreThumbwheelAction.write(value.thumbwheelAction, into: &buf)
         FfiConverterBool.write(value.invertThumbwheel, into: &buf)
-        FfiConverterTypeAccessoryButtonAction.write(value.middleButtonAction, into: &buf)
-        FfiConverterTypeAccessoryButtonAction.write(value.backButtonAction, into: &buf)
-        FfiConverterTypeAccessoryButtonAction.write(value.forwardButtonAction, into: &buf)
-        FfiConverterTypeAccessoryButtonAction.write(value.gestureButtonAction, into: &buf)
-        FfiConverterTypeAccessoryButtonAction.write(value.modeShiftButtonAction, into: &buf)
-        FfiConverterTypeAccessoryButtonAction.write(value.hapticPanelButtonAction, into: &buf)
+        FfiConverterTypeCoreButtonAction.write(value.middleButtonAction, into: &buf)
+        FfiConverterTypeCoreButtonAction.write(value.backButtonAction, into: &buf)
+        FfiConverterTypeCoreButtonAction.write(value.forwardButtonAction, into: &buf)
+        FfiConverterTypeCoreButtonAction.write(value.gestureButtonAction, into: &buf)
+        FfiConverterTypeCoreButtonAction.write(value.modeShiftButtonAction, into: &buf)
+        FfiConverterTypeCoreButtonAction.write(value.hapticPanelButtonAction, into: &buf)
         FfiConverterBool.write(value.gesturesEnabled, into: &buf)
-        FfiConverterTypeAccessoryButtonAction.write(value.gestureUpAction, into: &buf)
-        FfiConverterTypeAccessoryButtonAction.write(value.gestureDownAction, into: &buf)
-        FfiConverterTypeAccessoryButtonAction.write(value.gestureLeftAction, into: &buf)
-        FfiConverterTypeAccessoryButtonAction.write(value.gestureRightAction, into: &buf)
+        FfiConverterTypeCoreButtonAction.write(value.gestureUpAction, into: &buf)
+        FfiConverterTypeCoreButtonAction.write(value.gestureDownAction, into: &buf)
+        FfiConverterTypeCoreButtonAction.write(value.gestureLeftAction, into: &buf)
+        FfiConverterTypeCoreButtonAction.write(value.gestureRightAction, into: &buf)
         FfiConverterBool.write(value.savesToMouse, into: &buf)
     }
 }
@@ -2625,19 +2224,123 @@ nonisolated public struct FfiConverterTypeMxMasterOptions: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeMxMasterOptions_lift(_ buf: RustBuffer) throws -> CoreMxMasterOptions {
-    return try FfiConverterTypeMxMasterOptions.lift(buf)
+nonisolated public func FfiConverterTypeCoreMxMasterOptions_lift(_ buf: RustBuffer) throws -> CoreMxMasterOptions {
+    return try FfiConverterTypeCoreMxMasterOptions.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeMxMasterOptions_lower(_ value: CoreMxMasterOptions) -> RustBuffer {
-    return FfiConverterTypeMxMasterOptions.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreMxMasterOptions_lower(_ value: CoreMxMasterOptions) -> RustBuffer {
+    return FfiConverterTypeCoreMxMasterOptions.lower(value)
 }
 
 
-nonisolated public struct CoreRazerDockState {
+nonisolated public struct CoreMxMasterState: Equatable, Hashable {
+    public var connected: Bool
+    public var name: String
+    public var connection: CoreAccessoryConnection?
+    public var batteryPercent: UInt8?
+    public var isCharging: Bool
+    public var dpi: UInt16
+    public var minDpi: UInt16
+    public var maxDpi: UInt16
+    public var dpiStep: UInt16
+    public var wheelMode: CoreWheelMode
+    public var smartShiftEnabled: Bool
+    public var smartShiftThreshold: UInt8
+    /**
+     * Serialized inline, so the JSON carries the options next to the fields above.
+     */
+    public var options: CoreMxMasterOptions
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(connected: Bool, name: String, connection: CoreAccessoryConnection?, batteryPercent: UInt8?, isCharging: Bool, dpi: UInt16, minDpi: UInt16, maxDpi: UInt16, dpiStep: UInt16, wheelMode: CoreWheelMode, smartShiftEnabled: Bool, smartShiftThreshold: UInt8, 
+        /**
+         * Serialized inline, so the JSON carries the options next to the fields above.
+         */options: CoreMxMasterOptions) {
+        self.connected = connected
+        self.name = name
+        self.connection = connection
+        self.batteryPercent = batteryPercent
+        self.isCharging = isCharging
+        self.dpi = dpi
+        self.minDpi = minDpi
+        self.maxDpi = maxDpi
+        self.dpiStep = dpiStep
+        self.wheelMode = wheelMode
+        self.smartShiftEnabled = smartShiftEnabled
+        self.smartShiftThreshold = smartShiftThreshold
+        self.options = options
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+nonisolated extension CoreMxMasterState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreMxMasterState: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreMxMasterState {
+        return
+            try CoreMxMasterState(
+                connected: FfiConverterBool.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                connection: FfiConverterOptionTypeCoreAccessoryConnection.read(from: &buf), 
+                batteryPercent: FfiConverterOptionUInt8.read(from: &buf), 
+                isCharging: FfiConverterBool.read(from: &buf), 
+                dpi: FfiConverterUInt16.read(from: &buf), 
+                minDpi: FfiConverterUInt16.read(from: &buf), 
+                maxDpi: FfiConverterUInt16.read(from: &buf), 
+                dpiStep: FfiConverterUInt16.read(from: &buf), 
+                wheelMode: FfiConverterTypeCoreWheelMode.read(from: &buf), 
+                smartShiftEnabled: FfiConverterBool.read(from: &buf), 
+                smartShiftThreshold: FfiConverterUInt8.read(from: &buf), 
+                options: FfiConverterTypeCoreMxMasterOptions.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoreMxMasterState, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.connected, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterOptionTypeCoreAccessoryConnection.write(value.connection, into: &buf)
+        FfiConverterOptionUInt8.write(value.batteryPercent, into: &buf)
+        FfiConverterBool.write(value.isCharging, into: &buf)
+        FfiConverterUInt16.write(value.dpi, into: &buf)
+        FfiConverterUInt16.write(value.minDpi, into: &buf)
+        FfiConverterUInt16.write(value.maxDpi, into: &buf)
+        FfiConverterUInt16.write(value.dpiStep, into: &buf)
+        FfiConverterTypeCoreWheelMode.write(value.wheelMode, into: &buf)
+        FfiConverterBool.write(value.smartShiftEnabled, into: &buf)
+        FfiConverterUInt8.write(value.smartShiftThreshold, into: &buf)
+        FfiConverterTypeCoreMxMasterOptions.write(value.options, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreMxMasterState_lift(_ buf: RustBuffer) throws -> CoreMxMasterState {
+    return try FfiConverterTypeCoreMxMasterState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable nonisolated public func FfiConverterTypeCoreMxMasterState_lower(_ value: CoreMxMasterState) -> RustBuffer {
+    return FfiConverterTypeCoreMxMasterState.lower(value)
+}
+
+
+nonisolated public struct CoreRazerDockState: Equatable, Hashable {
     public var connected: Bool
     public var name: String
     public var firmware: String?
@@ -2657,52 +2360,20 @@ nonisolated public struct CoreRazerDockState {
         self.lighting = lighting
         self.ports = ports
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreRazerDockState: Equatable, Hashable {
-    public static func ==(lhs: CoreRazerDockState, rhs: CoreRazerDockState) -> Bool {
-        if lhs.connected != rhs.connected {
-            return false
-        }
-        if lhs.name != rhs.name {
-            return false
-        }
-        if lhs.firmware != rhs.firmware {
-            return false
-        }
-        if lhs.serialNumber != rhs.serialNumber {
-            return false
-        }
-        if lhs.brightness != rhs.brightness {
-            return false
-        }
-        if lhs.lighting != rhs.lighting {
-            return false
-        }
-        if lhs.ports != rhs.ports {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(connected)
-        hasher.combine(name)
-        hasher.combine(firmware)
-        hasher.combine(serialNumber)
-        hasher.combine(brightness)
-        hasher.combine(lighting)
-        hasher.combine(ports)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreRazerDockState: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeRazerDockState: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreRazerDockState: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreRazerDockState {
         return
             try CoreRazerDockState(
@@ -2711,8 +2382,8 @@ nonisolated public struct FfiConverterTypeRazerDockState: FfiConverterRustBuffer
                 firmware: FfiConverterOptionString.read(from: &buf), 
                 serialNumber: FfiConverterOptionString.read(from: &buf), 
                 brightness: FfiConverterOptionUInt8.read(from: &buf), 
-                lighting: FfiConverterOptionTypeRazerLighting.read(from: &buf), 
-                ports: FfiConverterTypeDockLayout.read(from: &buf)
+                lighting: FfiConverterOptionTypeCoreRazerLighting.read(from: &buf), 
+                ports: FfiConverterTypeCoreDockLayout.read(from: &buf)
         )
     }
 
@@ -2722,8 +2393,8 @@ nonisolated public struct FfiConverterTypeRazerDockState: FfiConverterRustBuffer
         FfiConverterOptionString.write(value.firmware, into: &buf)
         FfiConverterOptionString.write(value.serialNumber, into: &buf)
         FfiConverterOptionUInt8.write(value.brightness, into: &buf)
-        FfiConverterOptionTypeRazerLighting.write(value.lighting, into: &buf)
-        FfiConverterTypeDockLayout.write(value.ports, into: &buf)
+        FfiConverterOptionTypeCoreRazerLighting.write(value.lighting, into: &buf)
+        FfiConverterTypeCoreDockLayout.write(value.ports, into: &buf)
     }
 }
 
@@ -2731,19 +2402,19 @@ nonisolated public struct FfiConverterTypeRazerDockState: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeRazerDockState_lift(_ buf: RustBuffer) throws -> CoreRazerDockState {
-    return try FfiConverterTypeRazerDockState.lift(buf)
+nonisolated public func FfiConverterTypeCoreRazerDockState_lift(_ buf: RustBuffer) throws -> CoreRazerDockState {
+    return try FfiConverterTypeCoreRazerDockState.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeRazerDockState_lower(_ value: CoreRazerDockState) -> RustBuffer {
-    return FfiConverterTypeRazerDockState.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreRazerDockState_lower(_ value: CoreRazerDockState) -> RustBuffer {
+    return FfiConverterTypeCoreRazerDockState.lower(value)
 }
 
 
-nonisolated public struct CoreRazerLighting {
+nonisolated public struct CoreRazerLighting: Equatable, Hashable {
     public var mode: CoreRazerMode?
     public var primary: CoreRazerRgb
     public var secondary: CoreRazerRgb
@@ -2759,61 +2430,37 @@ nonisolated public struct CoreRazerLighting {
         self.breathing = breathing
         self.waveDirection = waveDirection
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreRazerLighting: Equatable, Hashable {
-    public static func ==(lhs: CoreRazerLighting, rhs: CoreRazerLighting) -> Bool {
-        if lhs.mode != rhs.mode {
-            return false
-        }
-        if lhs.primary != rhs.primary {
-            return false
-        }
-        if lhs.secondary != rhs.secondary {
-            return false
-        }
-        if lhs.breathing != rhs.breathing {
-            return false
-        }
-        if lhs.waveDirection != rhs.waveDirection {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(mode)
-        hasher.combine(primary)
-        hasher.combine(secondary)
-        hasher.combine(breathing)
-        hasher.combine(waveDirection)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreRazerLighting: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeRazerLighting: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreRazerLighting: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreRazerLighting {
         return
             try CoreRazerLighting(
-                mode: FfiConverterOptionTypeRazerMode.read(from: &buf), 
-                primary: FfiConverterTypeRazerRgb.read(from: &buf), 
-                secondary: FfiConverterTypeRazerRgb.read(from: &buf), 
-                breathing: FfiConverterTypeBreathingStyle.read(from: &buf), 
-                waveDirection: FfiConverterTypeWaveDirection.read(from: &buf)
+                mode: FfiConverterOptionTypeCoreRazerMode.read(from: &buf), 
+                primary: FfiConverterTypeCoreRazerRgb.read(from: &buf), 
+                secondary: FfiConverterTypeCoreRazerRgb.read(from: &buf), 
+                breathing: FfiConverterTypeCoreBreathingStyle.read(from: &buf), 
+                waveDirection: FfiConverterTypeCoreWaveDirection.read(from: &buf)
         )
     }
 
     public static func write(_ value: CoreRazerLighting, into buf: inout [UInt8]) {
-        FfiConverterOptionTypeRazerMode.write(value.mode, into: &buf)
-        FfiConverterTypeRazerRgb.write(value.primary, into: &buf)
-        FfiConverterTypeRazerRgb.write(value.secondary, into: &buf)
-        FfiConverterTypeBreathingStyle.write(value.breathing, into: &buf)
-        FfiConverterTypeWaveDirection.write(value.waveDirection, into: &buf)
+        FfiConverterOptionTypeCoreRazerMode.write(value.mode, into: &buf)
+        FfiConverterTypeCoreRazerRgb.write(value.primary, into: &buf)
+        FfiConverterTypeCoreRazerRgb.write(value.secondary, into: &buf)
+        FfiConverterTypeCoreBreathingStyle.write(value.breathing, into: &buf)
+        FfiConverterTypeCoreWaveDirection.write(value.waveDirection, into: &buf)
     }
 }
 
@@ -2821,19 +2468,19 @@ nonisolated public struct FfiConverterTypeRazerLighting: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeRazerLighting_lift(_ buf: RustBuffer) throws -> CoreRazerLighting {
-    return try FfiConverterTypeRazerLighting.lift(buf)
+nonisolated public func FfiConverterTypeCoreRazerLighting_lift(_ buf: RustBuffer) throws -> CoreRazerLighting {
+    return try FfiConverterTypeCoreRazerLighting.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeRazerLighting_lower(_ value: CoreRazerLighting) -> RustBuffer {
-    return FfiConverterTypeRazerLighting.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreRazerLighting_lower(_ value: CoreRazerLighting) -> RustBuffer {
+    return FfiConverterTypeCoreRazerLighting.lower(value)
 }
 
 
-nonisolated public struct CoreRazerRgb {
+nonisolated public struct CoreRazerRgb: Equatable, Hashable {
     public var red: UInt8
     public var green: UInt8
     public var blue: UInt8
@@ -2845,36 +2492,20 @@ nonisolated public struct CoreRazerRgb {
         self.green = green
         self.blue = blue
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreRazerRgb: Equatable, Hashable {
-    public static func ==(lhs: CoreRazerRgb, rhs: CoreRazerRgb) -> Bool {
-        if lhs.red != rhs.red {
-            return false
-        }
-        if lhs.green != rhs.green {
-            return false
-        }
-        if lhs.blue != rhs.blue {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(red)
-        hasher.combine(green)
-        hasher.combine(blue)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreRazerRgb: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeRazerRgb: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreRazerRgb: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreRazerRgb {
         return
             try CoreRazerRgb(
@@ -2895,19 +2526,19 @@ nonisolated public struct FfiConverterTypeRazerRgb: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeRazerRgb_lift(_ buf: RustBuffer) throws -> CoreRazerRgb {
-    return try FfiConverterTypeRazerRgb.lift(buf)
+nonisolated public func FfiConverterTypeCoreRazerRgb_lift(_ buf: RustBuffer) throws -> CoreRazerRgb {
+    return try FfiConverterTypeCoreRazerRgb.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeRazerRgb_lower(_ value: CoreRazerRgb) -> RustBuffer {
-    return FfiConverterTypeRazerRgb.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreRazerRgb_lower(_ value: CoreRazerRgb) -> RustBuffer {
+    return FfiConverterTypeCoreRazerRgb.lower(value)
 }
 
 
-nonisolated public struct CoreRgbColor {
+nonisolated public struct CoreRgbColor: Equatable, Hashable {
     public var red: UInt8
     public var green: UInt8
     public var blue: UInt8
@@ -2919,36 +2550,20 @@ nonisolated public struct CoreRgbColor {
         self.green = green
         self.blue = blue
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreRgbColor: Equatable, Hashable {
-    public static func ==(lhs: CoreRgbColor, rhs: CoreRgbColor) -> Bool {
-        if lhs.red != rhs.red {
-            return false
-        }
-        if lhs.green != rhs.green {
-            return false
-        }
-        if lhs.blue != rhs.blue {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(red)
-        hasher.combine(green)
-        hasher.combine(blue)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreRgbColor: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeRgbColor: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreRgbColor: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreRgbColor {
         return
             try CoreRgbColor(
@@ -2969,19 +2584,19 @@ nonisolated public struct FfiConverterTypeRgbColor: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeRgbColor_lift(_ buf: RustBuffer) throws -> CoreRgbColor {
-    return try FfiConverterTypeRgbColor.lift(buf)
+nonisolated public func FfiConverterTypeCoreRgbColor_lift(_ buf: RustBuffer) throws -> CoreRgbColor {
+    return try FfiConverterTypeCoreRgbColor.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeRgbColor_lower(_ value: CoreRgbColor) -> RustBuffer {
-    return FfiConverterTypeRgbColor.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreRgbColor_lower(_ value: CoreRgbColor) -> RustBuffer {
+    return FfiConverterTypeCoreRgbColor.lower(value)
 }
 
 
-nonisolated public struct CoreRgbLighting {
+nonisolated public struct CoreRgbLighting: Equatable, Hashable {
     public var effect: CoreRgbEffect
     public var color: CoreRgbColor
     /**
@@ -2999,48 +2614,32 @@ nonisolated public struct CoreRgbLighting {
         self.color = color
         self.speed = speed
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreRgbLighting: Equatable, Hashable {
-    public static func ==(lhs: CoreRgbLighting, rhs: CoreRgbLighting) -> Bool {
-        if lhs.effect != rhs.effect {
-            return false
-        }
-        if lhs.color != rhs.color {
-            return false
-        }
-        if lhs.speed != rhs.speed {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(effect)
-        hasher.combine(color)
-        hasher.combine(speed)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreRgbLighting: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeRgbLighting: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreRgbLighting: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreRgbLighting {
         return
             try CoreRgbLighting(
-                effect: FfiConverterTypeRgbEffect.read(from: &buf), 
-                color: FfiConverterTypeRgbColor.read(from: &buf), 
+                effect: FfiConverterTypeCoreRgbEffect.read(from: &buf), 
+                color: FfiConverterTypeCoreRgbColor.read(from: &buf), 
                 speed: FfiConverterUInt8.read(from: &buf)
         )
     }
 
     public static func write(_ value: CoreRgbLighting, into buf: inout [UInt8]) {
-        FfiConverterTypeRgbEffect.write(value.effect, into: &buf)
-        FfiConverterTypeRgbColor.write(value.color, into: &buf)
+        FfiConverterTypeCoreRgbEffect.write(value.effect, into: &buf)
+        FfiConverterTypeCoreRgbColor.write(value.color, into: &buf)
         FfiConverterUInt8.write(value.speed, into: &buf)
     }
 }
@@ -3049,19 +2648,19 @@ nonisolated public struct FfiConverterTypeRgbLighting: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeRgbLighting_lift(_ buf: RustBuffer) throws -> CoreRgbLighting {
-    return try FfiConverterTypeRgbLighting.lift(buf)
+nonisolated public func FfiConverterTypeCoreRgbLighting_lift(_ buf: RustBuffer) throws -> CoreRgbLighting {
+    return try FfiConverterTypeCoreRgbLighting.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeRgbLighting_lower(_ value: CoreRgbLighting) -> RustBuffer {
-    return FfiConverterTypeRgbLighting.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreRgbLighting_lower(_ value: CoreRgbLighting) -> RustBuffer {
+    return FfiConverterTypeCoreRgbLighting.lower(value)
 }
 
 
-nonisolated public struct CoreSatechiHubState {
+nonisolated public struct CoreSatechiHubState: Equatable, Hashable {
     public var connected: Bool
     public var name: String
     public var ports: CoreDockLayout
@@ -3073,49 +2672,33 @@ nonisolated public struct CoreSatechiHubState {
         self.name = name
         self.ports = ports
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreSatechiHubState: Equatable, Hashable {
-    public static func ==(lhs: CoreSatechiHubState, rhs: CoreSatechiHubState) -> Bool {
-        if lhs.connected != rhs.connected {
-            return false
-        }
-        if lhs.name != rhs.name {
-            return false
-        }
-        if lhs.ports != rhs.ports {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(connected)
-        hasher.combine(name)
-        hasher.combine(ports)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreSatechiHubState: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeSatechiHubState: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreSatechiHubState: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreSatechiHubState {
         return
             try CoreSatechiHubState(
                 connected: FfiConverterBool.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
-                ports: FfiConverterTypeDockLayout.read(from: &buf)
+                ports: FfiConverterTypeCoreDockLayout.read(from: &buf)
         )
     }
 
     public static func write(_ value: CoreSatechiHubState, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.connected, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
-        FfiConverterTypeDockLayout.write(value.ports, into: &buf)
+        FfiConverterTypeCoreDockLayout.write(value.ports, into: &buf)
     }
 }
 
@@ -3123,19 +2706,89 @@ nonisolated public struct FfiConverterTypeSatechiHubState: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeSatechiHubState_lift(_ buf: RustBuffer) throws -> CoreSatechiHubState {
-    return try FfiConverterTypeSatechiHubState.lift(buf)
+nonisolated public func FfiConverterTypeCoreSatechiHubState_lift(_ buf: RustBuffer) throws -> CoreSatechiHubState {
+    return try FfiConverterTypeCoreSatechiHubState.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeSatechiHubState_lower(_ value: CoreSatechiHubState) -> RustBuffer {
-    return FfiConverterTypeSatechiHubState.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreSatechiHubState_lower(_ value: CoreSatechiHubState) -> RustBuffer {
+    return FfiConverterTypeCoreSatechiHubState.lower(value)
 }
 
 
-nonisolated public struct CoreTriggerSettings {
+nonisolated public struct CoreThermalSnapshot: Equatable, Hashable {
+    public var supported: Bool
+    public var pressure: CoreThermalPressure
+    public var cpuCelsius: Double?
+    public var gpuCelsius: Double?
+    public var batteryCelsius: Double?
+    public var fans: [CoreFanReading]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(supported: Bool, pressure: CoreThermalPressure, cpuCelsius: Double?, gpuCelsius: Double?, batteryCelsius: Double?, fans: [CoreFanReading]) {
+        self.supported = supported
+        self.pressure = pressure
+        self.cpuCelsius = cpuCelsius
+        self.gpuCelsius = gpuCelsius
+        self.batteryCelsius = batteryCelsius
+        self.fans = fans
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+nonisolated extension CoreThermalSnapshot: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreThermalSnapshot: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreThermalSnapshot {
+        return
+            try CoreThermalSnapshot(
+                supported: FfiConverterBool.read(from: &buf), 
+                pressure: FfiConverterTypeCoreThermalPressure.read(from: &buf), 
+                cpuCelsius: FfiConverterOptionDouble.read(from: &buf), 
+                gpuCelsius: FfiConverterOptionDouble.read(from: &buf), 
+                batteryCelsius: FfiConverterOptionDouble.read(from: &buf), 
+                fans: FfiConverterSequenceTypeCoreFanReading.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoreThermalSnapshot, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.supported, into: &buf)
+        FfiConverterTypeCoreThermalPressure.write(value.pressure, into: &buf)
+        FfiConverterOptionDouble.write(value.cpuCelsius, into: &buf)
+        FfiConverterOptionDouble.write(value.gpuCelsius, into: &buf)
+        FfiConverterOptionDouble.write(value.batteryCelsius, into: &buf)
+        FfiConverterSequenceTypeCoreFanReading.write(value.fans, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreThermalSnapshot_lift(_ buf: RustBuffer) throws -> CoreThermalSnapshot {
+    return try FfiConverterTypeCoreThermalSnapshot.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable nonisolated public func FfiConverterTypeCoreThermalSnapshot_lower(_ value: CoreThermalSnapshot) -> RustBuffer {
+    return FfiConverterTypeCoreThermalSnapshot.lower(value)
+}
+
+
+nonisolated public struct CoreTriggerSettings: Equatable, Hashable {
     public var actuation: UInt8
     public var rapidTrigger: UInt8
     public var haptics: UInt8
@@ -3147,36 +2800,20 @@ nonisolated public struct CoreTriggerSettings {
         self.rapidTrigger = rapidTrigger
         self.haptics = haptics
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreTriggerSettings: Equatable, Hashable {
-    public static func ==(lhs: CoreTriggerSettings, rhs: CoreTriggerSettings) -> Bool {
-        if lhs.actuation != rhs.actuation {
-            return false
-        }
-        if lhs.rapidTrigger != rhs.rapidTrigger {
-            return false
-        }
-        if lhs.haptics != rhs.haptics {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(actuation)
-        hasher.combine(rapidTrigger)
-        hasher.combine(haptics)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreTriggerSettings: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeTriggerSettings: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreTriggerSettings: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreTriggerSettings {
         return
             try CoreTriggerSettings(
@@ -3197,19 +2834,19 @@ nonisolated public struct FfiConverterTypeTriggerSettings: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeTriggerSettings_lift(_ buf: RustBuffer) throws -> CoreTriggerSettings {
-    return try FfiConverterTypeTriggerSettings.lift(buf)
+nonisolated public func FfiConverterTypeCoreTriggerSettings_lift(_ buf: RustBuffer) throws -> CoreTriggerSettings {
+    return try FfiConverterTypeCoreTriggerSettings.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeTriggerSettings_lower(_ value: CoreTriggerSettings) -> RustBuffer {
-    return FfiConverterTypeTriggerSettings.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreTriggerSettings_lower(_ value: CoreTriggerSettings) -> RustBuffer {
+    return FfiConverterTypeCoreTriggerSettings.lower(value)
 }
 
 
-nonisolated public struct CoreVcpValue {
+nonisolated public struct CoreVcpValue: Equatable, Hashable {
     public var current: UInt16
     public var max: UInt16
 
@@ -3219,32 +2856,20 @@ nonisolated public struct CoreVcpValue {
         self.current = current
         self.max = max
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreVcpValue: Equatable, Hashable {
-    public static func ==(lhs: CoreVcpValue, rhs: CoreVcpValue) -> Bool {
-        if lhs.current != rhs.current {
-            return false
-        }
-        if lhs.max != rhs.max {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(current)
-        hasher.combine(max)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreVcpValue: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeVcpValue: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreVcpValue: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreVcpValue {
         return
             try CoreVcpValue(
@@ -3263,19 +2888,19 @@ nonisolated public struct FfiConverterTypeVcpValue: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeVcpValue_lift(_ buf: RustBuffer) throws -> CoreVcpValue {
-    return try FfiConverterTypeVcpValue.lift(buf)
+nonisolated public func FfiConverterTypeCoreVcpValue_lift(_ buf: RustBuffer) throws -> CoreVcpValue {
+    return try FfiConverterTypeCoreVcpValue.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeVcpValue_lower(_ value: CoreVcpValue) -> RustBuffer {
-    return FfiConverterTypeVcpValue.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreVcpValue_lower(_ value: CoreVcpValue) -> RustBuffer {
+    return FfiConverterTypeCoreVcpValue.lower(value)
 }
 
 
-nonisolated public struct CoreWattageSnapshot {
+nonisolated public struct CoreWattageSnapshot: Equatable, Hashable {
     public var supported: Bool
     public var isPluggedIn: Bool
     public var isCharging: Bool
@@ -3313,76 +2938,20 @@ nonisolated public struct CoreWattageSnapshot {
         self.cycleCount = cycleCount
         self.designCycleCount = designCycleCount
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreWattageSnapshot: Equatable, Hashable {
-    public static func ==(lhs: CoreWattageSnapshot, rhs: CoreWattageSnapshot) -> Bool {
-        if lhs.supported != rhs.supported {
-            return false
-        }
-        if lhs.isPluggedIn != rhs.isPluggedIn {
-            return false
-        }
-        if lhs.isCharging != rhs.isCharging {
-            return false
-        }
-        if lhs.batteryLevel != rhs.batteryLevel {
-            return false
-        }
-        if lhs.systemLoadWatts != rhs.systemLoadWatts {
-            return false
-        }
-        if lhs.inputWatts != rhs.inputWatts {
-            return false
-        }
-        if lhs.adapterWatts != rhs.adapterWatts {
-            return false
-        }
-        if lhs.batteryWatts != rhs.batteryWatts {
-            return false
-        }
-        if lhs.voltage != rhs.voltage {
-            return false
-        }
-        if lhs.amperage != rhs.amperage {
-            return false
-        }
-        if lhs.batteryHealthPercent != rhs.batteryHealthPercent {
-            return false
-        }
-        if lhs.cycleCount != rhs.cycleCount {
-            return false
-        }
-        if lhs.designCycleCount != rhs.designCycleCount {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(supported)
-        hasher.combine(isPluggedIn)
-        hasher.combine(isCharging)
-        hasher.combine(batteryLevel)
-        hasher.combine(systemLoadWatts)
-        hasher.combine(inputWatts)
-        hasher.combine(adapterWatts)
-        hasher.combine(batteryWatts)
-        hasher.combine(voltage)
-        hasher.combine(amperage)
-        hasher.combine(batteryHealthPercent)
-        hasher.combine(cycleCount)
-        hasher.combine(designCycleCount)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreWattageSnapshot: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeWattageSnapshot: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreWattageSnapshot: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreWattageSnapshot {
         return
             try CoreWattageSnapshot(
@@ -3423,22 +2992,22 @@ nonisolated public struct FfiConverterTypeWattageSnapshot: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeWattageSnapshot_lift(_ buf: RustBuffer) throws -> CoreWattageSnapshot {
-    return try FfiConverterTypeWattageSnapshot.lift(buf)
+nonisolated public func FfiConverterTypeCoreWattageSnapshot_lift(_ buf: RustBuffer) throws -> CoreWattageSnapshot {
+    return try FfiConverterTypeCoreWattageSnapshot.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeWattageSnapshot_lower(_ value: CoreWattageSnapshot) -> RustBuffer {
-    return FfiConverterTypeWattageSnapshot.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreWattageSnapshot_lower(_ value: CoreWattageSnapshot) -> RustBuffer {
+    return FfiConverterTypeCoreWattageSnapshot.lower(value)
 }
 
 
 /**
  * The Mac app's Wireless Display settings.
  */
-nonisolated public struct CoreWirelessDisplaySettings {
+nonisolated public struct CoreWirelessDisplaySettings: Equatable, Hashable {
     public var connectionMode: CoreWirelessConnectionMode
     public var serverPort: UInt16
     /**
@@ -3468,69 +3037,29 @@ nonisolated public struct CoreWirelessDisplaySettings {
         self.jpegQuality = jpegQuality
         self.allowTouch = allowTouch
     }
+
+    
+
+    
 }
 
-
-
-nonisolated extension CoreWirelessDisplaySettings: Equatable, Hashable {
-    public static func ==(lhs: CoreWirelessDisplaySettings, rhs: CoreWirelessDisplaySettings) -> Bool {
-        if lhs.connectionMode != rhs.connectionMode {
-            return false
-        }
-        if lhs.serverPort != rhs.serverPort {
-            return false
-        }
-        if lhs.captivePortalBypass != rhs.captivePortalBypass {
-            return false
-        }
-        if lhs.source != rhs.source {
-            return false
-        }
-        if lhs.preset != rhs.preset {
-            return false
-        }
-        if lhs.scale != rhs.scale {
-            return false
-        }
-        if lhs.fps != rhs.fps {
-            return false
-        }
-        if lhs.jpegQuality != rhs.jpegQuality {
-            return false
-        }
-        if lhs.allowTouch != rhs.allowTouch {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(connectionMode)
-        hasher.combine(serverPort)
-        hasher.combine(captivePortalBypass)
-        hasher.combine(source)
-        hasher.combine(preset)
-        hasher.combine(scale)
-        hasher.combine(fps)
-        hasher.combine(jpegQuality)
-        hasher.combine(allowTouch)
-    }
-}
-
+#if compiler(>=6)
+nonisolated extension CoreWirelessDisplaySettings: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeWirelessDisplaySettings: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreWirelessDisplaySettings: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreWirelessDisplaySettings {
         return
             try CoreWirelessDisplaySettings(
-                connectionMode: FfiConverterTypeWirelessConnectionMode.read(from: &buf), 
+                connectionMode: FfiConverterTypeCoreWirelessConnectionMode.read(from: &buf), 
                 serverPort: FfiConverterUInt16.read(from: &buf), 
                 captivePortalBypass: FfiConverterBool.read(from: &buf), 
-                source: FfiConverterTypeWirelessDisplaySource.read(from: &buf), 
-                preset: FfiConverterTypeWirelessDisplayPreset.read(from: &buf), 
-                scale: FfiConverterTypeWirelessDisplayScale.read(from: &buf), 
+                source: FfiConverterTypeCoreWirelessDisplaySource.read(from: &buf), 
+                preset: FfiConverterTypeCoreWirelessDisplayPreset.read(from: &buf), 
+                scale: FfiConverterTypeCoreWirelessDisplayScale.read(from: &buf), 
                 fps: FfiConverterUInt32.read(from: &buf), 
                 jpegQuality: FfiConverterDouble.read(from: &buf), 
                 allowTouch: FfiConverterBool.read(from: &buf)
@@ -3538,12 +3067,12 @@ nonisolated public struct FfiConverterTypeWirelessDisplaySettings: FfiConverterR
     }
 
     public static func write(_ value: CoreWirelessDisplaySettings, into buf: inout [UInt8]) {
-        FfiConverterTypeWirelessConnectionMode.write(value.connectionMode, into: &buf)
+        FfiConverterTypeCoreWirelessConnectionMode.write(value.connectionMode, into: &buf)
         FfiConverterUInt16.write(value.serverPort, into: &buf)
         FfiConverterBool.write(value.captivePortalBypass, into: &buf)
-        FfiConverterTypeWirelessDisplaySource.write(value.source, into: &buf)
-        FfiConverterTypeWirelessDisplayPreset.write(value.preset, into: &buf)
-        FfiConverterTypeWirelessDisplayScale.write(value.scale, into: &buf)
+        FfiConverterTypeCoreWirelessDisplaySource.write(value.source, into: &buf)
+        FfiConverterTypeCoreWirelessDisplayPreset.write(value.preset, into: &buf)
+        FfiConverterTypeCoreWirelessDisplayScale.write(value.scale, into: &buf)
         FfiConverterUInt32.write(value.fps, into: &buf)
         FfiConverterDouble.write(value.jpegQuality, into: &buf)
         FfiConverterBool.write(value.allowTouch, into: &buf)
@@ -3554,25 +3083,374 @@ nonisolated public struct FfiConverterTypeWirelessDisplaySettings: FfiConverterR
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeWirelessDisplaySettings_lift(_ buf: RustBuffer) throws -> CoreWirelessDisplaySettings {
-    return try FfiConverterTypeWirelessDisplaySettings.lift(buf)
+nonisolated public func FfiConverterTypeCoreWirelessDisplaySettings_lift(_ buf: RustBuffer) throws -> CoreWirelessDisplaySettings {
+    return try FfiConverterTypeCoreWirelessDisplaySettings.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeWirelessDisplaySettings_lower(_ value: CoreWirelessDisplaySettings) -> RustBuffer {
-    return FfiConverterTypeWirelessDisplaySettings.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreWirelessDisplaySettings_lower(_ value: CoreWirelessDisplaySettings) -> RustBuffer {
+    return FfiConverterTypeCoreWirelessDisplaySettings.lower(value)
 }
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+
+nonisolated public enum CoreAccessoryConnection: Equatable, Hashable {
+    
+    case bluetoothLe
+    case logiBolt
+    case unifying
+    case lightspeed
+    case usbWired
+    case thunderbolt
+    case wireless4k
+
+
+
+
+
+}
+
+#if compiler(>=6)
+nonisolated extension CoreAccessoryConnection: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreAccessoryConnection: FfiConverterRustBuffer {
+    typealias SwiftType = CoreAccessoryConnection
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreAccessoryConnection {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .bluetoothLe
+        
+        case 2: return .logiBolt
+        
+        case 3: return .unifying
+        
+        case 4: return .lightspeed
+        
+        case 5: return .usbWired
+        
+        case 6: return .thunderbolt
+        
+        case 7: return .wireless4k
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreAccessoryConnection, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .bluetoothLe:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .logiBolt:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .unifying:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .lightspeed:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .usbWired:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .thunderbolt:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .wireless4k:
+            writeInt(&buf, Int32(7))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreAccessoryConnection_lift(_ buf: RustBuffer) throws -> CoreAccessoryConnection {
+    return try FfiConverterTypeCoreAccessoryConnection.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable nonisolated public func FfiConverterTypeCoreAccessoryConnection_lower(_ value: CoreAccessoryConnection) -> RustBuffer {
+    return FfiConverterTypeCoreAccessoryConnection.lower(value)
+}
+
+
+
+
+nonisolated public enum CoreBacklightEffect: Equatable, Hashable {
+    
+    case staticLight
+    case breathing
+    case contrast
+    case reaction
+    case random
+    case waves
+
+
+
+
+
+}
+
+#if compiler(>=6)
+nonisolated extension CoreBacklightEffect: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreBacklightEffect: FfiConverterRustBuffer {
+    typealias SwiftType = CoreBacklightEffect
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreBacklightEffect {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .staticLight
+        
+        case 2: return .breathing
+        
+        case 3: return .contrast
+        
+        case 4: return .reaction
+        
+        case 5: return .random
+        
+        case 6: return .waves
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreBacklightEffect, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .staticLight:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .breathing:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .contrast:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .reaction:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .random:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .waves:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreBacklightEffect_lift(_ buf: RustBuffer) throws -> CoreBacklightEffect {
+    return try FfiConverterTypeCoreBacklightEffect.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable nonisolated public func FfiConverterTypeCoreBacklightEffect_lower(_ value: CoreBacklightEffect) -> RustBuffer {
+    return FfiConverterTypeCoreBacklightEffect.lower(value)
+}
+
+
+
+
+nonisolated public enum CoreBreathingStyle: Equatable, Hashable {
+    
+    case single
+    case dual
+    case random
+
+
+
+
+
+}
+
+#if compiler(>=6)
+nonisolated extension CoreBreathingStyle: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreBreathingStyle: FfiConverterRustBuffer {
+    typealias SwiftType = CoreBreathingStyle
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreBreathingStyle {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .single
+        
+        case 2: return .dual
+        
+        case 3: return .random
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreBreathingStyle, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .single:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .dual:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .random:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreBreathingStyle_lift(_ buf: RustBuffer) throws -> CoreBreathingStyle {
+    return try FfiConverterTypeCoreBreathingStyle.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable nonisolated public func FfiConverterTypeCoreBreathingStyle_lower(_ value: CoreBreathingStyle) -> RustBuffer {
+    return FfiConverterTypeCoreBreathingStyle.lower(value)
+}
+
+
+
+/**
+ * How external monitor brightness follows something else on the Mac.
+ */
+
+nonisolated public enum CoreBrightnessAutomation: Equatable, Hashable {
+    
+    case off
+    /**
+     * Follow the MacBook screen's brightness.
+     */
+    case matchMacBook
+    /**
+     * Day and night levels at set times.
+     */
+    case schedule
+
+
+
+
+
+}
+
+#if compiler(>=6)
+nonisolated extension CoreBrightnessAutomation: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreBrightnessAutomation: FfiConverterRustBuffer {
+    typealias SwiftType = CoreBrightnessAutomation
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreBrightnessAutomation {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .off
+        
+        case 2: return .matchMacBook
+        
+        case 3: return .schedule
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreBrightnessAutomation, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .off:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .matchMacBook:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .schedule:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreBrightnessAutomation_lift(_ buf: RustBuffer) throws -> CoreBrightnessAutomation {
+    return try FfiConverterTypeCoreBrightnessAutomation.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable nonisolated public func FfiConverterTypeCoreBrightnessAutomation_lower(_ value: CoreBrightnessAutomation) -> RustBuffer {
+    return FfiConverterTypeCoreBrightnessAutomation.lower(value)
+}
+
+
+
 /**
  * Action assignable to an accessory's buttons, keyboard F-keys, or MX Master gestures.
  * Matches `AccessoryButtonAction` in `platforms/macos/app/AccessoryActions.swift`.
  */
 
-nonisolated public enum CoreButtonAction {
+nonisolated public enum CoreButtonAction: Equatable, Hashable {
     
     case systemDefault
     case missionControl
@@ -3590,13 +3468,21 @@ nonisolated public enum CoreButtonAction {
     case toggleWheelMode
     case copy
     case paste
+
+
+
+
+
 }
 
+#if compiler(>=6)
+nonisolated extension CoreButtonAction: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeAccessoryButtonAction: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreButtonAction: FfiConverterRustBuffer {
     typealias SwiftType = CoreButtonAction
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreButtonAction {
@@ -3714,379 +3600,39 @@ nonisolated public struct FfiConverterTypeAccessoryButtonAction: FfiConverterRus
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeAccessoryButtonAction_lift(_ buf: RustBuffer) throws -> CoreButtonAction {
-    return try FfiConverterTypeAccessoryButtonAction.lift(buf)
+nonisolated public func FfiConverterTypeCoreButtonAction_lift(_ buf: RustBuffer) throws -> CoreButtonAction {
+    return try FfiConverterTypeCoreButtonAction.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeAccessoryButtonAction_lower(_ value: CoreButtonAction) -> RustBuffer {
-    return FfiConverterTypeAccessoryButtonAction.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreButtonAction_lower(_ value: CoreButtonAction) -> RustBuffer {
+    return FfiConverterTypeCoreButtonAction.lower(value)
 }
 
 
 
-nonisolated extension CoreButtonAction: Equatable, Hashable {}
 
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-nonisolated public enum CoreAccessoryConnection {
-    
-    case bluetoothLe
-    case logiBolt
-    case unifying
-    case lightspeed
-    case usbWired
-    case thunderbolt
-    case wireless4k
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public struct FfiConverterTypeAccessoryConnection: FfiConverterRustBuffer {
-    typealias SwiftType = CoreAccessoryConnection
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreAccessoryConnection {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .bluetoothLe
-        
-        case 2: return .logiBolt
-        
-        case 3: return .unifying
-        
-        case 4: return .lightspeed
-        
-        case 5: return .usbWired
-        
-        case 6: return .thunderbolt
-        
-        case 7: return .wireless4k
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: CoreAccessoryConnection, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .bluetoothLe:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .logiBolt:
-            writeInt(&buf, Int32(2))
-        
-        
-        case .unifying:
-            writeInt(&buf, Int32(3))
-        
-        
-        case .lightspeed:
-            writeInt(&buf, Int32(4))
-        
-        
-        case .usbWired:
-            writeInt(&buf, Int32(5))
-        
-        
-        case .thunderbolt:
-            writeInt(&buf, Int32(6))
-        
-        
-        case .wireless4k:
-            writeInt(&buf, Int32(7))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeAccessoryConnection_lift(_ buf: RustBuffer) throws -> CoreAccessoryConnection {
-    return try FfiConverterTypeAccessoryConnection.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeAccessoryConnection_lower(_ value: CoreAccessoryConnection) -> RustBuffer {
-    return FfiConverterTypeAccessoryConnection.lower(value)
-}
-
-
-
-nonisolated extension CoreAccessoryConnection: Equatable, Hashable {}
-
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-nonisolated public enum CoreBacklightEffect {
-    
-    case staticLight
-    case breathing
-    case contrast
-    case reaction
-    case random
-    case waves
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public struct FfiConverterTypeBacklightEffect: FfiConverterRustBuffer {
-    typealias SwiftType = CoreBacklightEffect
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreBacklightEffect {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .staticLight
-        
-        case 2: return .breathing
-        
-        case 3: return .contrast
-        
-        case 4: return .reaction
-        
-        case 5: return .random
-        
-        case 6: return .waves
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: CoreBacklightEffect, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .staticLight:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .breathing:
-            writeInt(&buf, Int32(2))
-        
-        
-        case .contrast:
-            writeInt(&buf, Int32(3))
-        
-        
-        case .reaction:
-            writeInt(&buf, Int32(4))
-        
-        
-        case .random:
-            writeInt(&buf, Int32(5))
-        
-        
-        case .waves:
-            writeInt(&buf, Int32(6))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeBacklightEffect_lift(_ buf: RustBuffer) throws -> CoreBacklightEffect {
-    return try FfiConverterTypeBacklightEffect.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeBacklightEffect_lower(_ value: CoreBacklightEffect) -> RustBuffer {
-    return FfiConverterTypeBacklightEffect.lower(value)
-}
-
-
-
-nonisolated extension CoreBacklightEffect: Equatable, Hashable {}
-
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-nonisolated public enum CoreBreathingStyle {
-    
-    case single
-    case dual
-    case random
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public struct FfiConverterTypeBreathingStyle: FfiConverterRustBuffer {
-    typealias SwiftType = CoreBreathingStyle
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreBreathingStyle {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .single
-        
-        case 2: return .dual
-        
-        case 3: return .random
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: CoreBreathingStyle, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .single:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .dual:
-            writeInt(&buf, Int32(2))
-        
-        
-        case .random:
-            writeInt(&buf, Int32(3))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeBreathingStyle_lift(_ buf: RustBuffer) throws -> CoreBreathingStyle {
-    return try FfiConverterTypeBreathingStyle.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeBreathingStyle_lower(_ value: CoreBreathingStyle) -> RustBuffer {
-    return FfiConverterTypeBreathingStyle.lower(value)
-}
-
-
-
-nonisolated extension CoreBreathingStyle: Equatable, Hashable {}
-
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/**
- * How external monitor brightness follows something else on the Mac.
- */
-
-nonisolated public enum CoreBrightnessAutomation {
-    
-    case off
-    /**
-     * Follow the MacBook screen's brightness.
-     */
-    case matchMacBook
-    /**
-     * Day and night levels at set times.
-     */
-    case schedule
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public struct FfiConverterTypeBrightnessAutomation: FfiConverterRustBuffer {
-    typealias SwiftType = CoreBrightnessAutomation
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreBrightnessAutomation {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .off
-        
-        case 2: return .matchMacBook
-        
-        case 3: return .schedule
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: CoreBrightnessAutomation, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .off:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .matchMacBook:
-            writeInt(&buf, Int32(2))
-        
-        
-        case .schedule:
-            writeInt(&buf, Int32(3))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeBrightnessAutomation_lift(_ buf: RustBuffer) throws -> CoreBrightnessAutomation {
-    return try FfiConverterTypeBrightnessAutomation.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeBrightnessAutomation_lower(_ value: CoreBrightnessAutomation) -> RustBuffer {
-    return FfiConverterTypeBrightnessAutomation.lower(value)
-}
-
-
-
-nonisolated extension CoreBrightnessAutomation: Equatable, Hashable {}
-
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-nonisolated public enum CoreDockPortKind {
+nonisolated public enum CoreDockPortKind: Equatable, Hashable {
     
     case thunderbolt
     case usbA
+
+
+
+
+
 }
 
+#if compiler(>=6)
+nonisolated extension CoreDockPortKind: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeDockPortKind: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreDockPortKind: FfiConverterRustBuffer {
     typealias SwiftType = CoreDockPortKind
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreDockPortKind {
@@ -4120,38 +3666,40 @@ nonisolated public struct FfiConverterTypeDockPortKind: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeDockPortKind_lift(_ buf: RustBuffer) throws -> CoreDockPortKind {
-    return try FfiConverterTypeDockPortKind.lift(buf)
+nonisolated public func FfiConverterTypeCoreDockPortKind_lift(_ buf: RustBuffer) throws -> CoreDockPortKind {
+    return try FfiConverterTypeCoreDockPortKind.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeDockPortKind_lower(_ value: CoreDockPortKind) -> RustBuffer {
-    return FfiConverterTypeDockPortKind.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreDockPortKind_lower(_ value: CoreDockPortKind) -> RustBuffer {
+    return FfiConverterTypeCoreDockPortKind.lower(value)
 }
 
 
 
-nonisolated extension CoreDockPortKind: Equatable, Hashable {}
 
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-nonisolated public enum CoreGameModePolicy {
+nonisolated public enum CoreGameModePolicy: Equatable, Hashable {
     
     case automatic
     case forcedOn
     case forcedOff
+
+
+
+
+
 }
 
+#if compiler(>=6)
+nonisolated extension CoreGameModePolicy: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeGameModePolicy: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreGameModePolicy: FfiConverterRustBuffer {
     typealias SwiftType = CoreGameModePolicy
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreGameModePolicy {
@@ -4191,42 +3739,44 @@ nonisolated public struct FfiConverterTypeGameModePolicy: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeGameModePolicy_lift(_ buf: RustBuffer) throws -> CoreGameModePolicy {
-    return try FfiConverterTypeGameModePolicy.lift(buf)
+nonisolated public func FfiConverterTypeCoreGameModePolicy_lift(_ buf: RustBuffer) throws -> CoreGameModePolicy {
+    return try FfiConverterTypeCoreGameModePolicy.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeGameModePolicy_lower(_ value: CoreGameModePolicy) -> RustBuffer {
-    return FfiConverterTypeGameModePolicy.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreGameModePolicy_lower(_ value: CoreGameModePolicy) -> RustBuffer {
+    return FfiConverterTypeCoreGameModePolicy.lower(value)
 }
 
 
 
-nonisolated extension CoreGameModePolicy: Equatable, Hashable {}
-
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
  * What the Mac menu bar item shows next to its icon.
  */
 
-nonisolated public enum CoreMenuBarStat {
+nonisolated public enum CoreMenuBarStat: Equatable, Hashable {
     
     case none
     case watts
     case cpuTemperature
     case wattsAndTemperature
+
+
+
+
+
 }
 
+#if compiler(>=6)
+nonisolated extension CoreMenuBarStat: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeMenuBarStat: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreMenuBarStat: FfiConverterRustBuffer {
     typealias SwiftType = CoreMenuBarStat
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreMenuBarStat {
@@ -4272,27 +3822,275 @@ nonisolated public struct FfiConverterTypeMenuBarStat: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeMenuBarStat_lift(_ buf: RustBuffer) throws -> CoreMenuBarStat {
-    return try FfiConverterTypeMenuBarStat.lift(buf)
+nonisolated public func FfiConverterTypeCoreMenuBarStat_lift(_ buf: RustBuffer) throws -> CoreMenuBarStat {
+    return try FfiConverterTypeCoreMenuBarStat.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeMenuBarStat_lower(_ value: CoreMenuBarStat) -> RustBuffer {
-    return FfiConverterTypeMenuBarStat.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreMenuBarStat_lower(_ value: CoreMenuBarStat) -> RustBuffer {
+    return FfiConverterTypeCoreMenuBarStat.lower(value)
 }
 
 
 
-nonisolated extension CoreMenuBarStat: Equatable, Hashable {}
+
+nonisolated public enum CoreRazerMode: Equatable, Hashable {
+    
+    case off
+    case staticColor
+    case breathing
+    case spectrum
+    case wave
 
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
-nonisolated public enum CoreThumbwheelAction {
+
+}
+
+#if compiler(>=6)
+nonisolated extension CoreRazerMode: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreRazerMode: FfiConverterRustBuffer {
+    typealias SwiftType = CoreRazerMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreRazerMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .off
+        
+        case 2: return .staticColor
+        
+        case 3: return .breathing
+        
+        case 4: return .spectrum
+        
+        case 5: return .wave
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreRazerMode, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .off:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .staticColor:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .breathing:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .spectrum:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .wave:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreRazerMode_lift(_ buf: RustBuffer) throws -> CoreRazerMode {
+    return try FfiConverterTypeCoreRazerMode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable nonisolated public func FfiConverterTypeCoreRazerMode_lower(_ value: CoreRazerMode) -> RustBuffer {
+    return FfiConverterTypeCoreRazerMode.lower(value)
+}
+
+
+
+
+nonisolated public enum CoreRgbEffect: Equatable, Hashable {
+    
+    case off
+    case fixed
+    case breathing
+    case colorCycle
+    case colorWave
+
+
+
+
+
+}
+
+#if compiler(>=6)
+nonisolated extension CoreRgbEffect: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreRgbEffect: FfiConverterRustBuffer {
+    typealias SwiftType = CoreRgbEffect
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreRgbEffect {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .off
+        
+        case 2: return .fixed
+        
+        case 3: return .breathing
+        
+        case 4: return .colorCycle
+        
+        case 5: return .colorWave
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreRgbEffect, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .off:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .fixed:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .breathing:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .colorCycle:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .colorWave:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreRgbEffect_lift(_ buf: RustBuffer) throws -> CoreRgbEffect {
+    return try FfiConverterTypeCoreRgbEffect.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable nonisolated public func FfiConverterTypeCoreRgbEffect_lower(_ value: CoreRgbEffect) -> RustBuffer {
+    return FfiConverterTypeCoreRgbEffect.lower(value)
+}
+
+
+
+
+nonisolated public enum CoreThermalPressure: Equatable, Hashable {
+    
+    case nominal
+    case fair
+    case serious
+    case critical
+
+
+
+
+
+}
+
+#if compiler(>=6)
+nonisolated extension CoreThermalPressure: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreThermalPressure: FfiConverterRustBuffer {
+    typealias SwiftType = CoreThermalPressure
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreThermalPressure {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .nominal
+        
+        case 2: return .fair
+        
+        case 3: return .serious
+        
+        case 4: return .critical
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreThermalPressure, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .nominal:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .fair:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .serious:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .critical:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreThermalPressure_lift(_ buf: RustBuffer) throws -> CoreThermalPressure {
+    return try FfiConverterTypeCoreThermalPressure.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable nonisolated public func FfiConverterTypeCoreThermalPressure_lower(_ value: CoreThermalPressure) -> RustBuffer {
+    return FfiConverterTypeCoreThermalPressure.lower(value)
+}
+
+
+
+
+nonisolated public enum CoreThumbwheelAction: Equatable, Hashable {
     
     case horizontalScroll
     case displayBrightness
@@ -4300,13 +4098,21 @@ nonisolated public enum CoreThumbwheelAction {
     case switchWorkspaces
     case switchTabs
     case zoom
+
+
+
+
+
 }
 
+#if compiler(>=6)
+nonisolated extension CoreThumbwheelAction: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeMxThumbwheelAction: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreThumbwheelAction: FfiConverterRustBuffer {
     typealias SwiftType = CoreThumbwheelAction
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreThumbwheelAction {
@@ -4364,349 +4170,39 @@ nonisolated public struct FfiConverterTypeMxThumbwheelAction: FfiConverterRustBu
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeMxThumbwheelAction_lift(_ buf: RustBuffer) throws -> CoreThumbwheelAction {
-    return try FfiConverterTypeMxThumbwheelAction.lift(buf)
+nonisolated public func FfiConverterTypeCoreThumbwheelAction_lift(_ buf: RustBuffer) throws -> CoreThumbwheelAction {
+    return try FfiConverterTypeCoreThumbwheelAction.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeMxThumbwheelAction_lower(_ value: CoreThumbwheelAction) -> RustBuffer {
-    return FfiConverterTypeMxThumbwheelAction.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreThumbwheelAction_lower(_ value: CoreThumbwheelAction) -> RustBuffer {
+    return FfiConverterTypeCoreThumbwheelAction.lower(value)
 }
 
 
 
-nonisolated extension CoreThumbwheelAction: Equatable, Hashable {}
 
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-nonisolated public enum CoreWheelMode {
-    
-    case ratchet
-    case freeSpin
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public struct FfiConverterTypeMxWheelMode: FfiConverterRustBuffer {
-    typealias SwiftType = CoreWheelMode
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreWheelMode {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .ratchet
-        
-        case 2: return .freeSpin
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: CoreWheelMode, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .ratchet:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .freeSpin:
-            writeInt(&buf, Int32(2))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeMxWheelMode_lift(_ buf: RustBuffer) throws -> CoreWheelMode {
-    return try FfiConverterTypeMxWheelMode.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeMxWheelMode_lower(_ value: CoreWheelMode) -> RustBuffer {
-    return FfiConverterTypeMxWheelMode.lower(value)
-}
-
-
-
-nonisolated extension CoreWheelMode: Equatable, Hashable {}
-
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-nonisolated public enum CoreRazerMode {
-    
-    case off
-    case staticColor
-    case breathing
-    case spectrum
-    case wave
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public struct FfiConverterTypeRazerMode: FfiConverterRustBuffer {
-    typealias SwiftType = CoreRazerMode
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreRazerMode {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .off
-        
-        case 2: return .staticColor
-        
-        case 3: return .breathing
-        
-        case 4: return .spectrum
-        
-        case 5: return .wave
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: CoreRazerMode, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .off:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .staticColor:
-            writeInt(&buf, Int32(2))
-        
-        
-        case .breathing:
-            writeInt(&buf, Int32(3))
-        
-        
-        case .spectrum:
-            writeInt(&buf, Int32(4))
-        
-        
-        case .wave:
-            writeInt(&buf, Int32(5))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeRazerMode_lift(_ buf: RustBuffer) throws -> CoreRazerMode {
-    return try FfiConverterTypeRazerMode.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeRazerMode_lower(_ value: CoreRazerMode) -> RustBuffer {
-    return FfiConverterTypeRazerMode.lower(value)
-}
-
-
-
-nonisolated extension CoreRazerMode: Equatable, Hashable {}
-
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-nonisolated public enum CoreRgbEffect {
-    
-    case off
-    case fixed
-    case breathing
-    case colorCycle
-    case colorWave
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public struct FfiConverterTypeRgbEffect: FfiConverterRustBuffer {
-    typealias SwiftType = CoreRgbEffect
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreRgbEffect {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .off
-        
-        case 2: return .fixed
-        
-        case 3: return .breathing
-        
-        case 4: return .colorCycle
-        
-        case 5: return .colorWave
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: CoreRgbEffect, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .off:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .fixed:
-            writeInt(&buf, Int32(2))
-        
-        
-        case .breathing:
-            writeInt(&buf, Int32(3))
-        
-        
-        case .colorCycle:
-            writeInt(&buf, Int32(4))
-        
-        
-        case .colorWave:
-            writeInt(&buf, Int32(5))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeRgbEffect_lift(_ buf: RustBuffer) throws -> CoreRgbEffect {
-    return try FfiConverterTypeRgbEffect.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeRgbEffect_lower(_ value: CoreRgbEffect) -> RustBuffer {
-    return FfiConverterTypeRgbEffect.lower(value)
-}
-
-
-
-nonisolated extension CoreRgbEffect: Equatable, Hashable {}
-
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-nonisolated public enum CoreThermalPressure {
-    
-    case nominal
-    case fair
-    case serious
-    case critical
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public struct FfiConverterTypeThermalPressure: FfiConverterRustBuffer {
-    typealias SwiftType = CoreThermalPressure
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreThermalPressure {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .nominal
-        
-        case 2: return .fair
-        
-        case 3: return .serious
-        
-        case 4: return .critical
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: CoreThermalPressure, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .nominal:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .fair:
-            writeInt(&buf, Int32(2))
-        
-        
-        case .serious:
-            writeInt(&buf, Int32(3))
-        
-        
-        case .critical:
-            writeInt(&buf, Int32(4))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeThermalPressure_lift(_ buf: RustBuffer) throws -> CoreThermalPressure {
-    return try FfiConverterTypeThermalPressure.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeThermalPressure_lower(_ value: CoreThermalPressure) -> RustBuffer {
-    return FfiConverterTypeThermalPressure.lower(value)
-}
-
-
-
-nonisolated extension CoreThermalPressure: Equatable, Hashable {}
-
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-nonisolated public enum CoreWaveDirection {
+nonisolated public enum CoreWaveDirection: Equatable, Hashable {
     
     case leftToRight
     case rightToLeft
+
+
+
+
+
 }
 
+#if compiler(>=6)
+nonisolated extension CoreWaveDirection: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeWaveDirection: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreWaveDirection: FfiConverterRustBuffer {
     typealias SwiftType = CoreWaveDirection
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreWaveDirection {
@@ -4740,30 +4236,90 @@ nonisolated public struct FfiConverterTypeWaveDirection: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeWaveDirection_lift(_ buf: RustBuffer) throws -> CoreWaveDirection {
-    return try FfiConverterTypeWaveDirection.lift(buf)
+nonisolated public func FfiConverterTypeCoreWaveDirection_lift(_ buf: RustBuffer) throws -> CoreWaveDirection {
+    return try FfiConverterTypeCoreWaveDirection.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeWaveDirection_lower(_ value: CoreWaveDirection) -> RustBuffer {
-    return FfiConverterTypeWaveDirection.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreWaveDirection_lower(_ value: CoreWaveDirection) -> RustBuffer {
+    return FfiConverterTypeCoreWaveDirection.lower(value)
 }
 
 
 
-nonisolated extension CoreWaveDirection: Equatable, Hashable {}
+
+nonisolated public enum CoreWheelMode: Equatable, Hashable {
+    
+    case ratchet
+    case freeSpin
 
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+
+}
+
+#if compiler(>=6)
+nonisolated extension CoreWheelMode: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreWheelMode: FfiConverterRustBuffer {
+    typealias SwiftType = CoreWheelMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreWheelMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .ratchet
+        
+        case 2: return .freeSpin
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreWheelMode, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .ratchet:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .freeSpin:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreWheelMode_lift(_ buf: RustBuffer) throws -> CoreWheelMode {
+    return try FfiConverterTypeCoreWheelMode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable nonisolated public func FfiConverterTypeCoreWheelMode_lower(_ value: CoreWheelMode) -> RustBuffer {
+    return FfiConverterTypeCoreWheelMode.lower(value)
+}
+
+
+
 /**
  * How a device reaches the Mac's Wireless Display stream.
  */
 
-nonisolated public enum CoreWirelessConnectionMode {
+nonisolated public enum CoreWirelessConnectionMode: Equatable, Hashable {
     
     case sameNetwork
     case hotspotSharedInternet
@@ -4771,13 +4327,21 @@ nonisolated public enum CoreWirelessConnectionMode {
      * A hotspot that answers captive portal checks, for screen streaming only.
      */
     case hotspotScreenOnly
+
+
+
+
+
 }
 
+#if compiler(>=6)
+nonisolated extension CoreWirelessConnectionMode: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeWirelessConnectionMode: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreWirelessConnectionMode: FfiConverterRustBuffer {
     typealias SwiftType = CoreWirelessConnectionMode
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreWirelessConnectionMode {
@@ -4817,30 +4381,24 @@ nonisolated public struct FfiConverterTypeWirelessConnectionMode: FfiConverterRu
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeWirelessConnectionMode_lift(_ buf: RustBuffer) throws -> CoreWirelessConnectionMode {
-    return try FfiConverterTypeWirelessConnectionMode.lift(buf)
+nonisolated public func FfiConverterTypeCoreWirelessConnectionMode_lift(_ buf: RustBuffer) throws -> CoreWirelessConnectionMode {
+    return try FfiConverterTypeCoreWirelessConnectionMode.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeWirelessConnectionMode_lower(_ value: CoreWirelessConnectionMode) -> RustBuffer {
-    return FfiConverterTypeWirelessConnectionMode.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreWirelessConnectionMode_lower(_ value: CoreWirelessConnectionMode) -> RustBuffer {
+    return FfiConverterTypeCoreWirelessConnectionMode.lower(value)
 }
 
 
 
-nonisolated extension CoreWirelessConnectionMode: Equatable, Hashable {}
-
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
  * Resolution presets for the virtual display.
  */
 
-nonisolated public enum CoreWirelessDisplayPreset {
+nonisolated public enum CoreWirelessDisplayPreset: Equatable, Hashable {
     
     case teslaModel3Y
     case teslaFullBrowser
@@ -4851,13 +4409,21 @@ nonisolated public enum CoreWirelessDisplayPreset {
     case wuxga16x10
     case hd720p
     case ultrawide
+
+
+
+
+
 }
 
+#if compiler(>=6)
+nonisolated extension CoreWirelessDisplayPreset: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeWirelessDisplayPreset: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreWirelessDisplayPreset: FfiConverterRustBuffer {
     typealias SwiftType = CoreWirelessDisplayPreset
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreWirelessDisplayPreset {
@@ -4933,39 +4499,41 @@ nonisolated public struct FfiConverterTypeWirelessDisplayPreset: FfiConverterRus
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeWirelessDisplayPreset_lift(_ buf: RustBuffer) throws -> CoreWirelessDisplayPreset {
-    return try FfiConverterTypeWirelessDisplayPreset.lift(buf)
+nonisolated public func FfiConverterTypeCoreWirelessDisplayPreset_lift(_ buf: RustBuffer) throws -> CoreWirelessDisplayPreset {
+    return try FfiConverterTypeCoreWirelessDisplayPreset.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeWirelessDisplayPreset_lower(_ value: CoreWirelessDisplayPreset) -> RustBuffer {
-    return FfiConverterTypeWirelessDisplayPreset.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreWirelessDisplayPreset_lower(_ value: CoreWirelessDisplayPreset) -> RustBuffer {
+    return FfiConverterTypeCoreWirelessDisplayPreset.lower(value)
 }
 
 
 
-nonisolated extension CoreWirelessDisplayPreset: Equatable, Hashable {}
 
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-nonisolated public enum CoreWirelessDisplayScale {
+nonisolated public enum CoreWirelessDisplayScale: Equatable, Hashable {
     
     case compact
     case standard
     case crisp
     case retina
+
+
+
+
+
 }
 
+#if compiler(>=6)
+nonisolated extension CoreWirelessDisplayScale: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeWirelessDisplayScale: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreWirelessDisplayScale: FfiConverterRustBuffer {
     typealias SwiftType = CoreWirelessDisplayScale
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreWirelessDisplayScale {
@@ -5011,40 +4579,42 @@ nonisolated public struct FfiConverterTypeWirelessDisplayScale: FfiConverterRust
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeWirelessDisplayScale_lift(_ buf: RustBuffer) throws -> CoreWirelessDisplayScale {
-    return try FfiConverterTypeWirelessDisplayScale.lift(buf)
+nonisolated public func FfiConverterTypeCoreWirelessDisplayScale_lift(_ buf: RustBuffer) throws -> CoreWirelessDisplayScale {
+    return try FfiConverterTypeCoreWirelessDisplayScale.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeWirelessDisplayScale_lower(_ value: CoreWirelessDisplayScale) -> RustBuffer {
-    return FfiConverterTypeWirelessDisplayScale.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreWirelessDisplayScale_lower(_ value: CoreWirelessDisplayScale) -> RustBuffer {
+    return FfiConverterTypeCoreWirelessDisplayScale.lower(value)
 }
 
 
 
-nonisolated extension CoreWirelessDisplayScale: Equatable, Hashable {}
 
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-nonisolated public enum CoreWirelessDisplaySource {
+nonisolated public enum CoreWirelessDisplaySource: Equatable, Hashable {
     
     /**
      * A virtual display that extends the desktop.
      */
     case virtualExtended
     case mainDisplayMirror
+
+
+
+
+
 }
 
+#if compiler(>=6)
+nonisolated extension CoreWirelessDisplaySource: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public struct FfiConverterTypeWirelessDisplaySource: FfiConverterRustBuffer {
+nonisolated public struct FfiConverterTypeCoreWirelessDisplaySource: FfiConverterRustBuffer {
     typealias SwiftType = CoreWirelessDisplaySource
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreWirelessDisplaySource {
@@ -5078,21 +4648,16 @@ nonisolated public struct FfiConverterTypeWirelessDisplaySource: FfiConverterRus
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeWirelessDisplaySource_lift(_ buf: RustBuffer) throws -> CoreWirelessDisplaySource {
-    return try FfiConverterTypeWirelessDisplaySource.lift(buf)
+nonisolated public func FfiConverterTypeCoreWirelessDisplaySource_lift(_ buf: RustBuffer) throws -> CoreWirelessDisplaySource {
+    return try FfiConverterTypeCoreWirelessDisplaySource.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated public func FfiConverterTypeWirelessDisplaySource_lower(_ value: CoreWirelessDisplaySource) -> RustBuffer {
-    return FfiConverterTypeWirelessDisplaySource.lower(value)
+@Sendable nonisolated public func FfiConverterTypeCoreWirelessDisplaySource_lower(_ value: CoreWirelessDisplaySource) -> RustBuffer {
+    return FfiConverterTypeCoreWirelessDisplaySource.lower(value)
 }
-
-
-
-nonisolated extension CoreWirelessDisplaySource: Equatable, Hashable {}
-
 
 
 #if swift(>=5.8)
@@ -5290,7 +4855,7 @@ nonisolated fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated fileprivate struct FfiConverterOptionTypeRazerLighting: FfiConverterRustBuffer {
+nonisolated fileprivate struct FfiConverterOptionTypeCoreRazerLighting: FfiConverterRustBuffer {
     typealias SwiftType = CoreRazerLighting?
 
     public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
@@ -5299,13 +4864,13 @@ nonisolated fileprivate struct FfiConverterOptionTypeRazerLighting: FfiConverter
             return
         }
         writeInt(&buf, Int8(1))
-        FfiConverterTypeRazerLighting.write(value, into: &buf)
+        FfiConverterTypeCoreRazerLighting.write(value, into: &buf)
     }
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
-        case 1: return try FfiConverterTypeRazerLighting.read(from: &buf)
+        case 1: return try FfiConverterTypeCoreRazerLighting.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -5314,7 +4879,7 @@ nonisolated fileprivate struct FfiConverterOptionTypeRazerLighting: FfiConverter
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated fileprivate struct FfiConverterOptionTypeTriggerSettings: FfiConverterRustBuffer {
+nonisolated fileprivate struct FfiConverterOptionTypeCoreTriggerSettings: FfiConverterRustBuffer {
     typealias SwiftType = CoreTriggerSettings?
 
     public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
@@ -5323,13 +4888,13 @@ nonisolated fileprivate struct FfiConverterOptionTypeTriggerSettings: FfiConvert
             return
         }
         writeInt(&buf, Int8(1))
-        FfiConverterTypeTriggerSettings.write(value, into: &buf)
+        FfiConverterTypeCoreTriggerSettings.write(value, into: &buf)
     }
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
-        case 1: return try FfiConverterTypeTriggerSettings.read(from: &buf)
+        case 1: return try FfiConverterTypeCoreTriggerSettings.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -5338,7 +4903,7 @@ nonisolated fileprivate struct FfiConverterOptionTypeTriggerSettings: FfiConvert
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated fileprivate struct FfiConverterOptionTypeAccessoryConnection: FfiConverterRustBuffer {
+nonisolated fileprivate struct FfiConverterOptionTypeCoreAccessoryConnection: FfiConverterRustBuffer {
     typealias SwiftType = CoreAccessoryConnection?
 
     public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
@@ -5347,13 +4912,13 @@ nonisolated fileprivate struct FfiConverterOptionTypeAccessoryConnection: FfiCon
             return
         }
         writeInt(&buf, Int8(1))
-        FfiConverterTypeAccessoryConnection.write(value, into: &buf)
+        FfiConverterTypeCoreAccessoryConnection.write(value, into: &buf)
     }
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
-        case 1: return try FfiConverterTypeAccessoryConnection.read(from: &buf)
+        case 1: return try FfiConverterTypeCoreAccessoryConnection.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -5362,7 +4927,7 @@ nonisolated fileprivate struct FfiConverterOptionTypeAccessoryConnection: FfiCon
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated fileprivate struct FfiConverterOptionTypeRazerMode: FfiConverterRustBuffer {
+nonisolated fileprivate struct FfiConverterOptionTypeCoreRazerMode: FfiConverterRustBuffer {
     typealias SwiftType = CoreRazerMode?
 
     public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
@@ -5371,13 +4936,13 @@ nonisolated fileprivate struct FfiConverterOptionTypeRazerMode: FfiConverterRust
             return
         }
         writeInt(&buf, Int8(1))
-        FfiConverterTypeRazerMode.write(value, into: &buf)
+        FfiConverterTypeCoreRazerMode.write(value, into: &buf)
     }
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
-        case 1: return try FfiConverterTypeRazerMode.read(from: &buf)
+        case 1: return try FfiConverterTypeCoreRazerMode.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -5411,14 +4976,14 @@ nonisolated fileprivate struct FfiConverterSequenceUInt16: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated fileprivate struct FfiConverterSequenceTypeDockAttachedDevice: FfiConverterRustBuffer {
+nonisolated fileprivate struct FfiConverterSequenceTypeCoreDockAttachedDevice: FfiConverterRustBuffer {
     typealias SwiftType = [CoreDockAttachedDevice]
 
     public static func write(_ value: [CoreDockAttachedDevice], into buf: inout [UInt8]) {
         let len = Int32(value.count)
         writeInt(&buf, len)
         for item in value {
-            FfiConverterTypeDockAttachedDevice.write(item, into: &buf)
+            FfiConverterTypeCoreDockAttachedDevice.write(item, into: &buf)
         }
     }
 
@@ -5427,7 +4992,7 @@ nonisolated fileprivate struct FfiConverterSequenceTypeDockAttachedDevice: FfiCo
         var seq = [CoreDockAttachedDevice]()
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeDockAttachedDevice.read(from: &buf))
+            seq.append(try FfiConverterTypeCoreDockAttachedDevice.read(from: &buf))
         }
         return seq
     }
@@ -5436,14 +5001,14 @@ nonisolated fileprivate struct FfiConverterSequenceTypeDockAttachedDevice: FfiCo
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated fileprivate struct FfiConverterSequenceTypeDockPort: FfiConverterRustBuffer {
+nonisolated fileprivate struct FfiConverterSequenceTypeCoreDockPort: FfiConverterRustBuffer {
     typealias SwiftType = [CoreDockPort]
 
     public static func write(_ value: [CoreDockPort], into buf: inout [UInt8]) {
         let len = Int32(value.count)
         writeInt(&buf, len)
         for item in value {
-            FfiConverterTypeDockPort.write(item, into: &buf)
+            FfiConverterTypeCoreDockPort.write(item, into: &buf)
         }
     }
 
@@ -5452,7 +5017,7 @@ nonisolated fileprivate struct FfiConverterSequenceTypeDockPort: FfiConverterRus
         var seq = [CoreDockPort]()
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeDockPort.read(from: &buf))
+            seq.append(try FfiConverterTypeCoreDockPort.read(from: &buf))
         }
         return seq
     }
@@ -5461,14 +5026,39 @@ nonisolated fileprivate struct FfiConverterSequenceTypeDockPort: FfiConverterRus
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated fileprivate struct FfiConverterSequenceTypeHotkeyBinding: FfiConverterRustBuffer {
+nonisolated fileprivate struct FfiConverterSequenceTypeCoreFanReading: FfiConverterRustBuffer {
+    typealias SwiftType = [CoreFanReading]
+
+    public static func write(_ value: [CoreFanReading], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCoreFanReading.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CoreFanReading] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CoreFanReading]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCoreFanReading.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated fileprivate struct FfiConverterSequenceTypeCoreHotkeyBinding: FfiConverterRustBuffer {
     typealias SwiftType = [CoreHotkeyBinding]
 
     public static func write(_ value: [CoreHotkeyBinding], into buf: inout [UInt8]) {
         let len = Int32(value.count)
         writeInt(&buf, len)
         for item in value {
-            FfiConverterTypeHotkeyBinding.write(item, into: &buf)
+            FfiConverterTypeCoreHotkeyBinding.write(item, into: &buf)
         }
     }
 
@@ -5477,7 +5067,7 @@ nonisolated fileprivate struct FfiConverterSequenceTypeHotkeyBinding: FfiConvert
         var seq = [CoreHotkeyBinding]()
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeHotkeyBinding.read(from: &buf))
+            seq.append(try FfiConverterTypeCoreHotkeyBinding.read(from: &buf))
         }
         return seq
     }
@@ -5486,14 +5076,14 @@ nonisolated fileprivate struct FfiConverterSequenceTypeHotkeyBinding: FfiConvert
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated fileprivate struct FfiConverterSequenceTypeMacHotkey: FfiConverterRustBuffer {
+nonisolated fileprivate struct FfiConverterSequenceTypeCoreMacHotkey: FfiConverterRustBuffer {
     typealias SwiftType = [CoreMacHotkey]
 
     public static func write(_ value: [CoreMacHotkey], into buf: inout [UInt8]) {
         let len = Int32(value.count)
         writeInt(&buf, len)
         for item in value {
-            FfiConverterTypeMacHotkey.write(item, into: &buf)
+            FfiConverterTypeCoreMacHotkey.write(item, into: &buf)
         }
     }
 
@@ -5502,7 +5092,7 @@ nonisolated fileprivate struct FfiConverterSequenceTypeMacHotkey: FfiConverterRu
         var seq = [CoreMacHotkey]()
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeMacHotkey.read(from: &buf))
+            seq.append(try FfiConverterTypeCoreMacHotkey.read(from: &buf))
         }
         return seq
     }
@@ -5511,14 +5101,14 @@ nonisolated fileprivate struct FfiConverterSequenceTypeMacHotkey: FfiConverterRu
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated fileprivate struct FfiConverterSequenceTypeMxKeyboardKey: FfiConverterRustBuffer {
+nonisolated fileprivate struct FfiConverterSequenceTypeCoreMxKeyboardKey: FfiConverterRustBuffer {
     typealias SwiftType = [CoreMxKeyboardKey]
 
     public static func write(_ value: [CoreMxKeyboardKey], into buf: inout [UInt8]) {
         let len = Int32(value.count)
         writeInt(&buf, len)
         for item in value {
-            FfiConverterTypeMxKeyboardKey.write(item, into: &buf)
+            FfiConverterTypeCoreMxKeyboardKey.write(item, into: &buf)
         }
     }
 
@@ -5527,7 +5117,7 @@ nonisolated fileprivate struct FfiConverterSequenceTypeMxKeyboardKey: FfiConvert
         var seq = [CoreMxKeyboardKey]()
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeMxKeyboardKey.read(from: &buf))
+            seq.append(try FfiConverterTypeCoreMxKeyboardKey.read(from: &buf))
         }
         return seq
     }
@@ -5536,14 +5126,14 @@ nonisolated fileprivate struct FfiConverterSequenceTypeMxKeyboardKey: FfiConvert
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated fileprivate struct FfiConverterSequenceTypeBacklightEffect: FfiConverterRustBuffer {
+nonisolated fileprivate struct FfiConverterSequenceTypeCoreBacklightEffect: FfiConverterRustBuffer {
     typealias SwiftType = [CoreBacklightEffect]
 
     public static func write(_ value: [CoreBacklightEffect], into buf: inout [UInt8]) {
         let len = Int32(value.count)
         writeInt(&buf, len)
         for item in value {
-            FfiConverterTypeBacklightEffect.write(item, into: &buf)
+            FfiConverterTypeCoreBacklightEffect.write(item, into: &buf)
         }
     }
 
@@ -5552,7 +5142,7 @@ nonisolated fileprivate struct FfiConverterSequenceTypeBacklightEffect: FfiConve
         var seq = [CoreBacklightEffect]()
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeBacklightEffect.read(from: &buf))
+            seq.append(try FfiConverterTypeCoreBacklightEffect.read(from: &buf))
         }
         return seq
     }
@@ -5561,14 +5151,14 @@ nonisolated fileprivate struct FfiConverterSequenceTypeBacklightEffect: FfiConve
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated fileprivate struct FfiConverterSequenceTypeRgbEffect: FfiConverterRustBuffer {
+nonisolated fileprivate struct FfiConverterSequenceTypeCoreRgbEffect: FfiConverterRustBuffer {
     typealias SwiftType = [CoreRgbEffect]
 
     public static func write(_ value: [CoreRgbEffect], into buf: inout [UInt8]) {
         let len = Int32(value.count)
         writeInt(&buf, len)
         for item in value {
-            FfiConverterTypeRgbEffect.write(item, into: &buf)
+            FfiConverterTypeCoreRgbEffect.write(item, into: &buf)
         }
     }
 
@@ -5577,7 +5167,7 @@ nonisolated fileprivate struct FfiConverterSequenceTypeRgbEffect: FfiConverterRu
         var seq = [CoreRgbEffect]()
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeRgbEffect.read(from: &buf))
+            seq.append(try FfiConverterTypeCoreRgbEffect.read(from: &buf))
         }
         return seq
     }
@@ -5586,13 +5176,13 @@ nonisolated fileprivate struct FfiConverterSequenceTypeRgbEffect: FfiConverterRu
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated fileprivate struct FfiConverterDictionaryUInt8TypeAccessoryButtonAction: FfiConverterRustBuffer {
+nonisolated fileprivate struct FfiConverterDictionaryUInt8TypeCoreButtonAction: FfiConverterRustBuffer {
     public static func write(_ value: [UInt8: CoreButtonAction], into buf: inout [UInt8]) {
         let len = Int32(value.count)
         writeInt(&buf, len)
         for (key, value) in value {
             FfiConverterUInt8.write(key, into: &buf)
-            FfiConverterTypeAccessoryButtonAction.write(value, into: &buf)
+            FfiConverterTypeCoreButtonAction.write(value, into: &buf)
         }
     }
 
@@ -5602,7 +5192,7 @@ nonisolated fileprivate struct FfiConverterDictionaryUInt8TypeAccessoryButtonAct
         dict.reserveCapacity(Int(len))
         for _ in 0..<len {
             let key = try FfiConverterUInt8.read(from: &buf)
-            let value = try FfiConverterTypeAccessoryButtonAction.read(from: &buf)
+            let value = try FfiConverterTypeCoreButtonAction.read(from: &buf)
             dict[key] = value
         }
         return dict
@@ -5612,13 +5202,13 @@ nonisolated fileprivate struct FfiConverterDictionaryUInt8TypeAccessoryButtonAct
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated fileprivate struct FfiConverterDictionaryStringTypeMonitorSettings: FfiConverterRustBuffer {
+nonisolated fileprivate struct FfiConverterDictionaryStringTypeCoreMonitorSettings: FfiConverterRustBuffer {
     public static func write(_ value: [String: CoreMonitorSettings], into buf: inout [UInt8]) {
         let len = Int32(value.count)
         writeInt(&buf, len)
         for (key, value) in value {
             FfiConverterString.write(key, into: &buf)
-            FfiConverterTypeMonitorSettings.write(value, into: &buf)
+            FfiConverterTypeCoreMonitorSettings.write(value, into: &buf)
         }
     }
 
@@ -5628,7 +5218,7 @@ nonisolated fileprivate struct FfiConverterDictionaryStringTypeMonitorSettings: 
         dict.reserveCapacity(Int(len))
         for _ in 0..<len {
             let key = try FfiConverterString.read(from: &buf)
-            let value = try FfiConverterTypeMonitorSettings.read(from: &buf)
+            let value = try FfiConverterTypeCoreMonitorSettings.read(from: &buf)
             dict[key] = value
         }
         return dict
@@ -5644,7 +5234,7 @@ nonisolated private enum InitializationResult {
 // the code inside is only computed once.
 nonisolated private let initializationResult: InitializationResult = {
     // Get the bindings contract version from our ComponentInterface
-    let bindings_contract_version = 26
+    let bindings_contract_version = 33
     // Get the scaffolding contract version by calling the into the dylib
     let scaffolding_contract_version = ffi_aeron_protocols_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
@@ -5654,7 +5244,9 @@ nonisolated private let initializationResult: InitializationResult = {
     return InitializationResult.ok
 }()
 
-nonisolated private func uniffiEnsureInitialized() {
+// Make the ensure init function public so that other modules which have external type references to
+// our types can call it.
+nonisolated public func uniffiEnsureAeronProtocolsInitialized() {
     switch initializationResult {
     case .ok:
         break
