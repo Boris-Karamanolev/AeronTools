@@ -1,56 +1,67 @@
 import { DropdownItem, PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
+import type { KeychronM3MiniState } from "../../../../../ui/src/types";
 import { formatBatterySubtitle, formatRateHz } from "../format";
+import type { Patch } from "../useDaemonState";
 import type { SectionProps } from "./SectionProps";
+
+const KEYCHRON_PATH = "/api/accessories/keychron";
+
+/** The settings sent as they are; DPI is sent for the active stage. */
+type KeychronSettings = Pick<
+  KeychronM3MiniState,
+  "activeStage" | "reportRateHz" | "liftOffMm" | "motionSync" | "angleSnapping"
+>;
+
+const patchMouse =
+  (changes: Partial<KeychronM3MiniState>): Patch =>
+  (prev) => ({
+    ...prev,
+    accessories: {
+      ...prev.accessories,
+      keychronM3Mini: { ...prev.accessories.keychronM3Mini, ...changes },
+    },
+  });
 
 /** Keychron M3 Mini 4K: DPI stage, report rate and sensor. */
 export function KeychronSection({ state, sendImmediate, sendThrottled }: SectionProps) {
-  const acc = state.accessories;
-  const keychronActiveDpi = acc.keychronM3Mini.stageDpis[acc.keychronM3Mini.activeStage] ?? 1600;
+  const mouse = state.accessories.keychronM3Mini;
+  const keychronActiveDpi = mouse.stageDpis[mouse.activeStage] ?? 1600;
+
+  // The mouse takes all of its settings in one write, so every change sends the full set.
+  const settings = (patch: Partial<KeychronSettings>, dpi?: number) => {
+    const next = { ...mouse, ...patch };
+    return {
+      activeStage: next.activeStage,
+      dpi: dpi ?? mouse.stageDpis[next.activeStage] ?? 1600,
+      reportRateHz: next.reportRateHz,
+      liftOffMm: next.liftOffMm,
+      motionSync: next.motionSync,
+      angleSnapping: next.angleSnapping,
+    };
+  };
+  const update = (patch: Partial<KeychronSettings>) =>
+    sendImmediate(KEYCHRON_PATH, settings(patch), patchMouse(patch));
 
   return (
-    <PanelSection title={acc.keychronM3Mini.name}>
+    <PanelSection title={mouse.name}>
       <PanelSectionRow>
         <DropdownItem
           label="DPI Stage"
           description={
-            formatBatterySubtitle(
-              acc.keychronM3Mini.batteryPercent,
-              acc.keychronM3Mini.isCharging,
-              acc.keychronM3Mini.connection
-            ) || undefined
+            formatBatterySubtitle(mouse.batteryPercent, mouse.isCharging, mouse.connection) ||
+            undefined
           }
-          rgOptions={acc.keychronM3Mini.stageDpis.map((dpi, idx) => ({
+          rgOptions={mouse.stageDpis.map((dpi, idx) => ({
             data: idx,
             label: `Stage ${idx + 1} (${dpi} DPI)`,
           }))}
-          selectedOption={acc.keychronM3Mini.activeStage}
-          onChange={(opt) => {
-            const activeStage = opt.data;
-            const dpi = acc.keychronM3Mini.stageDpis[activeStage] ?? 1600;
-            sendImmediate(
-              "/api/accessories/keychron",
-              {
-                activeStage,
-                dpi,
-                reportRateHz: acc.keychronM3Mini.reportRateHz,
-                liftOffMm: acc.keychronM3Mini.liftOffMm,
-                motionSync: acc.keychronM3Mini.motionSync,
-                angleSnapping: acc.keychronM3Mini.angleSnapping,
-              },
-              (prev) => ({
-                ...prev,
-                accessories: {
-                  ...prev.accessories,
-                  keychronM3Mini: { ...prev.accessories.keychronM3Mini, activeStage },
-                },
-              })
-            );
-          }}
+          selectedOption={mouse.activeStage}
+          onChange={(opt) => update({ activeStage: opt.data })}
         />
       </PanelSectionRow>
       <PanelSectionRow>
         <SliderField
-          label={`Stage ${acc.keychronM3Mini.activeStage + 1} DPI`}
+          label={`Stage ${mouse.activeStage + 1} DPI`}
           value={keychronActiveDpi}
           min={100}
           max={26000}
@@ -59,29 +70,15 @@ export function KeychronSection({ state, sendImmediate, sendThrottled }: Section
           onChange={(dpi) =>
             sendThrottled(
               "keychron-dpi",
-              "/api/accessories/keychron",
-              {
-                activeStage: acc.keychronM3Mini.activeStage,
-                dpi,
-                reportRateHz: acc.keychronM3Mini.reportRateHz,
-                liftOffMm: acc.keychronM3Mini.liftOffMm,
-                motionSync: acc.keychronM3Mini.motionSync,
-                angleSnapping: acc.keychronM3Mini.angleSnapping,
-              },
+              KEYCHRON_PATH,
+              settings({}, dpi),
               (prev) => {
                 const nextDpis = [...prev.accessories.keychronM3Mini.stageDpis];
                 nextDpis[prev.accessories.keychronM3Mini.activeStage] = dpi;
-                return {
-                  ...prev,
-                  accessories: {
-                    ...prev.accessories,
-                    keychronM3Mini: {
-                      ...prev.accessories.keychronM3Mini,
-                      stageDpis: nextDpis,
-                    },
-                  },
-                };
-              }
+                return patchMouse({ stageDpis: nextDpis })(prev);
+              },
+              // Each change is a write plus a save to the mouse's flash: send far fewer while dragging.
+              400
             )
           }
         />
@@ -90,35 +87,13 @@ export function KeychronSection({ state, sendImmediate, sendThrottled }: Section
         <DropdownItem
           label="Report Rate"
           rgOptions={[125, 250, 500, 1000, 2000, 4000]
-            .filter((hz) => hz <= acc.keychronM3Mini.maxReportRateHz)
+            .filter((hz) => hz <= mouse.maxReportRateHz)
             .map((hz) => ({
               data: hz,
               label: formatRateHz(hz),
             }))}
-          selectedOption={acc.keychronM3Mini.reportRateHz}
-          onChange={(opt) =>
-            sendImmediate(
-              "/api/accessories/keychron",
-              {
-                activeStage: acc.keychronM3Mini.activeStage,
-                dpi: keychronActiveDpi,
-                reportRateHz: opt.data,
-                liftOffMm: acc.keychronM3Mini.liftOffMm,
-                motionSync: acc.keychronM3Mini.motionSync,
-                angleSnapping: acc.keychronM3Mini.angleSnapping,
-              },
-              (prev) => ({
-                ...prev,
-                accessories: {
-                  ...prev.accessories,
-                  keychronM3Mini: {
-                    ...prev.accessories.keychronM3Mini,
-                    reportRateHz: opt.data,
-                  },
-                },
-              })
-            )
-          }
+          selectedOption={mouse.reportRateHz}
+          onChange={(opt) => update({ reportRateHz: opt.data })}
         />
       </PanelSectionRow>
       <PanelSectionRow>
@@ -128,82 +103,22 @@ export function KeychronSection({ state, sendImmediate, sendThrottled }: Section
             { data: 1, label: "1 mm" },
             { data: 2, label: "2 mm" },
           ]}
-          selectedOption={acc.keychronM3Mini.liftOffMm}
-          onChange={(opt) =>
-            sendImmediate(
-              "/api/accessories/keychron",
-              {
-                activeStage: acc.keychronM3Mini.activeStage,
-                dpi: keychronActiveDpi,
-                reportRateHz: acc.keychronM3Mini.reportRateHz,
-                liftOffMm: opt.data,
-                motionSync: acc.keychronM3Mini.motionSync,
-                angleSnapping: acc.keychronM3Mini.angleSnapping,
-              },
-              (prev) => ({
-                ...prev,
-                accessories: {
-                  ...prev.accessories,
-                  keychronM3Mini: {
-                    ...prev.accessories.keychronM3Mini,
-                    liftOffMm: opt.data,
-                  },
-                },
-              })
-            )
-          }
+          selectedOption={mouse.liftOffMm}
+          onChange={(opt) => update({ liftOffMm: opt.data })}
         />
       </PanelSectionRow>
       <PanelSectionRow>
         <ToggleField
           label="Motion Sync"
-          checked={acc.keychronM3Mini.motionSync}
-          onChange={(motionSync) =>
-            sendImmediate(
-              "/api/accessories/keychron",
-              {
-                activeStage: acc.keychronM3Mini.activeStage,
-                dpi: keychronActiveDpi,
-                reportRateHz: acc.keychronM3Mini.reportRateHz,
-                liftOffMm: acc.keychronM3Mini.liftOffMm,
-                motionSync,
-                angleSnapping: acc.keychronM3Mini.angleSnapping,
-              },
-              (prev) => ({
-                ...prev,
-                accessories: {
-                  ...prev.accessories,
-                  keychronM3Mini: { ...prev.accessories.keychronM3Mini, motionSync },
-                },
-              })
-            )
-          }
+          checked={mouse.motionSync}
+          onChange={(motionSync) => update({ motionSync })}
         />
       </PanelSectionRow>
       <PanelSectionRow>
         <ToggleField
           label="Angle Snapping"
-          checked={acc.keychronM3Mini.angleSnapping}
-          onChange={(angleSnapping) =>
-            sendImmediate(
-              "/api/accessories/keychron",
-              {
-                activeStage: acc.keychronM3Mini.activeStage,
-                dpi: keychronActiveDpi,
-                reportRateHz: acc.keychronM3Mini.reportRateHz,
-                liftOffMm: acc.keychronM3Mini.liftOffMm,
-                motionSync: acc.keychronM3Mini.motionSync,
-                angleSnapping,
-              },
-              (prev) => ({
-                ...prev,
-                accessories: {
-                  ...prev.accessories,
-                  keychronM3Mini: { ...prev.accessories.keychronM3Mini, angleSnapping },
-                },
-              })
-            )
-          }
+          checked={mouse.angleSnapping}
+          onChange={(angleSnapping) => update({ angleSnapping })}
         />
       </PanelSectionRow>
     </PanelSection>
