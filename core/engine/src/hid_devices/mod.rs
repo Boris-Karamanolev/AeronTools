@@ -190,7 +190,6 @@ impl HidManager {
                 continue;
             };
             if let Some(mx) = &live.mx {
-                let options = &mx.options;
                 snap.mx_master.dpi = mx.dpi;
                 snap.mx_master.wheel_mode = mx.wheel_mode;
                 snap.mx_master.smart_shift_enabled = mx.smart_shift_enabled;
@@ -199,23 +198,7 @@ impl HidManager {
                     snap.mx_master.battery_percent = Some(percent);
                     snap.mx_master.is_charging = mx.is_charging;
                 }
-                snap.mx_master.standard_vertical_scroll = options.standard_vertical_scroll;
-                snap.mx_master.smooth_scrolling = options.smooth_scrolling;
-                snap.mx_master.scroll_speed_multiplier = options.scroll_speed_multiplier;
-                snap.mx_master.thumbwheel_action = options.thumbwheel_action;
-                snap.mx_master.invert_thumbwheel = options.invert_thumbwheel;
-                snap.mx_master.middle_button_action = options.middle_button_action;
-                snap.mx_master.back_button_action = options.back_button_action;
-                snap.mx_master.forward_button_action = options.forward_button_action;
-                snap.mx_master.gesture_button_action = options.gesture_button_action;
-                snap.mx_master.mode_shift_button_action = options.mode_shift_button_action;
-                snap.mx_master.haptic_panel_button_action = options.haptic_panel_button_action;
-                snap.mx_master.gestures_enabled = options.gestures_enabled;
-                snap.mx_master.gesture_up_action = options.gesture_up_action;
-                snap.mx_master.gesture_down_action = options.gesture_down_action;
-                snap.mx_master.gesture_left_action = options.gesture_left_action;
-                snap.mx_master.gesture_right_action = options.gesture_right_action;
-                snap.mx_master.saves_to_mouse = options.saves_to_mouse;
+                snap.mx_master.options = mx.options.clone();
             }
             if let Some(keyboard) = &live.keyboard {
                 snap.mx_keyboard.key_actions = keyboard.actions.clone();
@@ -659,23 +642,25 @@ pub fn default_accessories_snapshot() -> AccessoriesSnapshot {
             wheel_mode: MxWheelMode::Ratchet,
             smart_shift_enabled: true,
             smart_shift_threshold: 25,
-            standard_vertical_scroll: true,
-            smooth_scrolling: true,
-            scroll_speed_multiplier: 1.25,
-            thumbwheel_action: MxThumbwheelAction::HorizontalScroll,
-            invert_thumbwheel: false,
-            middle_button_action: AccessoryButtonAction::SystemDefault,
-            back_button_action: AccessoryButtonAction::NavigateBack,
-            forward_button_action: AccessoryButtonAction::NavigateForward,
-            gesture_button_action: AccessoryButtonAction::MissionControl,
-            mode_shift_button_action: AccessoryButtonAction::SystemDefault,
-            haptic_panel_button_action: AccessoryButtonAction::SystemDefault,
-            gestures_enabled: true,
-            gesture_up_action: AccessoryButtonAction::MissionControl,
-            gesture_down_action: AccessoryButtonAction::AppExpose,
-            gesture_left_action: AccessoryButtonAction::SpaceLeft,
-            gesture_right_action: AccessoryButtonAction::SpaceRight,
-            saves_to_mouse: true,
+            options: MxMasterOptions {
+                standard_vertical_scroll: true,
+                smooth_scrolling: true,
+                scroll_speed_multiplier: 1.25,
+                thumbwheel_action: MxThumbwheelAction::HorizontalScroll,
+                invert_thumbwheel: false,
+                middle_button_action: AccessoryButtonAction::SystemDefault,
+                back_button_action: AccessoryButtonAction::NavigateBack,
+                forward_button_action: AccessoryButtonAction::NavigateForward,
+                gesture_button_action: AccessoryButtonAction::MissionControl,
+                mode_shift_button_action: AccessoryButtonAction::SystemDefault,
+                haptic_panel_button_action: AccessoryButtonAction::SystemDefault,
+                gestures_enabled: true,
+                gesture_up_action: AccessoryButtonAction::MissionControl,
+                gesture_down_action: AccessoryButtonAction::AppExpose,
+                gesture_left_action: AccessoryButtonAction::SpaceLeft,
+                gesture_right_action: AccessoryButtonAction::SpaceRight,
+                saves_to_mouse: true,
+            },
         },
         mx_keyboard: MxKeyboardState {
             connected: false,

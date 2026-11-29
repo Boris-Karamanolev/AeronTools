@@ -94,24 +94,10 @@ impl HidManager {
     }
 
     pub fn set_mx_master_options(&mut self, opts: MxMasterOptions) {
-        let mx = &mut self.state.mx_master;
-        mx.standard_vertical_scroll = opts.standard_vertical_scroll;
-        mx.smooth_scrolling = opts.smooth_scrolling;
-        mx.scroll_speed_multiplier = opts.scroll_speed_multiplier.clamp(0.5, 3.0);
-        mx.thumbwheel_action = opts.thumbwheel_action;
-        mx.invert_thumbwheel = opts.invert_thumbwheel;
-        mx.middle_button_action = opts.middle_button_action;
-        mx.back_button_action = opts.back_button_action;
-        mx.forward_button_action = opts.forward_button_action;
-        mx.gesture_button_action = opts.gesture_button_action;
-        mx.mode_shift_button_action = opts.mode_shift_button_action;
-        mx.haptic_panel_button_action = opts.haptic_panel_button_action;
-        mx.gestures_enabled = opts.gestures_enabled;
-        mx.gesture_up_action = opts.gesture_up_action;
-        mx.gesture_down_action = opts.gesture_down_action;
-        mx.gesture_left_action = opts.gesture_left_action;
-        mx.gesture_right_action = opts.gesture_right_action;
-        mx.saves_to_mouse = opts.saves_to_mouse;
+        self.state.mx_master.options = MxMasterOptions {
+            scroll_speed_multiplier: opts.scroll_speed_multiplier.clamp(0.5, 3.0),
+            ..opts.clone()
+        };
         if let Some((path, _)) = self.mx_master_path.clone() {
             if let Some(session) = self.sessions.iter().find(|session| session.path == path) {
                 if let Ok(mut live) = session.runtime.lock() {
