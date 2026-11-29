@@ -6,10 +6,13 @@ license.workspace = true
 
 [dependencies]
 serde = { workspace = true }
+uniffi = { version = "0.28", optional = true }
 
 [features]
 # Recorded-traffic parser for replay tests. Only test builds turn it on.
 trace = []
+# Derives the UniFFI records and enums Swift sees on the models. Only `aeron-ffi` turns it on.
+ffi = ["dep:uniffi"]
 
 [dev-dependencies]
 serde_json = { workspace = true }

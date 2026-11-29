@@ -13,6 +13,7 @@ use crate::razer_chroma::RazerLighting;
 
 /// Persisted per-monitor settings keyed by EDID identity.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct MonitorSettings {
     pub brightness: Option<f32>,
@@ -92,6 +93,7 @@ pub struct ExternalDisplayInfo {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct BuiltinDisplayState {
     pub present: bool,
@@ -100,6 +102,7 @@ pub struct BuiltinDisplayState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum ThermalPressure {
     Nominal,
@@ -132,6 +135,7 @@ pub struct ThermalSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct WattageSnapshot {
     pub supported: bool,
@@ -152,6 +156,7 @@ pub struct WattageSnapshot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum GameModePolicy {
     Automatic,
@@ -160,6 +165,7 @@ pub enum GameModePolicy {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct GameModeState {
     pub supported: bool,
@@ -169,6 +175,7 @@ pub struct GameModeState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct CaffeineState {
     /// Keep-awake is on, by hand or by a rule. This is what holds the system awake.
@@ -183,6 +190,7 @@ pub struct CaffeineState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum AccessoryConnection {
     BluetoothLe,
@@ -197,6 +205,7 @@ pub enum AccessoryConnection {
 /// Action assignable to an accessory's buttons, keyboard F-keys, or MX Master gestures.
 /// Matches `AccessoryButtonAction` in `platforms/macos/app/AccessoryActions.swift`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum AccessoryButtonAction {
     SystemDefault,
@@ -243,6 +252,7 @@ impl AccessoryButtonAction {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum MxThumbwheelAction {
     HorizontalScroll,
@@ -255,6 +265,7 @@ pub enum MxThumbwheelAction {
 
 /// Editable MX Master behavioral settings (scrolling, thumbwheel, buttons, gestures, onboard memory).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct MxMasterOptions {
     pub standard_vertical_scroll: bool,
@@ -297,6 +308,7 @@ pub struct MxMasterState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct MxKeyboardState {
     pub connected: bool,
@@ -326,6 +338,7 @@ pub struct MxKeyboardState {
 
 /// One F-row key: what's printed on it (its task ID) and whether it can be remapped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct MxKeyboardKey {
     /// 1-based F-key position.
@@ -335,6 +348,7 @@ pub struct MxKeyboardKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct LogitechGMouseState {
     pub connected: bool,
@@ -355,6 +369,7 @@ pub struct LogitechGMouseState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct LogitechGKeyboardState {
     pub connected: bool,
@@ -370,6 +385,7 @@ pub struct LogitechGKeyboardState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct KeychronM3MiniState {
     pub connected: bool,
@@ -389,6 +405,7 @@ pub struct KeychronM3MiniState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct RazerDockState {
     pub connected: bool,
@@ -401,6 +418,7 @@ pub struct RazerDockState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct SatechiHubState {
     pub connected: bool,
@@ -421,6 +439,7 @@ pub struct AccessoriesSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct HotkeyBinding {
     pub action: String,
@@ -430,6 +449,7 @@ pub struct HotkeyBinding {
 
 /// What the Mac menu bar item shows next to its icon.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum MenuBarStat {
     #[default]
@@ -441,6 +461,7 @@ pub enum MenuBarStat {
 
 /// How external monitor brightness follows something else on the Mac.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum BrightnessAutomation {
     #[default]
@@ -453,6 +474,7 @@ pub enum BrightnessAutomation {
 
 /// A global shortcut in the Mac app: a Carbon virtual key code and modifier flags.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct MacHotkey {
     /// The Mac app's `HotKeyAction` raw value, e.g. `toggleCaffeine`.
@@ -465,6 +487,7 @@ pub struct MacHotkey {
 
 /// How a device reaches the Mac's Wireless Display stream.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum WirelessConnectionMode {
     #[default]
@@ -475,6 +498,7 @@ pub enum WirelessConnectionMode {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum WirelessDisplaySource {
     /// A virtual display that extends the desktop.
@@ -485,6 +509,7 @@ pub enum WirelessDisplaySource {
 
 /// Resolution presets for the virtual display.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum WirelessDisplayPreset {
     #[default]
@@ -500,6 +525,7 @@ pub enum WirelessDisplayPreset {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum WirelessDisplayScale {
     Compact,
@@ -511,6 +537,7 @@ pub enum WirelessDisplayScale {
 
 /// The Mac app's Wireless Display settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct WirelessDisplaySettings {
     #[serde(deserialize_with = "lenient")]
@@ -547,6 +574,7 @@ impl Default for WirelessDisplaySettings {
 
 /// A field missing from a saved file takes its default, so older files and other platforms' files load.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppPreferences {
     #[serde(default = "default_true")]
@@ -828,5 +856,182 @@ mod tests {
         assert_eq!(json["brightnessAutomation"], "matchMacBook");
         let back: AppPreferences = serde_json::from_value(json).unwrap();
         assert_eq!(back, prefs);
+    }
+
+    /// Serializes `value`, checks the JSON, and reads it back.
+    fn assert_json<T>(value: T, json: serde_json::Value)
+    where
+        T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug,
+    {
+        assert_eq!(serde_json::to_value(&value).unwrap(), json);
+        assert_eq!(serde_json::from_value::<T>(json).unwrap(), value);
+    }
+
+    #[test]
+    fn the_models_swift_reads_keep_their_json() {
+        // These models also derive their UniFFI records under the `ffi` feature. The JSON the
+        // daemon, the UI and the saved files use is the same with the feature on or off.
+        use crate::ddc::VcpValue;
+        use crate::dock_topology::{DockAttachedDevice, DockPort, DockPortKind};
+        use serde_json::json;
+
+        assert_json(
+            MxKeyboardState {
+                connected: true,
+                name: "MX Keys S".into(),
+                connection: Some(AccessoryConnection::BluetoothLe),
+                battery_percent: Some(70),
+                is_charging: false,
+                backlight_enabled: true,
+                automatic_brightness: false,
+                battery_saving: true,
+                backlight_level: 4,
+                backlight_effect: BacklightEffect::StaticLight,
+                supported_effects: vec![BacklightEffect::StaticLight, BacklightEffect::Waves],
+                duration_seconds: 30,
+                fn_inversion: Some(true),
+                current_host: None,
+                key_actions: HashMap::from([(3, AccessoryButtonAction::MissionControl)]),
+                backlight_available: true,
+                keys: vec![MxKeyboardKey { position: 3, task_id: 0x00E0, divertable: true }],
+            },
+            json!({
+                "connected": true, "name": "MX Keys S", "connection": "bluetoothLe",
+                "batteryPercent": 70, "isCharging": false, "backlightEnabled": true,
+                "automaticBrightness": false, "batterySaving": true, "backlightLevel": 4,
+                "backlightEffect": "staticLight", "supportedEffects": ["staticLight", "waves"],
+                "durationSeconds": 30, "fnInversion": true, "currentHost": null,
+                "keyActions": {"3": "missionControl"}, "backlightAvailable": true,
+                "keys": [{"position": 3, "taskId": 224, "divertable": true}],
+            }),
+        );
+
+        assert_json(
+            RazerDockState {
+                connected: true,
+                name: "Razer Thunderbolt 4 Dock".into(),
+                firmware: Some("1.2".into()),
+                serial_number: None,
+                brightness: Some(128),
+                lighting: Some(RazerLighting::default()),
+                ports: DockLayout {
+                    is_present: true,
+                    thunderbolt: vec![DockPort {
+                        id: "tb-1".into(),
+                        kind: DockPortKind::Thunderbolt,
+                        number: 1,
+                        title: "Thunderbolt 1".into(),
+                        devices: vec![DockAttachedDevice {
+                            id: "disk".into(),
+                            name: "SSD".into(),
+                            detail: "10 Gb/s".into(),
+                            icon: "externaldrive".into(),
+                        }],
+                    }],
+                    usb_a: vec![],
+                    ethernet_interface: Some("en7".into()),
+                    ethernet_link_active: Some(false),
+                    serial_number: None,
+                },
+            },
+            json!({
+                "connected": true, "name": "Razer Thunderbolt 4 Dock", "firmware": "1.2",
+                "serialNumber": null, "brightness": 128,
+                "lighting": {
+                    "mode": "spectrum",
+                    "primary": {"red": 68, "green": 214, "blue": 44},
+                    "secondary": {"red": 0, "green": 122, "blue": 255},
+                    "breathing": "single", "waveDirection": "leftToRight",
+                },
+                "ports": {
+                    "isPresent": true,
+                    "thunderbolt": [{
+                        "id": "tb-1", "kind": "thunderbolt", "number": 1, "title": "Thunderbolt 1",
+                        "devices": [{"id": "disk", "name": "SSD", "detail": "10 Gb/s", "icon": "externaldrive"}],
+                    }],
+                    "usbA": [], "ethernetInterface": "en7", "ethernetLinkActive": false,
+                    "serialNumber": null,
+                },
+            }),
+        );
+
+        assert_json(
+            LogitechGMouseState {
+                connected: true,
+                name: "PRO X2".into(),
+                connection: Some(AccessoryConnection::Lightspeed),
+                battery_percent: None,
+                is_charging: true,
+                dpi: 800,
+                min_dpi: 100,
+                max_dpi: 32000,
+                report_rate_hz: 1000,
+                supported_report_rates: vec![500, 1000],
+                lift_off_distance: 1,
+                triggers: Some(TriggerSettings { actuation: 4, rapid_trigger: 2, haptics: 5 }),
+                back_button_action: AccessoryButtonAction::ToggleBuiltinScreen,
+                forward_button_action: AccessoryButtonAction::Paste,
+                saves_to_onboard_profile: false,
+            },
+            json!({
+                "connected": true, "name": "PRO X2", "connection": "lightspeed", "batteryPercent": null,
+                "isCharging": true, "dpi": 800, "minDpi": 100, "maxDpi": 32000, "reportRateHz": 1000,
+                "supportedReportRates": [500, 1000], "liftOffDistance": 1,
+                "triggers": {"actuation": 4, "rapidTrigger": 2, "haptics": 5},
+                "backButtonAction": "toggleBuiltinScreen", "forwardButtonAction": "paste",
+                "savesToOnboardProfile": false,
+            }),
+        );
+
+        assert_json(
+            LogitechGKeyboardState {
+                connected: false,
+                name: "G515".into(),
+                connection: Some(AccessoryConnection::UsbWired),
+                battery_percent: Some(100),
+                is_charging: false,
+                brightness: 50,
+                max_brightness: 100,
+                lighting: RgbLighting { effect: RgbEffect::ColorWave, color: RgbColor::WHITE, speed: 5 },
+                supported_effects: vec![RgbEffect::Off, RgbEffect::ColorCycle],
+                game_mode_on: true,
+            },
+            json!({
+                "connected": false, "name": "G515", "connection": "usbWired", "batteryPercent": 100,
+                "isCharging": false, "brightness": 50, "maxBrightness": 100,
+                "lighting": {"effect": "colorWave", "color": {"red": 255, "green": 255, "blue": 255}, "speed": 5},
+                "supportedEffects": ["off", "colorCycle"], "gameModeOn": true,
+            }),
+        );
+
+        assert_json(
+            WirelessDisplaySettings::default(),
+            json!({
+                "connectionMode": "sameNetwork", "serverPort": 8080, "captivePortalBypass": true,
+                "source": "virtualExtended", "preset": "teslaModel3Y", "scale": "standard",
+                "fps": 30, "jpegQuality": 0.72, "allowTouch": true,
+            }),
+        );
+        assert_json(
+            MonitorSettings { brightness: Some(0.5), volume: None, is_muted: true, input_sources: Some(vec![15, 17]) },
+            json!({"brightness": 0.5, "volume": null, "isMuted": true, "inputSources": [15, 17]}),
+        );
+        assert_json(
+            GameModeState {
+                supported: true,
+                is_active: false,
+                policy: GameModePolicy::ForcedOff,
+                backend_name: "gamepolicyctl".into(),
+            },
+            json!({"supported": true, "isActive": false, "policy": "forcedOff", "backendName": "gamepolicyctl"}),
+        );
+        assert_json(
+            CaffeineState { is_active: true, ends_at_ms: Some(1_700_000_000_000), is_automatic: false, is_manual: true },
+            json!({"isActive": true, "endsAtMs": 1_700_000_000_000u64, "isAutomatic": false, "isManual": true}),
+        );
+        assert_json(VcpValue { current: 40, max: 100 }, json!({"current": 40, "max": 100}));
+        assert_json(MxWheelMode::FreeSpin, json!("freeSpin"));
+        assert_json(MxThumbwheelAction::SwitchWorkspaces, json!("switchWorkspaces"));
+        assert_json(ThermalPressure::Serious, json!("serious"));
     }
 }
