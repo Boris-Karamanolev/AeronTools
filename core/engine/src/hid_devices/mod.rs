@@ -36,7 +36,7 @@ use crate::input_session::DeviceRuntime;
 use crate::input_session::{DeviceWrite, Interest, PathSession};
 
 mod keychron_mouse;
-mod logitech;
+pub(crate) mod logitech;
 mod razer;
 
 use keychron_mouse::KeychronLink;
@@ -268,13 +268,7 @@ impl HidManager {
         if self.g_mouse_hosted {
             if let Some((path, dev_idx)) = self.logitech_g_mouse_path.clone() {
                 if let Some(dev) = self.open_path(&path) {
-                    if let Some(feature) =
-                        Self::resolve_feature(&dev, dev_idx, logitech_g::FEATURE_ONBOARD_PROFILES)
-                    {
-                        let packet =
-                            hidpp::make_long_packet(dev_idx, feature, 1, hidpp::SOFTWARE_ID, &[0x01]);
-                        let _ = Self::hidpp_request(&dev, &packet);
-                    }
+                    logitech::writes::set_g_host_mode(&dev, Self::hidpp_request, dev_idx, false);
                 }
             }
         }

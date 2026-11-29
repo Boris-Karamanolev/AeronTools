@@ -11,7 +11,8 @@ use aeron_protocols::hidpp::{
     self, ControlInfo, SOFTWARE_ID, CID_BACK_BUTTON, CID_FORWARD_BUTTON, CID_GESTURE_THUMB_BUTTON,
     CID_HAPTIC_PANEL_BUTTON, CID_MIDDLE_BUTTON, CID_MODE_SHIFT_BUTTON,
 };
-use aeron_protocols::logitech_g::{self, TriggerSettings, SIDE_BUTTON_BACK, SIDE_BUTTON_FORWARD};
+use aeron_protocols::hidpp::MxWheelMode;
+use aeron_protocols::logitech_g::{self, SIDE_BUTTON_BACK, SIDE_BUTTON_FORWARD};
 use aeron_protocols::logitech_keyboard;
 use aeron_protocols::models::AccessoryButtonAction;
 
@@ -20,6 +21,9 @@ use super::exchange::{exchange, exchange_patient};
 use super::g_profile::save_g_profile;
 use super::telemetry::{backlight_feature, read_backlight};
 use super::{DeviceRuntime, DeviceWrite};
+use crate::hid_devices::logitech::writes::{
+    set_g_host_mode, write_g_dpi, write_g_report_rate, write_g_triggers,
+};
 use crate::hid_input::{
     button_diversions, diverts_thumbwheel, diverts_wheel, GMouseLive, KeyboardLive, MxLive,
 };
@@ -29,35 +33,18 @@ pub(super) fn perform_write(dev: &dyn HidTransport, live: &mut DeviceRuntime, wr
     match write {
         DeviceWrite::Reapply => apply(dev, live),
         DeviceWrite::MxDpi(dpi) => {
-            let Some(mx) = live.mx.as_ref() else {
-                return;
-            };
-            let Some(feature) = mx.features.dpi else {
-                return;
-            };
-            let packet = hidpp::set_sensor_dpi_packet(mx.device_index, feature, dpi, 0);
-            let _ = exchange(dev, &packet);
+            if let Some(mx) = live.mx.as_ref() {
+                write_mx_dpi(dev, mx, dpi);
+            }
         }
         DeviceWrite::MxSmartShift {
             mode,
             enabled,
             threshold,
         } => {
-            let Some(mx) = live.mx.as_ref() else {
-                return;
-            };
-            let Some(feature) = mx.features.smart else {
-                return;
-            };
-            let packet = hidpp::set_smart_shift_packet(
-                mx.device_index,
-                feature,
-                mx.features.smart_enhanced,
-                mode,
-                enabled,
-                threshold,
-            );
-            let _ = exchange(dev, &packet);
+            if let Some(mx) = live.mx.as_ref() {
+                write_mx_smart_shift(dev, mx, mode, enabled, threshold);
+            }
         }
         DeviceWrite::KeyboardBacklightConfig {
             enabled,
@@ -144,13 +131,8 @@ pub(super) fn perform_write(dev: &dyn HidTransport, live: &mut DeviceRuntime, wr
             mouse.lift_off = lod;
             mouse.reapply_dpi = true;
             mouse.profile_dirty = true;
-            set_host_mode(dev, mouse.device_index, true);
-            let Some(feature) = resolve(dev, mouse.device_index, logitech_g::FEATURE_EXTENDED_DPI) else {
-                return;
-            };
-            let params = logitech_g::set_sensor_dpi_params(dpi, lod);
-            let packet = hidpp::make_long_packet(mouse.device_index, feature, 6, SOFTWARE_ID, &params);
-            let _ = exchange(dev, &packet);
+            set_g_host_mode(dev, exchange, mouse.device_index, true);
+            write_g_dpi(dev, exchange, mouse.device_index, dpi, lod);
         }
         DeviceWrite::GReportRate(hz) => {
             let Some(mouse) = live.g_mouse.as_mut() else {
@@ -159,19 +141,8 @@ pub(super) fn perform_write(dev: &dyn HidTransport, live: &mut DeviceRuntime, wr
             mouse.report_rate_hz = hz;
             mouse.reapply_rate = true;
             mouse.profile_dirty = true;
-            set_host_mode(dev, mouse.device_index, true);
-            let Some(index) = logitech_g::report_rate_index(hz) else {
-                return;
-            };
-            let Some(feature) = resolve(
-                dev,
-                mouse.device_index,
-                logitech_g::FEATURE_EXTENDED_REPORT_RATE,
-            ) else {
-                return;
-            };
-            let packet = hidpp::make_long_packet(mouse.device_index, feature, 3, SOFTWARE_ID, &[index]);
-            let _ = exchange(dev, &packet);
+            set_g_host_mode(dev, exchange, mouse.device_index, true);
+            write_g_report_rate(dev, exchange, mouse.device_index, hz);
         }
         DeviceWrite::GTriggers(triggers) => {
             let Some(mouse) = live.g_mouse.as_mut() else {
@@ -179,17 +150,8 @@ pub(super) fn perform_write(dev: &dyn HidTransport, live: &mut DeviceRuntime, wr
             };
             mouse.triggers = triggers;
             mouse.profile_dirty = true;
-            set_host_mode(dev, mouse.device_index, true);
-            let Some(feature) = resolve(dev, mouse.device_index, logitech_g::FEATURE_ANALOG_TRIGGERS)
-            else {
-                return;
-            };
-            for key in [0u8, 1u8] {
-                let params = logitech_g::set_trigger_params(key, triggers);
-                let packet =
-                    hidpp::make_long_packet(mouse.device_index, feature, 1, SOFTWARE_ID, &params);
-                let _ = exchange(dev, &packet);
-            }
+            set_g_host_mode(dev, exchange, mouse.device_index, true);
+            write_g_triggers(dev, exchange, mouse.device_index, triggers);
         }
     }
 }
@@ -248,23 +210,30 @@ fn apply_mx(dev: &dyn HidTransport, mx: &MxLive) {
         save_mx_remaps(dev, mx);
     }
     if mx.reapply_dpi {
-        if let Some(feature) = mx.features.dpi {
-            let packet = hidpp::set_sensor_dpi_packet(index, feature, mx.dpi, 0);
-            let _ = exchange(dev, &packet);
-        }
+        write_mx_dpi(dev, mx, mx.dpi);
     }
     if mx.reapply_smart_shift {
-        if let Some(feature) = mx.features.smart {
-            let packet = hidpp::set_smart_shift_packet(
-                index,
-                feature,
-                mx.features.smart_enhanced,
-                mx.wheel_mode,
-                mx.smart_shift_enabled,
-                mx.smart_shift_threshold,
-            );
-            let _ = exchange(dev, &packet);
-        }
+        write_mx_smart_shift(dev, mx, mx.wheel_mode, mx.smart_shift_enabled, mx.smart_shift_threshold);
+    }
+}
+
+fn write_mx_dpi(dev: &dyn HidTransport, mx: &MxLive, dpi: u16) {
+    if let Some(feature) = mx.features.dpi {
+        let _ = exchange(dev, &hidpp::set_sensor_dpi_packet(mx.device_index, feature, dpi, 0));
+    }
+}
+
+fn write_mx_smart_shift(dev: &dyn HidTransport, mx: &MxLive, mode: MxWheelMode, enabled: bool, threshold: u8) {
+    if let Some(feature) = mx.features.smart {
+        let packet = hidpp::set_smart_shift_packet(
+            mx.device_index,
+            feature,
+            mx.features.smart_enhanced,
+            mode,
+            enabled,
+            threshold,
+        );
+        let _ = exchange(dev, &packet);
     }
 }
 
@@ -330,25 +299,16 @@ fn apply_keyboard(dev: &dyn HidTransport, keyboard: &mut KeyboardLive, release_a
 fn apply_g_mouse(dev: &dyn HidTransport, mouse: &mut GMouseLive, release_all: bool) {
     if release_all {
         release_g_buttons(dev, mouse, true);
-        set_host_mode(dev, mouse.device_index, false);
+        set_g_host_mode(dev, exchange, mouse.device_index, false);
         return;
     }
-    set_host_mode(dev, mouse.device_index, true);
-    write_g_triggers(dev, mouse.device_index, mouse.triggers);
+    set_g_host_mode(dev, exchange, mouse.device_index, true);
+    write_g_triggers(dev, exchange, mouse.device_index, mouse.triggers);
     if mouse.reapply_dpi {
-        if let Some(feature) = resolve(dev, mouse.device_index, logitech_g::FEATURE_EXTENDED_DPI) {
-            let params = logitech_g::set_sensor_dpi_params(mouse.dpi, mouse.lift_off);
-            let packet = hidpp::make_long_packet(mouse.device_index, feature, 6, SOFTWARE_ID, &params);
-            let _ = exchange(dev, &packet);
-        }
+        write_g_dpi(dev, exchange, mouse.device_index, mouse.dpi, mouse.lift_off);
     }
     if mouse.reapply_rate {
-        if let Some(rate_index) = logitech_g::report_rate_index(mouse.report_rate_hz) {
-            if let Some(feature) = resolve(dev, mouse.device_index, logitech_g::FEATURE_EXTENDED_REPORT_RATE) {
-                let packet = hidpp::make_long_packet(mouse.device_index, feature, 3, SOFTWARE_ID, &[rate_index]);
-                let _ = exchange(dev, &packet);
-            }
-        }
+        write_g_report_rate(dev, exchange, mouse.device_index, mouse.report_rate_hz);
     }
     release_g_buttons(dev, mouse, false);
     if mouse.saves_profile && mouse.profile_dirty {
@@ -390,26 +350,6 @@ fn release_g_buttons(dev: &dyn HidTransport, mouse: &mut GMouseLive, hand_back: 
     if mouse.spying {
         let map = logitech_g::button_map(count, &silenced);
         let packet = hidpp::make_long_packet(mouse.device_index, feature, 4, SOFTWARE_ID, &map);
-        let _ = exchange(dev, &packet);
-    }
-}
-
-fn set_host_mode(dev: &dyn HidTransport, device_index: u8, host: bool) {
-    let Some(feature) = resolve(dev, device_index, logitech_g::FEATURE_ONBOARD_PROFILES) else {
-        return;
-    };
-    let mode = if host { 0x02 } else { 0x01 };
-    let packet = hidpp::make_long_packet(device_index, feature, 1, SOFTWARE_ID, &[mode]);
-    let _ = exchange(dev, &packet);
-}
-
-fn write_g_triggers(dev: &dyn HidTransport, device_index: u8, triggers: TriggerSettings) {
-    let Some(feature) = resolve(dev, device_index, logitech_g::FEATURE_ANALOG_TRIGGERS) else {
-        return;
-    };
-    for key in [0u8, 1u8] {
-        let params = logitech_g::set_trigger_params(key, triggers);
-        let packet = hidpp::make_long_packet(device_index, feature, 1, SOFTWARE_ID, &params);
         let _ = exchange(dev, &packet);
     }
 }

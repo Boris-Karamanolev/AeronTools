@@ -1,6 +1,7 @@
 //! Logitech settings: the `set_*` methods for MX and G devices, through the input session when
 //! there is one, and priming a G mouse or keyboard with the stored settings when it appears.
 
+use super::writes;
 use crate::hid_devices::*;
 
 impl HidManager {
@@ -99,14 +100,11 @@ impl HidManager {
             ..opts.clone()
         };
         if let Some((path, _)) = self.mx_master_path.clone() {
-            if let Some(session) = self.sessions.iter().find(|session| session.path == path) {
-                if let Ok(mut live) = session.runtime.lock() {
-                    if let Some(mx) = live.mx.as_mut() {
-                        mx.apply_options(opts);
-                    }
+            self.update_live(&path, |live| {
+                if let Some(mx) = live.mx.as_mut() {
+                    mx.apply_options(opts);
                 }
-                session.wake();
-            }
+            });
         }
         accessory_store::save(&self.state, &self.stored);
     }
@@ -118,6 +116,7 @@ impl HidManager {
         );
         self.state.logitech_g_mouse.dpi = clamped;
         self.stored.g_dpi = true;
+        accessory_store::save(&self.state, &self.stored);
         let lod = self.state.logitech_g_mouse.lift_off_distance;
         if let Some((ref path, dev_idx)) = self.logitech_g_mouse_path.clone() {
             if self.session_interest(path).is_some() {
@@ -127,32 +126,18 @@ impl HidManager {
                     }
                 });
                 self.enqueue(path, DeviceWrite::GDpi { dpi: clamped, lod });
-                accessory_store::save(&self.state, &self.stored);
                 return;
             }
-            accessory_store::save(&self.state, &self.stored);
             if let Some(dev) = self.open_path(path) {
-                if let Some(fidx) =
-                    Self::resolve_feature(&dev, dev_idx, logitech_g::FEATURE_EXTENDED_DPI)
-                {
-                    let params = logitech_g::set_sensor_dpi_params(clamped, lod);
-                    let pkt = hidpp::make_long_packet(
-                        dev_idx,
-                        fidx,
-                        6,
-                        hidpp::SOFTWARE_ID,
-                        &params,
-                    );
-                    let _ = Self::hidpp_request(&dev, &pkt);
-                }
+                writes::write_g_dpi(&dev, Self::hidpp_request, dev_idx, clamped, lod);
             }
         }
     }
 
     pub fn set_logitech_g_report_rate(&mut self, hz: u16) {
-        let Some(idx) = logitech_g::report_rate_index(hz) else {
+        if logitech_g::report_rate_index(hz).is_none() {
             return;
-        };
+        }
         self.state.logitech_g_mouse.report_rate_hz = hz;
         self.stored.g_report_rate = true;
         accessory_store::save(&self.state, &self.stored);
@@ -167,18 +152,7 @@ impl HidManager {
                 return;
             }
             if let Some(dev) = self.open_path(path) {
-                if let Some(fidx) =
-                    Self::resolve_feature(&dev, dev_idx, logitech_g::FEATURE_EXTENDED_REPORT_RATE)
-                {
-                    let pkt = hidpp::make_long_packet(
-                        dev_idx,
-                        fidx,
-                        3,
-                        hidpp::SOFTWARE_ID,
-                        &[idx],
-                    );
-                    let _ = Self::hidpp_request(&dev, &pkt);
-                }
+                writes::write_g_report_rate(&dev, Self::hidpp_request, dev_idx, hz);
             }
         }
     }
@@ -198,21 +172,7 @@ impl HidManager {
                 return;
             }
             if let Some(dev) = self.open_path(path) {
-                if let Some(fidx) =
-                    Self::resolve_feature(&dev, dev_idx, logitech_g::FEATURE_ANALOG_TRIGGERS)
-                {
-                    for key in [0u8, 1u8] {
-                        let params = logitech_g::set_trigger_params(key, triggers);
-                        let pkt = hidpp::make_long_packet(
-                            dev_idx,
-                            fidx,
-                            1,
-                            hidpp::SOFTWARE_ID,
-                            &params,
-                        );
-                        let _ = Self::hidpp_request(&dev, &pkt);
-                    }
-                }
+                writes::write_g_triggers(&dev, Self::hidpp_request, dev_idx, triggers);
             }
         }
     }
@@ -227,18 +187,15 @@ impl HidManager {
         self.state.logitech_g_mouse.forward_button_action = forward_button;
         self.state.logitech_g_mouse.saves_to_onboard_profile = saves_to_onboard_profile;
         if let Some((path, _)) = self.logitech_g_mouse_path.clone() {
-            if let Some(session) = self.sessions.iter().find(|session| session.path == path) {
-                if let Ok(mut live) = session.runtime.lock() {
-                    if let Some(mouse) = live.g_mouse.as_mut() {
-                        mouse.back = back_button;
-                        mouse.forward = forward_button;
-                        mouse.saves_profile = saves_to_onboard_profile;
-                        mouse.profile_dirty = true;
-                        mouse.dirty = true;
-                    }
+            self.update_live(&path, |live| {
+                if let Some(mouse) = live.g_mouse.as_mut() {
+                    mouse.back = back_button;
+                    mouse.forward = forward_button;
+                    mouse.saves_profile = saves_to_onboard_profile;
+                    mouse.profile_dirty = true;
+                    mouse.dirty = true;
                 }
-                session.wake();
-            }
+            });
         }
         accessory_store::save(&self.state, &self.stored);
     }
@@ -379,19 +336,16 @@ impl HidManager {
             self.state.mx_keyboard.key_actions.insert(position, action);
         }
         if let Some((path, _)) = self.mx_keyboard_path.clone() {
-            if let Some(session) = self.sessions.iter().find(|session| session.path == path) {
-                if let Ok(mut live) = session.runtime.lock() {
-                    if let Some(keyboard) = live.keyboard.as_mut() {
-                        if action == AccessoryButtonAction::SystemDefault {
-                            keyboard.actions.remove(&position);
-                        } else {
-                            keyboard.actions.insert(position, action);
-                        }
-                        keyboard.dirty = true;
+            self.update_live(&path, |live| {
+                if let Some(keyboard) = live.keyboard.as_mut() {
+                    if action == AccessoryButtonAction::SystemDefault {
+                        keyboard.actions.remove(&position);
+                    } else {
+                        keyboard.actions.insert(position, action);
                     }
+                    keyboard.dirty = true;
                 }
-                session.wake();
-            }
+            });
         }
         accessory_store::save(&self.state, &self.stored);
     }
@@ -408,51 +362,42 @@ impl HidManager {
         accessory_store::save(&self.state, &self.stored);
         if let Some((ref path, dev_idx)) = self.logitech_g_keyboard_path.clone() {
             if let Some(dev) = self.open_path(path) {
-                if let Some(br_idx) = Self::resolve_feature(
-                    &dev,
-                    dev_idx,
-                    logitech_keyboard::FEATURE_BRIGHTNESS_CONTROL,
-                ) {
-                    let params = logitech_keyboard::set_brightness_params(brightness);
-                    let pkt = hidpp::make_long_packet(
-                        dev_idx,
-                        br_idx,
-                        2,
-                        hidpp::SOFTWARE_ID,
-                        &params,
-                    );
-                    let _ = Self::hidpp_request(&dev, &pkt);
-                }
-                if resend_effect {
-                    if let Some(rgb_idx) =
-                        Self::resolve_feature(&dev, dev_idx, logitech_keyboard::FEATURE_RGB_EFFECTS)
-                    {
-                        // Take host lighting control, as G HUB does.
-                        let host_ctrl = hidpp::make_long_packet(
-                            dev_idx,
-                            rgb_idx,
-                            5,
-                            hidpp::SOFTWARE_ID,
-                            &[0x01, 0x03, 0x05],
-                        );
-                        let _ = Self::hidpp_request(&dev, &host_ctrl);
-
-                        if let Some(&effect_index) = self.g_keyboard_effect_indices.get(&lighting.effect)
-                        {
-                            let params =
-                                logitech_keyboard::set_rgb_effect_params(0, effect_index, &lighting);
-                            let pkt = hidpp::make_long_packet(
-                                dev_idx,
-                                rgb_idx,
-                                1,
-                                hidpp::SOFTWARE_ID,
-                                &params,
-                            );
-                            let _ = Self::hidpp_request(&dev, &pkt);
-                        }
-                    }
-                }
+                self.write_g_keyboard_lighting(&dev, dev_idx, brightness, &lighting, resend_effect);
             }
+        }
+    }
+
+    /// Writes the brightness and, with `send_effect`, takes host lighting control and sends the
+    /// effect.
+    fn write_g_keyboard_lighting(
+        &self,
+        dev: &dyn HidTransport,
+        dev_idx: u8,
+        brightness: u16,
+        lighting: &RgbLighting,
+        send_effect: bool,
+    ) {
+        if let Some(feature) =
+            Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_BRIGHTNESS_CONTROL)
+        {
+            let params = logitech_keyboard::set_brightness_params(brightness);
+            let packet = hidpp::make_long_packet(dev_idx, feature, 2, hidpp::SOFTWARE_ID, &params);
+            let _ = Self::hidpp_request(dev, &packet);
+        }
+        if !send_effect {
+            return;
+        }
+        let Some(feature) = Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_RGB_EFFECTS)
+        else {
+            return;
+        };
+        // Take host lighting control, as G HUB does.
+        let host = hidpp::make_long_packet(dev_idx, feature, 5, hidpp::SOFTWARE_ID, &[0x01, 0x03, 0x05]);
+        let _ = Self::hidpp_request(dev, &host);
+        if let Some(&effect_index) = self.g_keyboard_effect_indices.get(&lighting.effect) {
+            let params = logitech_keyboard::set_rgb_effect_params(0, effect_index, lighting);
+            let packet = hidpp::make_long_packet(dev_idx, feature, 1, hidpp::SOFTWARE_ID, &params);
+            let _ = Self::hidpp_request(dev, &packet);
         }
     }
 
@@ -461,42 +406,16 @@ impl HidManager {
             return;
         }
         self.g_mouse_primed = true;
-        if let Some(feature) = Self::resolve_feature(dev, dev_idx, logitech_g::FEATURE_ONBOARD_PROFILES) {
-            let packet = hidpp::make_long_packet(dev_idx, feature, 1, hidpp::SOFTWARE_ID, &[0x02]);
-            let _ = Self::hidpp_request(dev, &packet);
+        if writes::set_g_host_mode(dev, Self::hidpp_request, dev_idx, true) {
             self.g_mouse_hosted = true;
         }
-        let triggers = self
-            .state
-            .logitech_g_mouse
-            .triggers
-            .unwrap_or_default();
-        if let Some(feature) = Self::resolve_feature(dev, dev_idx, logitech_g::FEATURE_ANALOG_TRIGGERS) {
-            for key in [0u8, 1u8] {
-                let params = logitech_g::set_trigger_params(key, triggers);
-                let packet = hidpp::make_long_packet(dev_idx, feature, 1, hidpp::SOFTWARE_ID, &params);
-                let _ = Self::hidpp_request(dev, &packet);
-            }
-        }
+        let mouse = &self.state.logitech_g_mouse;
+        writes::write_g_triggers(dev, Self::hidpp_request, dev_idx, mouse.triggers.unwrap_or_default());
         if self.stored.g_dpi {
-            if let Some(feature) = Self::resolve_feature(dev, dev_idx, logitech_g::FEATURE_EXTENDED_DPI) {
-                let params = logitech_g::set_sensor_dpi_params(
-                    self.state.logitech_g_mouse.dpi,
-                    self.state.logitech_g_mouse.lift_off_distance,
-                );
-                let packet = hidpp::make_long_packet(dev_idx, feature, 6, hidpp::SOFTWARE_ID, &params);
-                let _ = Self::hidpp_request(dev, &packet);
-            }
+            writes::write_g_dpi(dev, Self::hidpp_request, dev_idx, mouse.dpi, mouse.lift_off_distance);
         }
         if self.stored.g_report_rate {
-            if let Some(index) = logitech_g::report_rate_index(self.state.logitech_g_mouse.report_rate_hz) {
-                if let Some(feature) =
-                    Self::resolve_feature(dev, dev_idx, logitech_g::FEATURE_EXTENDED_REPORT_RATE)
-                {
-                    let packet = hidpp::make_long_packet(dev_idx, feature, 3, hidpp::SOFTWARE_ID, &[index]);
-                    let _ = Self::hidpp_request(dev, &packet);
-                }
-            }
+            writes::write_g_report_rate(dev, Self::hidpp_request, dev_idx, mouse.report_rate_hz);
         }
     }
 
@@ -506,22 +425,7 @@ impl HidManager {
             return;
         }
         self.g_keyboard_primed = true;
-        let lighting = self.state.logitech_g_keyboard.lighting;
-        let brightness = self.state.logitech_g_keyboard.brightness;
-        if let Some(feature) = Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_BRIGHTNESS_CONTROL)
-        {
-            let params = logitech_keyboard::set_brightness_params(brightness);
-            let packet = hidpp::make_long_packet(dev_idx, feature, 2, hidpp::SOFTWARE_ID, &params);
-            let _ = Self::hidpp_request(dev, &packet);
-        }
-        if let Some(feature) = Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_RGB_EFFECTS) {
-            let host = hidpp::make_long_packet(dev_idx, feature, 5, hidpp::SOFTWARE_ID, &[0x01, 0x03, 0x05]);
-            let _ = Self::hidpp_request(dev, &host);
-            if let Some(&effect_index) = self.g_keyboard_effect_indices.get(&lighting.effect) {
-                let params = logitech_keyboard::set_rgb_effect_params(0, effect_index, &lighting);
-                let packet = hidpp::make_long_packet(dev_idx, feature, 1, hidpp::SOFTWARE_ID, &params);
-                let _ = Self::hidpp_request(dev, &packet);
-            }
-        }
+        let keyboard = &self.state.logitech_g_keyboard;
+        self.write_g_keyboard_lighting(dev, dev_idx, keyboard.brightness, &keyboard.lighting, true);
     }
 }
