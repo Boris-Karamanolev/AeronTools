@@ -37,6 +37,10 @@ jobs:
             target_label: windows
 
     runs-on: ${{ matrix.os }}
+    env:
+      # Windows releases are signed through SignPath once these are set (see CODE_SIGNING_POLICY.md).
+      # Without the token, the build skips signing and publishes the exe unsigned.
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
 
     steps:
       - uses: actions/checkout@v4
@@ -144,6 +148,48 @@ jobs:
             throw "Portable exe was not produced"
           }
           Copy-Item $candidates[0] release-assets/Aeron-Tools-Windows.exe
+
+      # SignPath signs only what this workflow uploaded, and only for a version tag. Each request
+      # waits for the approver in SignPath, so the wait allows an hour.
+      - name: Upload unsigned Windows executable for signing
+        id: upload-unsigned-windows
+        if: matrix.os == 'windows-latest' && startsWith(github.ref, 'refs/tags/v') && env.SIGNPATH_API_TOKEN != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: aeron-tools-windows-unsigned
+          path: release-assets/Aeron-Tools-Windows.exe
+          if-no-files-found: error
+
+      - name: Read the release version
+        id: release-version
+        if: steps.upload-unsigned-windows.outcome == 'success'
+        shell: pwsh
+        # The exe records 1.1.14 for tag v1.1.14; SignPath checks it against this.
+        run: '"version=$($env:GITHUB_REF_NAME.TrimStart(''v''))" >> $env:GITHUB_OUTPUT'
+
+      - name: Sign Windows executable (SignPath)
+        if: steps.upload-unsigned-windows.outcome == 'success'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned-windows.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: release-assets/signed
+          parameters: |
+            version: ${{ toJSON(steps.release-version.outputs.version) }}
+
+      - name: Use the signed Windows executable
+        if: steps.upload-unsigned-windows.outcome == 'success'
+        shell: pwsh
+        run: |
+          $signed = "release-assets/signed/Aeron-Tools-Windows.exe"
+          if (-not (Test-Path $signed)) { throw "SignPath did not return the signed exe" }
+          Move-Item -Force $signed release-assets/Aeron-Tools-Windows.exe
+          Remove-Item -Recurse -Force release-assets/signed
 
       - name: Upload Windows artifact
         if: matrix.os == 'windows-latest'
@@ -287,6 +333,8 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body: |
+            [Code signing policy](https://github.com/${{ github.repository }}/blob/main/CODE_SIGNING_POLICY.md)
           generate_release_notes: true
           files: |
             all-assets/Aeron-Tools-macOS-arm64.dmg
