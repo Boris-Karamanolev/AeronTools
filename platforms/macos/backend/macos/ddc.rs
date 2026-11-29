@@ -267,68 +267,63 @@ impl MacosBackend {
     }
 }
 
+/// The IORegistry keys that lead from an entry to its monitor's EDID numbers.
+struct IdentityKeys {
+    attributes: CFStringRef,
+    product: CFStringRef,
+    vendor: CFStringRef,
+    model: CFStringRef,
+    serial: CFStringRef,
+}
+
+impl IdentityKeys {
+    fn new() -> Self {
+        let key = |name: &std::ffi::CStr| {
+            // SAFETY: `name` is a NUL-terminated string; the default allocator is used.
+            unsafe {
+                CFStringCreateWithCString(std::ptr::null(), name.as_ptr(), K_CF_STRING_ENCODING_UTF8)
+            }
+        };
+        Self {
+            attributes: key(c"DisplayAttributes"),
+            product: key(c"ProductAttributes"),
+            vendor: key(c"LegacyManufacturerID"),
+            model: key(c"ProductID"),
+            serial: key(c"SerialNumber"),
+        }
+    }
+}
+
+impl Drop for IdentityKeys {
+    fn drop(&mut self) {
+        // SAFETY: each key was created in `new` and is released once.
+        unsafe {
+            CFRelease(self.attributes);
+            CFRelease(self.product);
+            CFRelease(self.vendor);
+            CFRelease(self.model);
+            CFRelease(self.serial);
+        }
+    }
+}
+
+/// The monitor an IOAVService drives, read from the nearest ancestor that describes a display.
 fn read_ancestor_identity(entry: IoObjectT) -> Option<ddc::MonitorIdentity> {
-    let plane = CString::new("IOService").unwrap();
-    let attr_key = CString::new("DisplayAttributes").unwrap();
-    let prod_key = CString::new("ProductAttributes").unwrap();
-    let mfg_key = CString::new("LegacyManufacturerID").unwrap();
-    let model_key = CString::new("ProductID").unwrap();
-    let serial_key = CString::new("SerialNumber").unwrap();
-
+    let keys = IdentityKeys::new();
+    // SAFETY: `entry` is a live registry entry. Every entry the walk holds is retained once and
+    // released once.
     unsafe {
-        let cf_attr = CFStringCreateWithCString(
-            std::ptr::null(),
-            attr_key.as_ptr(),
-            K_CF_STRING_ENCODING_UTF8,
-        );
-        let cf_prod = CFStringCreateWithCString(
-            std::ptr::null(),
-            prod_key.as_ptr(),
-            K_CF_STRING_ENCODING_UTF8,
-        );
-        let cf_mfg = CFStringCreateWithCString(
-            std::ptr::null(),
-            mfg_key.as_ptr(),
-            K_CF_STRING_ENCODING_UTF8,
-        );
-        let cf_model = CFStringCreateWithCString(
-            std::ptr::null(),
-            model_key.as_ptr(),
-            K_CF_STRING_ENCODING_UTF8,
-        );
-        let cf_serial = CFStringCreateWithCString(
-            std::ptr::null(),
-            serial_key.as_ptr(),
-            K_CF_STRING_ENCODING_UTF8,
-        );
-
         let mut current = entry;
         IOObjectRetain(current);
         let mut found = None;
 
         for _ in 0..12 {
-            let val = IORegistryEntryCreateCFProperty(current, cf_attr, std::ptr::null(), 0);
-            if !val.is_null() {
-                if CFGetTypeID(val) == CFDictionaryGetTypeID() {
-                    let prod = CFDictionaryGetValue(val, cf_prod);
-                    if !prod.is_null() && CFGetTypeID(prod) == CFDictionaryGetTypeID() {
-                        let vendor = cf_dict_u32(prod, cf_mfg).unwrap_or(0);
-                        let model = cf_dict_u32(prod, cf_model).unwrap_or(0);
-                        let serial = cf_dict_u32(prod, cf_serial).unwrap_or(0);
-                        found = Some(ddc::MonitorIdentity {
-                            vendor,
-                            model,
-                            serial,
-                        });
-                    }
-                }
-                CFRelease(val);
-                if found.is_some() {
-                    break;
-                }
+            found = entry_identity(current, &keys);
+            if found.is_some() {
+                break;
             }
             let mut parent: IoObjectT = 0;
-            if IORegistryEntryGetParentEntry(current, plane.as_ptr(), &mut parent) != KERN_SUCCESS {
+            if IORegistryEntryGetParentEntry(current, c"IOService".as_ptr(), &mut parent) != KERN_SUCCESS {
                 break;
             }
             IOObjectRelease(current);
@@ -336,13 +331,29 @@ fn read_ancestor_identity(entry: IoObjectT) -> Option<ddc::MonitorIdentity> {
         }
 
         IOObjectRelease(current);
-        CFRelease(cf_attr);
-        CFRelease(cf_prod);
-        CFRelease(cf_mfg);
-        CFRelease(cf_model);
-        CFRelease(cf_serial);
         found
     }
+}
+
+/// The identity in this entry's own `DisplayAttributes`, if it has them.
+unsafe fn entry_identity(entry: IoObjectT, keys: &IdentityKeys) -> Option<ddc::MonitorIdentity> {
+    let val = IORegistryEntryCreateCFProperty(entry, keys.attributes, std::ptr::null(), 0);
+    if val.is_null() {
+        return None;
+    }
+    let mut found = None;
+    if CFGetTypeID(val) == CFDictionaryGetTypeID() {
+        let prod = CFDictionaryGetValue(val, keys.product);
+        if !prod.is_null() && CFGetTypeID(prod) == CFDictionaryGetTypeID() {
+            found = Some(ddc::MonitorIdentity {
+                vendor: cf_dict_u32(prod, keys.vendor).unwrap_or(0),
+                model: cf_dict_u32(prod, keys.model).unwrap_or(0),
+                serial: cf_dict_u32(prod, keys.serial).unwrap_or(0),
+            });
+        }
+    }
+    CFRelease(val);
+    found
 }
 
 unsafe fn cf_dict_u32(dict: CFDictionaryRef, key: CFStringRef) -> Option<u32> {
