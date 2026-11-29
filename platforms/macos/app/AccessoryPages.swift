@@ -148,7 +148,7 @@ struct AccessoryCardsView: View {
 
     var body: some View {
         ForEach(accessoryPages(from: engine.snapshot?.accessories).filter(\.connected)) { page in
-            AccessoryCardHeader(
+            CardHeader(
                 systemImage: page.systemImage,
                 name: page.name,
                 status: page.status,
@@ -156,7 +156,7 @@ struct AccessoryCardsView: View {
                 batteryPercent: page.batteryPercent,
                 isCharging: page.isCharging
             )
-            .accessoryCardStyle()
+            .cardStyle()
         }
     }
 }

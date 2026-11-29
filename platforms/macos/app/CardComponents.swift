@@ -1,13 +1,13 @@
 import SwiftUI
 
-// MARK: - Shared Accessory Card Components
+// MARK: - Shared Card Components
 
-/// Building blocks every accessory card uses, so all accessories look the same in the popover:
-/// the card container, a header row (icon, name, connection status, trailing readout) and the battery badge.
+/// Building blocks the popover's cards share, so they all look the same: the card container, a header row
+/// (icon, title, status line, trailing readout) and the accessories' battery badge.
 
 extension View {
-    /// The popover's standard card container, matching the display, wireless and power cards.
-    func accessoryCardStyle() -> some View {
+    /// The popover's standard card container.
+    func cardStyle() -> some View {
         padding(11)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -20,31 +20,37 @@ extension View {
     }
 }
 
-/// Icon, device name and connection line, with a trailing readout (the battery badge by default).
-struct AccessoryCardHeader<Trailing: View>: View {
+/// Tinted icon plate, title and a status line with a dot, then a trailing readout.
+struct CardHeader<Trailing: View>: View {
     let systemImage: String
-    let name: String
+    let title: String
     let status: String
-    /// Green dot while the device is answering, grey while it sleeps.
-    let isOnline: Bool
+    /// Colours the icon and its plate.
+    var tint: Color = .accentColor
+    let dotColor: Color
+    /// The plate is the tint at this opacity.
+    var plateOpacity: Double = 0.18
+    var dotSpacing: CGFloat = 4
+    /// Smallest gap kept before the trailing readout; nil is the system's default spacer length.
+    var minimumGap: CGFloat?
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             Image(systemName: systemImage)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(tint)
                 .frame(width: 30, height: 30)
-                .background(Color.accentColor.opacity(0.18), in: Circle())
+                .background(tint.opacity(plateOpacity), in: Circle())
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(name)
+                Text(title)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
 
-                HStack(spacing: 4) {
+                HStack(spacing: dotSpacing) {
                     Circle()
-                        .fill(isOnline ? Color.green : Color.secondary)
+                        .fill(dotColor)
                         .frame(width: 5, height: 5)
                     Text(status)
                         .font(.system(size: 11))
@@ -53,18 +59,42 @@ struct AccessoryCardHeader<Trailing: View>: View {
                 }
             }
 
-            Spacer(minLength: 0)
+            Spacer(minLength: minimumGap)
 
             trailing()
         }
     }
 }
 
-extension AccessoryCardHeader where Trailing == AccessoryBatteryBadge? {
-    /// Header with the standard battery badge, shown only when the device reports a level.
+extension CardHeader where Trailing == AccessoryBatteryBadge? {
+    /// An accessory's header: green dot while the device is answering, grey while it sleeps, and the standard
+    /// battery badge, shown only when the device reports a level.
     init(systemImage: String, name: String, status: String, isOnline: Bool, batteryPercent: Int?, isCharging: Bool) {
-        self.init(systemImage: systemImage, name: name, status: status, isOnline: isOnline) {
+        self.init(systemImage: systemImage, title: name, status: status,
+                  dotColor: isOnline ? .green : .secondary, minimumGap: 0) {
             batteryPercent.map { AccessoryBatteryBadge(percent: $0, isCharging: isCharging) }
+        }
+    }
+}
+
+/// The large figure at a card's trailing edge, with its unit and a caption underneath.
+struct CardReadout: View {
+    let value: String
+    let unit: String
+    let caption: String
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 1.5) {
+                Text(value)
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                Text(unit)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+            Text(caption)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(.tertiary)
         }
     }
 }

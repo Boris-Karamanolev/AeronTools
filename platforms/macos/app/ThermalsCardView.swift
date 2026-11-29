@@ -11,48 +11,15 @@ struct ThermalsCardView: View {
                 if let snapshot = manager.currentSnapshot {
                     let tint = pressureColor(snapshot.thermalState)
 
-                    // Header Row
-                    HStack(alignment: .center, spacing: 10) {
-                        ZStack {
-                            Circle()
-                                .fill(tint.opacity(0.18))
-                                .frame(width: 30, height: 30)
-                            Image(systemName: "thermometer.medium")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(tint)
-                        }
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Thermals")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.primary)
-
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(tint)
-                                    .frame(width: 5, height: 5)
-                                Text(pressureLabel(snapshot.thermalState))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                        Spacer()
-
-                        // Primary CPU Temperature Display
+                    CardHeader(
+                        systemImage: "thermometer.medium",
+                        title: "Thermals",
+                        status: pressureLabel(snapshot.thermalState),
+                        tint: tint,
+                        dotColor: tint
+                    ) {
                         if let cpu = snapshot.cpuCelsius {
-                            VStack(alignment: .trailing, spacing: 1) {
-                                HStack(alignment: .firstTextBaseline, spacing: 1.5) {
-                                    Text(String(format: "%.0f", cpu))
-                                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                                    Text("°C")
-                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(.secondary)
-                                }
-                                Text("CPU")
-                                    .font(.system(size: 9, weight: .medium))
-                                    .foregroundStyle(.tertiary)
-                            }
+                            CardReadout(value: String(format: "%.0f", cpu), unit: "°C", caption: "CPU")
                         }
                     }
 
@@ -116,15 +83,7 @@ struct ThermalsCardView: View {
                 .padding(.vertical, 4)
             }
         }
-        .padding(11)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .quaternaryLabelColor).opacity(0.15))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                )
-        )
+        .cardStyle()
     }
 
     private func temperatureRow(icon: String, title: String, celsius: Double) -> some View {

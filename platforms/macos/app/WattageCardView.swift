@@ -10,49 +10,16 @@ struct WattageCardView: View {
         VStack(alignment: .leading, spacing: 10) {
             if manager.isSupported {
                 if let snapshot = manager.currentSnapshot {
-                    // Header Row: Apple Control Center Module Style
-                    HStack(alignment: .center, spacing: 10) {
-                        // Tinted Icon Plate
-                        ZStack {
-                            Circle()
-                                .fill(snapshot.isPluggedIn ? Color.green.opacity(0.18) : Color.orange.opacity(0.18))
-                                .frame(width: 30, height: 30)
-                            Image(systemName: snapshot.isPluggedIn ? "bolt.fill" : "battery.75")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(snapshot.isPluggedIn ? Color.green : Color.orange)
-                        }
+                    let tint: Color = snapshot.isPluggedIn ? .green : .orange
 
-                        // Title & Power Source Status
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Power & Battery")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.primary)
-
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(snapshot.isPluggedIn ? Color.green : Color.orange)
-                                    .frame(width: 5, height: 5)
-                                Text(snapshot.isPluggedIn ? "Power Adapter" : "Battery Power")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                        Spacer()
-
-                        // Primary Wattage Display
-                        VStack(alignment: .trailing, spacing: 1) {
-                            HStack(alignment: .firstTextBaseline, spacing: 1.5) {
-                                Text(String(format: "%.1f", snapshot.systemLoadWatts ?? 0))
-                                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                                Text("W")
-                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Text("System Draw")
-                                .font(.system(size: 9, weight: .medium))
-                                .foregroundStyle(.tertiary)
-                        }
+                    CardHeader(
+                        systemImage: snapshot.isPluggedIn ? "bolt.fill" : "battery.75",
+                        title: "Power & Battery",
+                        status: snapshot.isPluggedIn ? "Power Adapter" : "Battery Power",
+                        tint: tint,
+                        dotColor: tint
+                    ) {
+                        CardReadout(value: String(format: "%.1f", snapshot.systemLoadWatts ?? 0), unit: "W", caption: "System Draw")
                     }
 
                     // Native Power / Battery Gauge Track
@@ -182,15 +149,7 @@ struct WattageCardView: View {
                 .padding(.vertical, 4)
             }
         }
-        .padding(11)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .quaternaryLabelColor).opacity(0.15))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                )
-        )
+        .cardStyle()
     }
 
     @ViewBuilder
