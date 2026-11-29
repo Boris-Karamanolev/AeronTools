@@ -780,12 +780,26 @@ impl AeronCore {
     }
 
     pub fn set_game_mode_policy(&self, policy: GameModePolicy) -> Result<AppSnapshot, String> {
-        {
-            let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
-            let state = guard.backend.set_game_mode_policy(policy)?;
-            guard.cached_game_mode = Some((Instant::now(), state));
-        }
+        self.set_game_mode(policy)?;
         Ok(self.snapshot())
+    }
+
+    /// Sets the Game Mode policy and returns the resulting state, without a full snapshot.
+    pub fn set_game_mode(&self, policy: GameModePolicy) -> Result<GameModeState, String> {
+        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        let state = guard.backend.set_game_mode_policy(policy)?;
+        guard.cached_game_mode = Some((Instant::now(), state.clone()));
+        Ok(state)
+    }
+
+    /// The Game Mode state. Reading it runs a helper process, so it is cached briefly unless
+    /// `refresh` asks for a fresh read (e.g. when a menu opens).
+    pub fn game_mode_state(&self, refresh: bool) -> GameModeState {
+        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        if refresh {
+            guard.cached_game_mode = None;
+        }
+        Self::game_mode(&mut guard)
     }
 
     pub fn toggle_game_mode_forced(&self) -> Result<AppSnapshot, String> {

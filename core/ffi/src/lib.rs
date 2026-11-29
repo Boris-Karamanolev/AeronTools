@@ -1507,6 +1507,18 @@ impl AeronEngine {
             .map_err(Into::into)
     }
 
+    /// Game Mode alone, without a full snapshot. `refresh` skips the short cache.
+    pub fn game_mode(&self, refresh: bool) -> CoreGameModeState {
+        self.core.game_mode_state(refresh).into()
+    }
+
+    pub fn set_game_mode(&self, policy: CoreGameModePolicy) -> Result<CoreGameModeState, AeronEngineError> {
+        self.core
+            .set_game_mode(policy.into())
+            .map(Into::into)
+            .map_err(Into::into)
+    }
+
     pub fn toggle_game_mode_forced(&self) -> Result<CoreAppSnapshot, AeronEngineError> {
         self.core
             .toggle_game_mode_forced()

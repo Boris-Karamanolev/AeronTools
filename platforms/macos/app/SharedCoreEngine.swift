@@ -123,6 +123,20 @@ public final class SharedCoreEngine {
         return await Task.detached(priority: .utility) { box.engine.telemetry() }.value
     }
 
+    /// Game Mode state, read off the main thread. `refresh` skips the engine's short cache.
+    public func gameMode(refresh: Bool) async -> CoreGameModeState? {
+        await startIfNeeded()
+        guard let box else { return nil }
+        return await Task.detached(priority: .userInitiated) { box.engine.gameMode(refresh: refresh) }.value
+    }
+
+    /// Sets the Game Mode policy. Nil when it couldn't be set.
+    public func setGameMode(_ policy: CoreGameModePolicy) async -> CoreGameModeState? {
+        await startIfNeeded()
+        guard let box else { return nil }
+        return await Task.detached(priority: .userInitiated) { try? box.engine.setGameMode(policy: policy) }.value
+    }
+
     public func refreshAccessoriesAndDocks() async {
         await startIfNeeded()
         guard let box else { return }

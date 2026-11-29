@@ -585,6 +585,11 @@ nonisolated public protocol AeronEngineProtocol : AnyObject {
     
     func accessoriesSnapshot()  -> CoreAccessoriesSnapshot
     
+    /**
+     * Game Mode alone, without a full snapshot. `refresh` skips the short cache.
+     */
+    func gameMode(refresh: Bool)  -> CoreGameModeState
+    
     func prepareForTermination() 
     
     func refreshAccessoriesAndDocks() 
@@ -604,6 +609,8 @@ nonisolated public protocol AeronEngineProtocol : AnyObject {
     func setDisplayVolume(displayId: String, level: Float) throws  -> CoreAppSnapshot
     
     func setGKeyboardLighting(brightness: UInt16, lighting: CoreRgbLighting)  -> CoreAppSnapshot
+    
+    func setGameMode(policy: CoreGameModePolicy) throws  -> CoreGameModeState
     
     func setGameModePolicy(policy: CoreGameModePolicy) throws  -> CoreAppSnapshot
     
@@ -730,6 +737,17 @@ open func accessoriesSnapshot() -> CoreAccessoriesSnapshot {
 })
 }
     
+    /**
+     * Game Mode alone, without a full snapshot. `refresh` skips the short cache.
+     */
+open func gameMode(refresh: Bool) -> CoreGameModeState {
+    return try!  FfiConverterTypeCoreGameModeState.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_method_aeronengine_game_mode(self.uniffiClonePointer(),
+        FfiConverterBool.lower(refresh),$0
+    )
+})
+}
+    
 open func prepareForTermination() {try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_prepare_for_termination(self.uniffiClonePointer(),$0
     )
@@ -807,6 +825,14 @@ open func setGKeyboardLighting(brightness: UInt16, lighting: CoreRgbLighting) ->
     uniffi_aeron_ffi_fn_method_aeronengine_set_g_keyboard_lighting(self.uniffiClonePointer(),
         FfiConverterUInt16.lower(brightness),
         FfiConverterTypeCoreRgbLighting.lower(lighting),$0
+    )
+})
+}
+    
+open func setGameMode(policy: CoreGameModePolicy)throws  -> CoreGameModeState {
+    return try  FfiConverterTypeCoreGameModeState.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
+    uniffi_aeron_ffi_fn_method_aeronengine_set_game_mode(self.uniffiClonePointer(),
+        FfiConverterTypeCoreGameModePolicy.lower(policy),$0
     )
 })
 }
@@ -6212,6 +6238,9 @@ nonisolated private let initializationResult: InitializationResult = {
     if (uniffi_aeron_ffi_checksum_method_aeronengine_accessories_snapshot() != 1959) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_game_mode() != 6383) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_prepare_for_termination() != 31823) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6240,6 +6269,9 @@ nonisolated private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_set_g_keyboard_lighting() != 5861) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_game_mode() != 26003) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_set_game_mode_policy() != 38667) {

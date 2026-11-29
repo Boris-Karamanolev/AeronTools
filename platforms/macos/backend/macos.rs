@@ -1625,40 +1625,29 @@ impl PlatformBackend for MacosBackend {
     }
 
     fn read_game_mode(&self) -> GameModeState {
-        if let Some(output) = run_gamepolicyctl(&["game-mode", "status"]) {
-            let lower = strip_ansi(&output).to_ascii_lowercase();
-            let is_active = lower.contains("game mode is on");
-            let policy = if lower.contains("forced always on") {
-                GameModePolicy::ForcedOn
-            } else if lower.contains("forced always off") || lower.contains("currently disabled") {
-                GameModePolicy::ForcedOff
-            } else {
-                GameModePolicy::Automatic
-            };
-            return GameModeState {
-                supported: true,
-                is_active,
-                policy,
-                backend_name: "macOS Game Mode".into(),
-            };
-        }
+        let status = run_gamepolicyctl(&["game-mode", "status"])
+            .and_then(|(_, output)| parse_game_mode_status(&output));
         GameModeState {
-            supported: false,
-            is_active: false,
-            policy: self.game_mode_policy,
+            supported: status.is_some(),
+            is_active: status.is_some_and(|(active, _)| active),
+            policy: status.map_or(self.game_mode_policy, |(_, policy)| policy),
             backend_name: "macOS Game Mode".into(),
         }
     }
 
     fn set_game_mode_policy(&mut self, policy: GameModePolicy) -> Result<GameModeState, String> {
-        self.game_mode_policy = policy;
         let arg = match policy {
             GameModePolicy::Automatic => "auto",
             GameModePolicy::ForcedOn => "on",
             GameModePolicy::ForcedOff => "off",
         };
-        let _ = run_gamepolicyctl(&["game-mode", "set", arg]);
-        Ok(self.read_game_mode())
+        match run_gamepolicyctl(&["game-mode", "set", arg]) {
+            Some((true, _)) => {
+                self.game_mode_policy = policy;
+                Ok(self.read_game_mode())
+            }
+            _ => Err("Unable to set Game Mode".into()),
+        }
     }
 
     fn read_dock_layouts(&self) -> (DockLayout, DockLayout) {
@@ -1849,28 +1838,52 @@ fn discover_macos_display_names() -> HashMap<(u32, u32), String> {
     map
 }
 
-fn run_gamepolicyctl(args: &[&str]) -> Option<String> {
-    let paths = [
+/// Runs Apple's `gamepolicyctl` (shipped with Xcode or the Command Line Tools). Returns whether it
+/// succeeded and what it printed, or None when the tool isn't installed.
+fn run_gamepolicyctl(args: &[&str]) -> Option<(bool, String)> {
+    let direct = [
         "/Applications/Xcode.app/Contents/Developer/usr/bin/gamepolicyctl",
         "/Library/Developer/CommandLineTools/usr/bin/gamepolicyctl",
         "/usr/libexec/gamepolicyctl",
     ];
-    for p in paths {
-        if std::path::Path::new(p).exists() {
-            if let Ok(out) = Command::new(p).args(args).output() {
-                let text = format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                );
-                if !text.trim().is_empty() {
-                    return Some(text);
-                }
-            }
+    let mut command = match direct.iter().find(|path| std::path::Path::new(path).exists()) {
+        Some(path) => Command::new(path),
+        None if std::path::Path::new("/usr/bin/xcrun").exists() => {
+            let mut xcrun = Command::new("/usr/bin/xcrun");
+            xcrun.arg("gamepolicyctl");
+            xcrun
         }
-    }
-    debug!("gamepolicyctl not found");
-    None
+        None => {
+            debug!("gamepolicyctl not found");
+            return None;
+        }
+    };
+    let out = command.args(args).output().ok()?;
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    Some((out.status.success(), text))
+}
+
+/// Parses `gamepolicyctl game-mode status`: whether Game Mode is on, and its policy. None when the
+/// output doesn't say both.
+pub(crate) fn parse_game_mode_status(output: &str) -> Option<(bool, GameModePolicy)> {
+    let lower = strip_ansi(output).to_ascii_lowercase();
+    let is_active = if lower.contains("game mode is on") {
+        true
+    } else if lower.contains("game mode is off") {
+        false
+    } else {
+        return None;
+    };
+    let policy = if lower.contains("forced always on") {
+        GameModePolicy::ForcedOn
+    } else if lower.contains("forced always off") || lower.contains("currently disabled") {
+        GameModePolicy::ForcedOff
+    } else if lower.contains("currently automatic") {
+        GameModePolicy::Automatic
+    } else {
+        return None;
+    };
+    Some((is_active, policy))
 }
 
 fn strip_ansi(input: &str) -> String {
@@ -1956,5 +1969,34 @@ fn system_thermal_pressure() -> ThermalPressure {
         1 => ThermalPressure::Fair,
         2 => ThermalPressure::Serious,
         _ => ThermalPressure::Critical,
+    }
+}
+
+#[cfg(test)]
+mod game_mode_tests {
+    use super::parse_game_mode_status;
+    use aeron_protocols::models::GameModePolicy;
+
+    #[test]
+    fn parses_each_policy() {
+        let auto_off = "Game mode is off.\nGame mode enablement policy is currently automatic. The system must meet all specified requirements to enable game mode.\n";
+        assert_eq!(parse_game_mode_status(auto_off), Some((false, GameModePolicy::Automatic)));
+        let forced_on = "Game mode is on.\nGame mode enablement policy is currently disabled. Game mode is forced always on.\n";
+        assert_eq!(parse_game_mode_status(forced_on), Some((true, GameModePolicy::ForcedOn)));
+        let forced_off = "Game mode is off.\nGame mode enablement policy is currently disabled. Game mode is forced always off.\n";
+        assert_eq!(parse_game_mode_status(forced_off), Some((false, GameModePolicy::ForcedOff)));
+    }
+
+    #[test]
+    fn strips_color_codes() {
+        let on = "Game mode is \u{1B}[0;32mon\u{1B}[0;0m.\u{1B}[0;33m\u{1B}[0;0m\nGame mode enablement policy is currently disabled. Game mode is forced always on.\n";
+        assert_eq!(parse_game_mode_status(on), Some((true, GameModePolicy::ForcedOn)));
+        let off = "Game mode is \u{1B}[0;31moff\u{1B}[0;0m.\nGame mode enablement policy is currently automatic. The system must meet all specified requirements to enable game mode.\n";
+        assert_eq!(parse_game_mode_status(off), Some((false, GameModePolicy::Automatic)));
+    }
+
+    #[test]
+    fn rejects_unexpected_output() {
+        assert_eq!(parse_game_mode_status("unexpected output"), None);
     }
 }
