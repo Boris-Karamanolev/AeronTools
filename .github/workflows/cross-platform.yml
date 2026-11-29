@@ -16,6 +16,11 @@ on:
       - "scripts/**"
   workflow_dispatch:
 
+# A new push to a pull request replaces its running build. Tag and manual runs always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   feature-parity:
     name: Feature parity (Mac, Windows/Linux, Steam Deck)
@@ -63,12 +68,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            platforms/steamos/decky/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
 
       - name: Run protocol, platform & FFI unit tests
         run: cargo test --workspace
@@ -90,10 +97,12 @@ jobs:
         working-directory: platforms/steamos/decky
         run: npm ci
 
-      - name: Run Decky plugin tests
+      - name: Type-check and test the Decky plugin
         if: matrix.os == 'ubuntu-22.04'
         working-directory: platforms/steamos/decky
-        run: npm test
+        run: |
+          npm run typecheck
+          npm test
 
       - name: Build Decky plugin for SteamOS Gaming Mode
         if: matrix.os == 'ubuntu-22.04'
@@ -119,7 +128,7 @@ jobs:
           shopt -s nullglob
           stage="release-assets/linux"
           mkdir -p "$stage/decky/dist"
-          appimages=(target/release/bundle/appimage/*.AppImage ui/src-tauri/target/release/bundle/appimage/*.AppImage)
+          appimages=(target/release/bundle/appimage/*.AppImage)
           if [[ ${#appimages[@]} -eq 0 ]]; then
             echo "AppImage was not produced" >&2
             exit 1
@@ -153,15 +162,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
-          $candidates = @(
-            "target/release/aeron-tools-tauri.exe",
-            "ui/src-tauri/target/release/aeron-tools-tauri.exe"
-          ) | Where-Object { Test-Path $_ }
-          $candidates = @($candidates)
-          if ($candidates.Count -lt 1) {
+          $exe = "target/release/aeron-tools-tauri.exe"
+          if (-not (Test-Path $exe)) {
             throw "Portable exe was not produced"
           }
-          Copy-Item $candidates[0] release-assets/Aeron-Tools-Windows.exe
+          Copy-Item $exe release-assets/Aeron-Tools-Windows.exe
 
       # SignPath signs only what this workflow uploaded, and only for a version tag. Each request
       # waits for the approver in SignPath, so the wait allows an hour.
@@ -241,8 +246,6 @@ jobs:
           targets: aarch64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
 
       - name: Run Rust workspace unit tests (including macOS backend & aeron-ffi)
         run: cargo test --workspace
@@ -259,7 +262,10 @@ jobs:
             -derivedDataPath build/test-derived-data \
             CODE_SIGNING_ALLOWED=NO
 
+      # Signing needs the certificate secrets, which pull requests from forks don't get, so
+      # pull requests stop after the unsigned build. Tag and manual runs sign and package.
       - name: Import Apple Development certificate
+        if: github.event_name != 'pull_request'
         env:
           CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
           CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -296,6 +302,7 @@ jobs:
             build
 
       - name: Sign macOS app
+        if: github.event_name != 'pull_request'
         run: |
           APP_PATH="build/DerivedData/Build/Products/Release/Aeron Tools.app"
           codesign --force --options runtime \
@@ -304,6 +311,7 @@ jobs:
           codesign --verify --strict --verbose=2 "$APP_PATH"
 
       - name: Package macOS app (.dmg)
+        if: github.event_name != 'pull_request'
         run: |
           mkdir -p release-assets dmg-stage
           APP_PATH="build/DerivedData/Build/Products/Release/Aeron Tools.app"
@@ -316,6 +324,7 @@ jobs:
             "release-assets/Aeron-Tools-macOS-arm64.dmg"
 
       - name: Upload macOS artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: aeron-tools-macos
