@@ -43,31 +43,21 @@ final class AccessoryBatteryAlerts {
         }
     }
 
+    /// A new threshold makes the engine report a battery already below it again.
     var threshold: Int {
         get { Int(prefs.values.lowBatteryThreshold) }
-        set {
-            prefs.update { $0.lowBatteryThreshold = UInt8(clamping: newValue) }
-            alerted.removeAll()
-        }
+        set { prefs.update { $0.lowBatteryThreshold = UInt8(clamping: newValue) } }
     }
-
-    @ObservationIgnored private var alerted: Set<String> = []
 
     private init() {}
 
-    func report(id: String, name: String, percent: Int?, isCharging: Bool) {
-        guard let percent else { return }
-        if isCharging || percent > threshold {
-            alerted.remove(id)
-            return
-        }
-        guard isEnabled, !alerted.contains(id) else { return }
-        alerted.insert(id)
-
+    /// Shows a notification the engine decided is due. The engine tracks which accessories were
+    /// already reported this discharge, the same way on every platform.
+    func show(_ alert: CoreLowBatteryAlert) {
         let content = UNMutableNotificationContent()
-        content.title = "\(name) Battery Low"
-        content.body = "Battery is at \(percent)%. Connect it to charge."
+        content.title = alert.title
+        content.body = alert.body
         content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "lowBattery.\(id)", content: content, trigger: nil))
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "lowBattery.\(alert.id)", content: content, trigger: nil))
     }
 }

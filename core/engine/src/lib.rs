@@ -237,6 +237,8 @@ pub struct AeronCore {
     prefs_saver: Arc<(Mutex<PrefsSaveState>, Condvar)>,
     /// Wakes the hardware watcher so HID probes stay on the thread that created the IOHIDManager.
     watch: Arc<(Mutex<WatchWake>, Condvar)>,
+    /// Which accessories were already warned about this discharge.
+    battery_alerts: Arc<Mutex<battery_alerts::BatteryAlerts>>,
 }
 
 impl Default for AeronCore {
@@ -557,6 +559,7 @@ impl AeronCore {
             hid_snapshot,
             prefs_saver,
             watch,
+            battery_alerts: Arc::default(),
         }
     }
 
@@ -880,6 +883,18 @@ impl AeronCore {
     pub fn display_input_sources(&self, display_id: &str) -> Option<Vec<u8>> {
         let capabilities = self.ddc_reader(display_id)?.capabilities()?;
         Some(ddc::input_sources_from_capabilities(&capabilities))
+    }
+
+    /// Low-battery notifications due now. Each app calls this after every accessories change and
+    /// shows what it returns; each accessory is reported once per discharge.
+    pub fn take_low_battery_alerts(&self) -> Vec<battery_alerts::LowBatteryAlert> {
+        let prefs = self.preferences();
+        let accessories = self.accessories_snapshot();
+        self.battery_alerts.lock().expect("battery alerts mutex poisoned").check(
+            &accessories,
+            prefs.low_battery_alert_enabled,
+            prefs.low_battery_threshold,
+        )
     }
 
     /// The saved preferences, without the cost of a full snapshot.

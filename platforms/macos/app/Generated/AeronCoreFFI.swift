@@ -687,6 +687,11 @@ nonisolated public protocol AeronEngineProtocol : AnyObject {
     func systemDidWake() 
     
     /**
+     * Low-battery notifications due now. Call after each accessories change and show them.
+     */
+    func takeLowBatteryAlerts()  -> [CoreLowBatteryAlert]
+    
+    /**
      * Accessory state only. `snapshot` also reads displays and sensors.
      * Power and temperatures only, for the sensor cards and menu bar stats.
      */
@@ -1120,6 +1125,16 @@ open func systemDidWake() {try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_system_did_wake(self.uniffiClonePointer(),$0
     )
 }
+}
+    
+    /**
+     * Low-battery notifications due now. Call after each accessories change and show them.
+     */
+open func takeLowBatteryAlerts() -> [CoreLowBatteryAlert] {
+    return try!  FfiConverterSequenceTypeCoreLowBatteryAlert.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_method_aeronengine_take_low_battery_alerts(self.uniffiClonePointer(),$0
+    )
+})
 }
     
     /**
@@ -3252,6 +3267,89 @@ nonisolated public func FfiConverterTypeCoreLogitechGMouseState_lift(_ buf: Rust
 #endif
 nonisolated public func FfiConverterTypeCoreLogitechGMouseState_lower(_ value: CoreLogitechGMouseState) -> RustBuffer {
     return FfiConverterTypeCoreLogitechGMouseState.lower(value)
+}
+
+
+/**
+ * A low-battery notification to show, decided by the engine.
+ */
+nonisolated public struct CoreLowBatteryAlert {
+    /**
+     * Stable per accessory, for replacing an earlier notification.
+     */
+    public var id: String
+    public var title: String
+    public var body: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Stable per accessory, for replacing an earlier notification.
+         */id: String, title: String, body: String) {
+        self.id = id
+        self.title = title
+        self.body = body
+    }
+}
+
+
+
+nonisolated extension CoreLowBatteryAlert: Equatable, Hashable {
+    public static func ==(lhs: CoreLowBatteryAlert, rhs: CoreLowBatteryAlert) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.body != rhs.body {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(title)
+        hasher.combine(body)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreLowBatteryAlert: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreLowBatteryAlert {
+        return
+            try CoreLowBatteryAlert(
+                id: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                body: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoreLowBatteryAlert, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.body, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreLowBatteryAlert_lift(_ buf: RustBuffer) throws -> CoreLowBatteryAlert {
+    return try FfiConverterTypeCoreLowBatteryAlert.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreLowBatteryAlert_lower(_ value: CoreLowBatteryAlert) -> RustBuffer {
+    return FfiConverterTypeCoreLowBatteryAlert.lower(value)
 }
 
 
@@ -7535,6 +7633,31 @@ nonisolated fileprivate struct FfiConverterSequenceTypeCoreInputSourceOption: Ff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+nonisolated fileprivate struct FfiConverterSequenceTypeCoreLowBatteryAlert: FfiConverterRustBuffer {
+    typealias SwiftType = [CoreLowBatteryAlert]
+
+    public static func write(_ value: [CoreLowBatteryAlert], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCoreLowBatteryAlert.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CoreLowBatteryAlert] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CoreLowBatteryAlert]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCoreLowBatteryAlert.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 nonisolated fileprivate struct FfiConverterSequenceTypeCoreMacHotkey: FfiConverterRustBuffer {
     typealias SwiftType = [CoreMacHotkey]
 
@@ -7960,6 +8083,9 @@ nonisolated private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_system_did_wake() != 13554) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_take_low_battery_alerts() != 7564) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_telemetry() != 5479) {

@@ -1,7 +1,6 @@
 //! Launch at login and low-battery notifications for the Windows and Linux app. The Mac app has
 //! its own.
 
-use aeron_platform::battery_alerts::BatteryAlerts;
 use aeron_platform::AeronCore;
 use tauri::AppHandle;
 use tauri_plugin_autostart::ManagerExt;
@@ -20,22 +19,16 @@ pub fn sync_launch_at_login(app: &AppHandle, enabled: bool) {
     }
 }
 
-/// Follows accessory changes, without polling, and notifies when a battery runs low.
+/// Follows accessory changes, without polling, and shows the low-battery notifications the engine
+/// decides are due.
 pub fn watch_battery_levels(app: AppHandle, core: AeronCore) {
     let spawned = std::thread::Builder::new()
         .name("aeron-battery-alerts".into())
         .spawn(move || {
-            let mut alerts = BatteryAlerts::default();
             let mut seen = 0;
             loop {
                 seen = core.wait_for_accessories_change(seen);
-                let prefs = core.preferences();
-                let due = alerts.check(
-                    &core.accessories_snapshot(),
-                    prefs.low_battery_alert_enabled,
-                    prefs.low_battery_threshold,
-                );
-                for alert in due {
+                for alert in core.take_low_battery_alerts() {
                     let shown = app
                         .notification()
                         .builder()
