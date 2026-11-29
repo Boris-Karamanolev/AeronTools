@@ -32,66 +32,7 @@ struct ExternalDisplayCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            // Brightness Control
-            HStack(spacing: 8) {
-                Image(systemName: "sun.min.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 14)
-
-                Slider(
-                    value: Binding(
-                        get: { display.brightness },
-                        set: { model.updateBrightness(for: display.id, level: $0) }
-                    ),
-                    in: 0...1
-                )
-                .controlSize(.regular)
-
-                Image(systemName: "sun.max.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 14)
-
-                Text("\(Int(display.brightness * 100))%")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 36, alignment: .trailing)
-            }
-
-            // Volume Control
-            HStack(spacing: 8) {
-                Button {
-                    model.toggleMonitorMuted(for: display.id)
-                } label: {
-                    Image(systemName: display.isMuted ? "speaker.slash.fill" : "speaker.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(display.isMuted ? .red : .secondary)
-                        .frame(width: 14)
-                }
-                .buttonStyle(.plain)
-                .help(display.isMuted ? "Unmute Monitor" : "Mute Monitor")
-
-                Slider(
-                    value: Binding(
-                        get: { display.volume },
-                        set: { model.updateVolume(for: display.id, level: $0) }
-                    ),
-                    in: 0...1
-                )
-                .controlSize(.regular)
-                .disabled(display.isMuted)
-
-                Image(systemName: "speaker.wave.3.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 14)
-
-                Text(display.isMuted ? "Mute" : "\(Int(display.volume * 100))%")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 36, alignment: .trailing)
-            }
+            MonitorLevelControls(display: display, model: model, style: .popover)
         }
         .cardStyle()
     }
@@ -103,58 +44,49 @@ struct ExternalDisplayCard: View {
 private struct DisplayOptionsMenu: View {
     let display: ExternalDisplayInfo
     let model: DisplayStateModel
-    @State private var modes: [DisplayModeOption] = []
-    @State private var currentModeID: Int32?
 
     var body: some View {
-        Menu {
-            if model.showInputSwitching && display.hasHardwareControl {
-                Section("Input") {
-                    ForEach(model.inputChoices(for: display), id: \.self) { code in
-                        Toggle(ddcInputSourceName(code: code), isOn: Binding(
-                            get: { display.currentInput == code },
-                            set: { isOn in
-                                if isOn {
-                                    model.selectInput(code, for: display.id)
+        DisplayModeLoader(displayID: display.id, model: model) { modes, currentModeID, selectMode in
+            Menu {
+                if model.showInputSwitching && display.hasHardwareControl {
+                    Section("Input") {
+                        ForEach(model.inputChoices(for: display), id: \.self) { code in
+                            Toggle(ddcInputSourceName(code: code), isOn: Binding(
+                                get: { display.currentInput == code },
+                                set: { isOn in
+                                    if isOn {
+                                        model.selectInput(code, for: display.id)
+                                    }
                                 }
-                            }
-                        ))
+                            ))
+                        }
                     }
                 }
-            }
-            if model.showResolutionMenu && !modes.isEmpty {
-                Menu("Resolution") {
-                    ForEach(modes) { mode in
-                        Toggle(mode.title, isOn: Binding(
-                            get: { mode.id == currentModeID },
-                            set: { isOn in
-                                if isOn {
-                                    model.setDisplayMode(mode.id, for: display.id)
-                                    reloadModes()
+                if model.showResolutionMenu && !modes.isEmpty {
+                    Menu("Resolution") {
+                        ForEach(modes) { mode in
+                            Toggle(mode.title, isOn: Binding(
+                                get: { mode.id == currentModeID },
+                                set: { isOn in
+                                    if isOn {
+                                        selectMode(mode.id)
+                                    }
                                 }
-                            }
-                        ))
+                            ))
+                        }
                     }
                 }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
             }
-        } label: {
-            Image(systemName: "ellipsis.circle")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Input & Resolution")
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("Input & Resolution")
-        .onAppear(perform: reloadModes)
-        .onChange(of: display.id) { reloadModes() }
-    }
-
-    private func reloadModes() {
-        let result = model.displayModes(for: display.id)
-        modes = result.options
-        currentModeID = result.currentID
     }
 }
 
