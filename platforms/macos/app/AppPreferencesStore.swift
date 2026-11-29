@@ -66,11 +66,11 @@ nonisolated enum LegacyPreferences {
         prefs.showThermals = bool("showThermals", true)
         prefs.showWirelessDisplayCard = bool("showWirelessDisplayCard", true)
         prefs.showAccessoriesCard = bool("showMXMasterCard", true)
-        prefs.menuBarStat = (defaults.string(forKey: "menuBarStat").flatMap(MenuBarStat.init) ?? .none).core
+        prefs.menuBarStat = defaults.string(forKey: "menuBarStat").flatMap { menuBarStats[$0] } ?? .none
         prefs.showInputSwitching = bool("showInputSwitching", true)
         prefs.showResolutionMenu = bool("showResolutionMenu", true)
-        prefs.brightnessAutomation = (defaults.string(forKey: "brightnessAutomation")
-            .flatMap(BrightnessAutomation.init) ?? .off).core
+        prefs.brightnessAutomation = defaults.string(forKey: "brightnessAutomation")
+            .flatMap { brightnessAutomations[$0] } ?? .off
         prefs.scheduleNightStart = UInt16(clamping: int("scheduleNightStart", 21 * 60))
         prefs.scheduleDayStart = UInt16(clamping: int("scheduleDayStart", 7 * 60))
         prefs.scheduleDayBrightness = float("scheduleDayBrightness", 0.8)
@@ -103,27 +103,103 @@ nonisolated enum LegacyPreferences {
 
         // Wireless Display.
         var wireless = prefs.wirelessDisplay
-        if let raw = defaults.string(forKey: "wirelessDisplay.connectionMode"), let mode = ConnectionMode(rawValue: raw) {
-            wireless.connectionMode = mode.core
+        if let raw = defaults.string(forKey: "wirelessDisplay.connectionMode"), let mode = connectionModes[raw] {
+            wireless.connectionMode = mode
         }
         let port = defaults.integer(forKey: "wirelessDisplay.serverPort")
         if (1024...65535).contains(port) {
             wireless.serverPort = UInt16(port)
         }
         wireless.captivePortalBypass = bool("wirelessDisplay.captiveBypass", true)
+        // The stream settings were one JSON value; an unknown name in it discards all of it.
         if let data = defaults.data(forKey: "wirelessDisplay.config"),
-           let config = try? JSONDecoder().decode(WirelessDisplayConfig.self, from: data) {
-            config.apply(to: &wireless)
+           let config = try? JSONDecoder().decode(WirelessConfig.self, from: data),
+           let source = displaySources[config.sourceType],
+           let preset = displayPresets[config.preset],
+           let scale = displayScales[config.scale] {
+            wireless.source = source
+            wireless.preset = preset
+            wireless.scale = scale
+            wireless.fps = UInt32(clamping: config.fps)
+            wireless.jpegQuality = config.jpegQuality
+            wireless.allowTouch = config.allowTouch
         }
         prefs.wirelessDisplay = wireless
 
         // Per-monitor levels. Volume and mute were once stored by display name; those are read
         // when the monitor next connects (see `DisplayStateModel.makeDisplayInfo`).
         if let data = defaults.data(forKey: "monitorSettingsV1"),
-           let monitors = try? JSONDecoder().decode([String: MonitorSettings].self, from: data) {
-            for (key, settings) in monitors {
-                prefs.monitorSettings[key] = settings.core
+           let monitors = try? JSONDecoder().decode([String: Monitor].self, from: data) {
+            for (key, monitor) in monitors {
+                prefs.monitorSettings[key] = CoreMonitorSettings(
+                    brightness: monitor.brightness, volume: monitor.volume, isMuted: monitor.isMuted,
+                    inputSources: monitor.inputSources.map { Data($0) }
+                )
             }
         }
+    }
+
+    // MARK: What older builds saved
+    // The names and shapes below are what is on users' disks, so they must never change.
+
+    private static let menuBarStats: [String: CoreMenuBarStat] = [
+        "none": .none,
+        "watts": .watts,
+        "cpuTemperature": .cpuTemperature,
+        "wattsAndTemperature": .wattsAndTemperature,
+    ]
+
+    private static let brightnessAutomations: [String: CoreBrightnessAutomation] = [
+        "off": .off,
+        "matchMacBook": .matchMacBook,
+        "schedule": .schedule,
+    ]
+
+    private static let connectionModes: [String: CoreWirelessConnectionMode] = [
+        "Same Network (Wi-Fi / LAN)": .sameNetwork,
+        "Hotspot · Share Internet": .hotspotSharedInternet,
+        "Hotspot · Screen Only (Captive)": .hotspotScreenOnly,
+    ]
+
+    private static let displaySources: [String: CoreWirelessDisplaySource] = [
+        "Extended Virtual Display": .virtualExtended,
+        "Mirror MacBook Screen": .mainDisplayMirror,
+    ]
+
+    private static let displayPresets: [String: CoreWirelessDisplayPreset] = [
+        "Tesla 15.4\" (1920×1200)": .teslaModel3Y,
+        "Tesla Browser Canvas (1920×1080)": .teslaFullBrowser,
+        "iPad Pro 13\" (2064×1548)": .ipadPro13,
+        "iPad 11\" (1920×1340)": .ipadAir11,
+        "Full HD 16:9 (1920×1080)": .fhd16x9,
+        "QHD 16:9 (2560×1440)": .qhd16x9,
+        "WUXGA 16:10 (1920×1200)": .wuxga16x10,
+        "Low Latency 720p (1280×720)": .hd720p,
+        "Ultrawide 21:9 (2560×1080)": .ultrawide,
+    ]
+
+    private static let displayScales: [String: CoreWirelessDisplayScale] = [
+        "0.75× (More Space)": .compact,
+        "1.0× (Native)": .standard,
+        "1.5× (HiDPI Scaled)": .crisp,
+        "2.0× (Retina HiDPI)": .retina,
+    ]
+
+    /// `wirelessDisplay.config`.
+    private struct WirelessConfig: Decodable {
+        var sourceType: String
+        var preset: String
+        var scale: String
+        var fps: Int
+        var jpegQuality: Double
+        var allowTouch: Bool
+    }
+
+    /// One entry of `monitorSettingsV1`.
+    private struct Monitor: Decodable {
+        var brightness: Float?
+        var volume: Float?
+        var isMuted: Bool
+        var inputSources: [UInt8]?
     }
 }

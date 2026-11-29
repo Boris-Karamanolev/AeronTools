@@ -34,7 +34,7 @@ extension SettingsView {
 
             SettingsSection(title: "Brightness Automation", footer: brightnessAutomationFooter) {
                 Picker("External displays", selection: $model.brightnessAutomation) {
-                    ForEach(BrightnessAutomation.allCases) { automation in
+                    ForEach(CoreBrightnessAutomation.allCases) { automation in
                         Text(automation.title).tag(automation)
                     }
                 }

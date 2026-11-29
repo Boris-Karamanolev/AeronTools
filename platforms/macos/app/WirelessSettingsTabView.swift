@@ -84,7 +84,7 @@ struct WirelessSettingsTabView: View {
                         .frame(width: 112, height: 70)
 
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(wireless.config.sourceType.rawValue)
+                            Text(wireless.config.source.title)
                                 .font(.caption.weight(.semibold))
                             Text("Output: \(wireless.config.preset.width)×\(wireless.config.preset.height) (\(wireless.config.preset.aspectRatioLabel)) · Desktop: \(wireless.config.logicalWidth)×\(wireless.config.logicalHeight)")
                                 .font(.caption)
@@ -108,29 +108,29 @@ struct WirelessSettingsTabView: View {
             }
 
             SettingsSection(title: "Display Configuration", footer: "Touch and pointer control lets the browser move and click the pointer on this Mac.") {
-                Picker("Mode", selection: $wireless.config.sourceType) {
-                    ForEach(DisplaySourceType.allCases) { source in
-                        Text(source.rawValue).tag(source)
+                Picker("Mode", selection: $wireless.config.source) {
+                    ForEach(CoreWirelessDisplaySource.allCases) { source in
+                        Text(source.title).tag(source)
                     }
                 }
 
                 Picker("Target Resolution", selection: $wireless.config.preset) {
-                    ForEach(DisplayPreset.allCases) { preset in
-                        Text(preset.rawValue).tag(preset)
+                    ForEach(CoreWirelessDisplayPreset.allCases) { preset in
+                        Text(preset.title).tag(preset)
                     }
                 }
 
                 Picker("UI Scaling", selection: $wireless.config.scale) {
-                    ForEach(DisplayScale.allCases) { scale in
-                        Text(scale.rawValue).tag(scale)
+                    ForEach(CoreWirelessDisplayScale.allCases) { scale in
+                        Text(scale.title).tag(scale)
                     }
                 }
 
                 Picker("Frame Rate", selection: $wireless.config.fps) {
-                    Text("20 FPS (Power Saver)").tag(20)
-                    Text("30 FPS (Recommended)").tag(30)
-                    Text("45 FPS").tag(45)
-                    Text("60 FPS (Smooth)").tag(60)
+                    Text("20 FPS (Power Saver)").tag(UInt32(20))
+                    Text("30 FPS (Recommended)").tag(UInt32(30))
+                    Text("45 FPS").tag(UInt32(45))
+                    Text("60 FPS (Smooth)").tag(UInt32(60))
                 }
 
                 ValueSlider(
@@ -145,8 +145,8 @@ struct WirelessSettingsTabView: View {
 
             SettingsSection(title: "Network & Tesla Hotspot", footer: networkFooter) {
                 Picker("Connection Mode", selection: $wireless.connectionMode) {
-                    ForEach(ConnectionMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
+                    ForEach(CoreWirelessConnectionMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
                     }
                 }
 

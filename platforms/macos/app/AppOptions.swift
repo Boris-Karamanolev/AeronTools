@@ -3,36 +3,17 @@ import IOKit.ps
 
 // MARK: - Brightness Automation
 
-public enum BrightnessAutomation: String, CaseIterable, Identifiable {
-    case off
-    case matchMacBook
-    case schedule
+nonisolated extension CoreBrightnessAutomation: CaseIterable, Identifiable {
+    /// In picker order. The generated enum can't list its own cases.
+    public static let allCases: [CoreBrightnessAutomation] = [.off, .matchMacBook, .schedule]
 
-    public var id: String { rawValue }
+    public var id: Self { self }
 
     public var title: String {
         switch self {
         case .off: return "Off"
         case .matchMacBook: return "Match MacBook screen"
         case .schedule: return "Day & night schedule"
-        }
-    }
-}
-
-nonisolated extension BrightnessAutomation {
-    init(_ core: CoreBrightnessAutomation) {
-        switch core {
-        case .off: self = .off
-        case .matchMacBook: self = .matchMacBook
-        case .schedule: self = .schedule
-        }
-    }
-
-    var core: CoreBrightnessAutomation {
-        switch self {
-        case .off: return .off
-        case .matchMacBook: return .matchMacBook
-        case .schedule: return .schedule
         }
     }
 }
@@ -47,13 +28,11 @@ nonisolated enum BrightnessSchedule {
 
 // MARK: - Menu Bar Stats
 
-public enum MenuBarStat: String, CaseIterable, Identifiable {
-    case none
-    case watts
-    case cpuTemperature
-    case wattsAndTemperature
+nonisolated extension CoreMenuBarStat: CaseIterable, Identifiable {
+    /// In picker order. The generated enum can't list its own cases.
+    public static let allCases: [CoreMenuBarStat] = [.none, .watts, .cpuTemperature, .wattsAndTemperature]
 
-    public var id: String { rawValue }
+    public var id: Self { self }
 
     public var title: String {
         switch self {
@@ -68,7 +47,7 @@ public enum MenuBarStat: String, CaseIterable, Identifiable {
     var showsTemperature: Bool { self == .cpuTemperature || self == .wattsAndTemperature }
 
     /// Compact text for the status item, e.g. "12.3 W · 54°".
-    nonisolated static func text(watts: Double?, cpuCelsius: Double?, showWatts: Bool, showTemperature: Bool) -> String {
+    static func text(watts: Double?, cpuCelsius: Double?, showWatts: Bool, showTemperature: Bool) -> String {
         var parts: [String] = []
         if showWatts, let watts {
             parts.append(String(format: "%.1f W", watts))
@@ -77,26 +56,6 @@ public enum MenuBarStat: String, CaseIterable, Identifiable {
             parts.append(String(format: "%.0f°", cpuCelsius))
         }
         return parts.joined(separator: " · ")
-    }
-}
-
-nonisolated extension MenuBarStat {
-    init(_ core: CoreMenuBarStat) {
-        switch core {
-        case .none: self = .none
-        case .watts: self = .watts
-        case .cpuTemperature: self = .cpuTemperature
-        case .wattsAndTemperature: self = .wattsAndTemperature
-        }
-    }
-
-    var core: CoreMenuBarStat {
-        switch self {
-        case .none: return .none
-        case .watts: return .watts
-        case .cpuTemperature: return .cpuTemperature
-        case .wattsAndTemperature: return .wattsAndTemperature
-        }
     }
 }
 

@@ -119,9 +119,9 @@ public final class DisplayStateModel {
         set { prefs.update { $0.showAccessoriesCard = newValue } }
     }
 
-    public var menuBarStat: MenuBarStat {
-        get { MenuBarStat(prefs.values.menuBarStat) }
-        set { prefs.update { $0.menuBarStat = newValue.core } }
+    public var menuBarStat: CoreMenuBarStat {
+        get { prefs.values.menuBarStat }
+        set { prefs.update { $0.menuBarStat = newValue } }
     }
 
     public var showInputSwitching: Bool {
@@ -134,10 +134,10 @@ public final class DisplayStateModel {
         set { prefs.update { $0.showResolutionMenu = newValue } }
     }
 
-    public var brightnessAutomation: BrightnessAutomation {
-        get { BrightnessAutomation(prefs.values.brightnessAutomation) }
+    public var brightnessAutomation: CoreBrightnessAutomation {
+        get { prefs.values.brightnessAutomation }
         set {
-            prefs.update { $0.brightnessAutomation = newValue.core }
+            prefs.update { $0.brightnessAutomation = newValue }
             resetBrightnessAutomation()
         }
     }

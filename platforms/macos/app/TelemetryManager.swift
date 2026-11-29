@@ -1,106 +1,20 @@
 import Foundation
 import Observation
 
-// MARK: - WattageSnapshot
+// MARK: - Readings
 
-public struct WattageSnapshot: Sendable {
-    /// Real-time total system power load in Watts (e.g. 10.5 W).
-    public let systemLoadWatts: Double?
-    /// Real-time power delivered to the system from external power (e.g. 20.0 W from USB-C PD or MagSafe).
-    public let inputWatts: Double?
-    /// Rated wattage of the attached power adapter (e.g. 20W, 65W, 96W, 140W).
-    public let adapterWatts: Int?
-    /// Battery charge rate (positive, e.g. +8.2 W) or discharge rate (negative, e.g. -5.5 W).
-    public let batteryWatts: Double?
-    /// Current battery charge percentage (0-100).
-    public let batteryLevel: Int
-    /// Whether the battery is actively charging.
-    public let isCharging: Bool
-    /// Whether connected to AC power / external charger.
-    public let isPluggedIn: Bool
-    /// Current battery voltage in Volts.
-    public let voltage: Double?
-    /// Current battery amperage in Amperes.
-    public let amperage: Double?
-    /// Charge cycles used so far, and the number the battery is rated for.
-    public let cycleCount: Int?
-    public let designCycleCount: Int?
-    /// Full-charge capacity relative to design capacity, as System Settings reports "Maximum Capacity".
-    public let maximumCapacityPercent: Int?
+nonisolated extension CoreWattageSnapshot {
+    /// Battery charge, 0–100. A Mac without a battery reads 0.
+    var batteryPercent: Int { Int(batteryLevel ?? 0) }
 }
 
-extension WattageSnapshot {
-    init(_ wattage: CoreWattageSnapshot) {
-        self.init(
-            systemLoadWatts: wattage.systemLoadWatts,
-            inputWatts: wattage.inputWatts,
-            adapterWatts: wattage.adapterWatts.map(Int.init),
-            batteryWatts: wattage.batteryWatts,
-            batteryLevel: Int(wattage.batteryLevel ?? 0),
-            isCharging: wattage.isCharging,
-            isPluggedIn: wattage.isPluggedIn,
-            voltage: wattage.voltage,
-            amperage: wattage.amperage,
-            cycleCount: wattage.cycleCount.map(Int.init),
-            designCycleCount: wattage.designCycleCount.map(Int.init),
-            maximumCapacityPercent: wattage.batteryHealthPercent.map(Int.init)
-        )
-    }
-}
+nonisolated extension CoreFanReading: Identifiable {
+    public var id: UInt32 { index }
 
-// MARK: - ThermalSnapshot
-
-public struct FanReading: Sendable, Identifiable {
-    public let id: Int
-    /// Current fan speed in RPM.
-    public let rpm: Double
-    /// Maximum rated speed of this fan.
-    public let maxRPM: Double
-    /// Whether the SMC reports the fan in forced (manual) mode rather than automatic.
-    public let isManual: Bool
-
-    /// Speed as a fraction of the fan's rated maximum (0...1).
-    public var fraction: Double {
-        guard maxRPM > 0 else { return 0 }
-        return min(1, max(0, rpm / maxRPM))
-    }
-}
-
-public struct ThermalSnapshot: Sendable {
-    /// Average CPU die temperature in °C.
-    public let cpuCelsius: Double?
-    /// Average GPU die temperature in °C.
-    public let gpuCelsius: Double?
-    /// Battery temperature in °C (laptops only).
-    public let batteryCelsius: Double?
-    /// One entry per physical fan. Empty on fanless Macs (e.g. MacBook Air).
-    public let fans: [FanReading]
-    /// System-wide thermal pressure as reported by macOS.
-    public let thermalState: ProcessInfo.ThermalState
-}
-
-extension ThermalSnapshot {
-    init(_ thermals: CoreThermalSnapshot) {
-        self.init(
-            cpuCelsius: thermals.cpuCelsius,
-            gpuCelsius: thermals.gpuCelsius,
-            batteryCelsius: thermals.batteryCelsius,
-            fans: thermals.fans.map {
-                FanReading(id: Int($0.index), rpm: Double($0.rpm), maxRPM: Double($0.maxRpm ?? 0), isManual: $0.isManual)
-            },
-            thermalState: ProcessInfo.ThermalState(thermals.pressure)
-        )
-    }
-}
-
-private extension ProcessInfo.ThermalState {
-    init(_ pressure: CoreThermalPressure) {
-        switch pressure {
-        case .nominal: self = .nominal
-        case .fair: self = .fair
-        case .serious: self = .serious
-        case .critical: self = .critical
-        }
+    /// Speed as a fraction of the fan's rated maximum (0...1). 0 when the maximum is unknown.
+    var fraction: Double {
+        guard let maxRpm, maxRpm > 0 else { return 0 }
+        return min(1, Double(rpm) / Double(maxRpm))
     }
 }
 
@@ -113,10 +27,12 @@ private extension ProcessInfo.ThermalState {
 public final class TelemetryManager {
     public static let shared = TelemetryManager()
 
-    public private(set) var wattage: WattageSnapshot?
-    public private(set) var thermals: ThermalSnapshot?
-    public private(set) var isWattageSupported: Bool = true
-    public private(set) var isThermalsSupported: Bool = true
+    /// Nil until the first reading arrives.
+    public private(set) var wattage: CoreWattageSnapshot?
+    public private(set) var thermals: CoreThermalSnapshot?
+
+    public var isWattageSupported: Bool { wattage?.supported ?? true }
+    public var isThermalsSupported: Bool { thermals?.supported ?? true }
 
     @ObservationIgnored private var poller: SensorPoller?
 
@@ -129,10 +45,8 @@ public final class TelemetryManager {
     }
 
     private func apply(_ telemetry: CoreTelemetry) {
-        isWattageSupported = telemetry.wattage.supported
-        wattage = WattageSnapshot(telemetry.wattage)
-        isThermalsSupported = telemetry.thermals.supported
-        thermals = ThermalSnapshot(telemetry.thermals)
+        wattage = telemetry.wattage
+        thermals = telemetry.thermals
     }
 }
 

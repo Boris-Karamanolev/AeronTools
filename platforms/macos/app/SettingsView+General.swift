@@ -30,7 +30,7 @@ extension SettingsView {
                 ))
                 if model.showMenuBarIcon {
                     Picker("Show next to menu bar icon", selection: $model.menuBarStat) {
-                        ForEach(MenuBarStat.allCases) { stat in
+                        ForEach(CoreMenuBarStat.allCases) { stat in
                             Text(stat.title).tag(stat)
                         }
                     }

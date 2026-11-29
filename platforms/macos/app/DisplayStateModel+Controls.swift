@@ -130,7 +130,7 @@ extension DisplayStateModel {
     public func loadInputSources(for displayID: CGDirectDisplayID) async {
         guard let display = externalDisplays.first(where: { $0.id == displayID }),
               let sources = await SharedCoreEngine.shared.displayInputSources(Self.engineDisplayID(displayID)) else { return }
-        MonitorSettingsStore.shared.update(display.settingsKey) { $0.inputSources = sources }
+        MonitorSettingsStore.shared.update(display.settingsKey) { $0.inputCodes = sources }
         mutateDisplay(displayID) { $0.inputSources = sources }
     }
 

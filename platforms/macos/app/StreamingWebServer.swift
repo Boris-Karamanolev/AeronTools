@@ -135,7 +135,7 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
     private(set) var isRunning: Bool = false
 
     private var _pipeline: ScreenCapturePipeline?
-    private var _config: WirelessDisplayConfig = WirelessDisplayConfig()
+    private var _config: CoreWirelessDisplaySettings = SharedCoreEngine.defaultPreferences.wirelessDisplay
     private var _touchEnabled: Bool = true
     private var _captivePortalBypass: Bool = true
     private var _cachedHTMLData: Data = Data()
@@ -151,7 +151,7 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
     private static let mjpegPartTrailer = Data("\r\n".utf8)
 
     func updateConfiguration(
-        config: WirelessDisplayConfig,
+        config: CoreWirelessDisplaySettings,
         touchEnabled: Bool,
         captivePortalBypass: Bool
     ) {
@@ -194,7 +194,7 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
     func start(
         port: UInt16,
         pipeline: ScreenCapturePipeline?,
-        config: WirelessDisplayConfig,
+        config: CoreWirelessDisplaySettings,
         touchEnabled: Bool,
         captivePortalBypass: Bool
     ) throws {
@@ -275,7 +275,7 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
 
     private func snapshotConfig() -> (
         pipeline: ScreenCapturePipeline?,
-        config: WirelessDisplayConfig,
+        config: CoreWirelessDisplaySettings,
         touchEnabled: Bool,
         captivePortalBypass: Bool,
         htmlData: Data

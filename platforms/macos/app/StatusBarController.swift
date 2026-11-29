@@ -232,7 +232,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         button.image = icon
 
         let stat = model.menuBarStat
-        let text = MenuBarStat.text(
+        let text = CoreMenuBarStat.text(
             watts: TelemetryManager.shared.wattage?.systemLoadWatts,
             cpuCelsius: TelemetryManager.shared.thermals?.cpuCelsius,
             showWatts: stat.showsWatts,
