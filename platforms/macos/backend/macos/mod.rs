@@ -48,6 +48,9 @@ pub struct MacosBackend {
     /// the app quits or crashes.
     keep_awake_assertion: Option<u32>,
     game_mode_policy: GameModePolicy,
+    /// The battery's registry entry as the last wattage read saw it, and when, left for the
+    /// thermals read that follows it in the same telemetry pass.
+    battery_for_thermals: std::sync::Mutex<Option<(std::time::Instant, Option<plist::Dictionary>)>>,
 }
 
 impl Default for MacosBackend {
@@ -76,6 +79,7 @@ impl MacosBackend {
             turned_off_builtin: false,
             keep_awake_assertion: None,
             game_mode_policy: GameModePolicy::Automatic,
+            battery_for_thermals: std::sync::Mutex::new(None),
         };
         backend.refresh_displays();
         backend

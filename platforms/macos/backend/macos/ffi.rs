@@ -18,12 +18,15 @@ pub(super) type IoIteratorT = u32;
 pub(super) type CFTypeRef = *const c_void;
 pub(super) type CFAllocatorRef = *const c_void;
 pub(super) type CFDictionaryRef = *const c_void;
+pub(super) type CFDataRef = *const c_void;
 pub(super) type CFArrayRef = *const c_void;
 pub(super) type CFStringRef = *const c_void;
 
 pub(super) const KERN_SUCCESS: KernReturn = 0;
 pub(super) const K_IO_MAIN_PORT_DEFAULT: u32 = 0;
 pub(super) const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+/// `kCFPropertyListBinaryFormat_v1_0`.
+pub(super) const K_CF_PROPERTY_LIST_BINARY_FORMAT_V1_0: isize = 200;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
@@ -70,6 +73,13 @@ extern "C" {
         allocator: CFAllocatorRef,
         options: u32,
     ) -> CFTypeRef;
+    /// Copies every property of a registry entry into a new dictionary the caller releases.
+    pub(super) fn IORegistryEntryCreateCFProperties(
+        entry: IoObjectT,
+        properties: *mut CFDictionaryRef,
+        allocator: CFAllocatorRef,
+        options: u32,
+    ) -> KernReturn;
     pub(super) fn IORegistryEntryGetParentEntry(
         entry: IoObjectT,
         plane: *const c_char,
@@ -154,6 +164,16 @@ extern "C" {
     ) -> CFTypeRef;
     pub(super) fn CFNumberGetValue(number: CFTypeRef, the_type: isize, value_ptr: *mut c_void) -> u8;
     pub(super) fn CFArrayGetCount(the_array: CFArrayRef) -> isize;
+    /// Serializes a property list. Null when it holds something a property list can't.
+    pub(super) fn CFPropertyListCreateData(
+        allocator: CFAllocatorRef,
+        property_list: CFTypeRef,
+        format: isize,
+        options: usize,
+        error: *mut CFTypeRef,
+    ) -> CFDataRef;
+    pub(super) fn CFDataGetBytePtr(data: CFDataRef) -> *const u8;
+    pub(super) fn CFDataGetLength(data: CFDataRef) -> isize;
     pub(super) fn CFArrayGetValueAtIndex(the_array: CFArrayRef, idx: isize) -> *const c_void;
 }
 
