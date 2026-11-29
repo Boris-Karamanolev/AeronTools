@@ -1,0 +1,65 @@
+# Architecture
+
+One Rust core runs every platform. The apps are thin: they show the core's state, send it the user's
+changes, and make the few OS calls only they can make. A change to the core reaches the Mac app, the
+Windows/Linux app and the Steam Deck panel alike.
+
+```text
+          Mac app (SwiftUI)      Windows/Linux app (React + Tauri)      Steam Deck panel (Decky)
+                 │ UniFFI (core/ffi)          │ Tauri commands                  │ HTTP on 127.0.0.1
+                 └────────────────────────────┼───────────── aeron-daemon (core/daemon) ┘
+                                              ▼
+                                  AeronCore (core/engine)
+                     decisions, device protocols, state, preferences, events
+                                              │
+                      PlatformBackend: macOS │ Windows │ Linux (platforms/*/backend)
+                                              │
+                                   devices, displays, OS
+```
+
+## Where each system lives
+
+| System | Decided in the core | Platform-specific part |
+|---|---|---|
+| Logitech, Keychron and Razer devices | `core/protocols` (HID++, Keychron 4K, Razer Chroma), `core/engine/src/hid_devices/` | none: hidapi on every OS |
+| Mouse buttons, gestures, scrolling, F-key remapping | `core/engine/src/input_session/`, `hid_input.rs` | macOS only by design; posting the key or click is `platforms/macos/backend/input_perform.rs` |
+| Low-battery notifications | `battery_alerts.rs`, `aeron_core/alerts.rs` | showing the notification: Swift `UNUserNotificationCenter`, Tauri notification plugin |
+| Device, dock and network change events | `device_events.rs`, `watcher.rs` | the OS notification APIs, in the same file per OS |
+| Dock port layout | `core/protocols/src/dock_topology.rs` | reading the USB tree: `platforms/macos/backend/macos_dock.rs`, `linux/docks.rs`, `windows/docks.rs` |
+| Dock Ethernet link | `net_link.rs` | per OS in the same file |
+| Monitor brightness, volume, input (DDC/CI) | `core/protocols/src/ddc.rs`, the backends' `ddc.rs` | the I2C transport per OS |
+| Built-in screen off/on, new-monitor levels, brightness schedule | `display_policy.rs` (tested) | Mac app: CoreGraphics and DisplayServices calls in `DisplayHardwareManager.swift` |
+| Keep-awake | `keep_awake.rs`, `aeron_core/caffeine.rs` | the power assertion per OS |
+| Temperatures and power | the backends' `thermals.rs` and `power.rs` | SMC/IOKit, hwmon/sysfs, PDH/`GetSystemPowerStatus` |
+| Game Mode | the backends' `game_mode.rs` | `gamepolicyctl`, `gamemoded`, the registry |
+| Preferences | `preferences.rs` (`preferences.json`, one file for every app) | none |
+| Which settings each platform supports | `PlatformCapabilities` in `core/protocols/src/models.rs` | each UI hides what its platform lacks; `scripts/parity` checks it in CI |
+
+## What stays in each app on purpose
+
+- **Mac app:**
+  - menu bar, popover and settings UI;
+  - the on-screen indicator, media keys and global shortcuts;
+  - Wireless Display (screen capture, the virtual display, the web stream);
+  - audio switching, the keyboard backlight, and the CoreGraphics and DisplayServices calls for displays.
+
+  Its preferences, sensors, Game Mode, DDC, keep-awake, battery alerts and display decisions all come from the core.
+- **Windows/Linux app:** the UI, the tray, the global shortcuts, launch at login and showing notifications. Its 24 Tauri commands each call one `AeronCore` method.
+- **Steam Deck panel:** the UI. It talks to `aeron-daemon`, which wraps the same `AeronCore`.
+
+## Known duplication
+
+- **Built-in screen switching:**
+  - The Mac app switches the built-in screen with its own Swift code (`DisplayHardwareManager`), which handles the keyboard backlight and restoring brightness.
+  - The engine's macOS backend has an equivalent used only by the engine-driven app (Tauri on macOS), which isn't shipped.
+  - Moving the Mac app onto the engine's version needs testing with an external monitor.
+
+## Checks
+
+- **Rust unit tests:** protocols, display policy, battery alerts, and replays of recorded device traffic.
+- **Compile checks:** Linux and Windows.
+- **Mac app tests.**
+- **UI tests:** the Windows/Linux settings window and the Steam Deck panel's logic.
+- **Parity check:** every user-facing field is accounted for in each app.
+
+All of these run on every pull request. Releases wait for them.

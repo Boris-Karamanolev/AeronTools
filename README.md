@@ -6,6 +6,8 @@ Shared hardware behavior lives in `core/`. Each OS keeps its own helpers and its
 - **SteamOS Gaming Mode** uses `platforms/steamos/decky` plus the headless daemon in `core/daemon`.
 - **macOS menu-bar app** is `platforms/macos/app`. It starts `SharedCoreEngine`, which owns HID input, DDC reads and writes, the app's preferences (`preferences.json`, shared with Windows and Linux), keep-awake, and the display decisions: when the built-in screen turns off or on, a new monitor's levels, and brightness automation. The Swift app makes the macOS calls those decisions need, and keeps media keys, the OSD and wireless display.
 
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for where each system lives.
+
 ## Code signing policy
 
 Windows releases are signed once SignPath Foundation approves the project; until then the `.exe` is unsigned. Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). See the [code signing policy](CODE_SIGNING_POLICY.md) for the team roles and the privacy policy.
