@@ -1,10 +1,16 @@
+import { aeronApi } from "../../../api";
+import { useRun } from "../../../snapshotStore";
 import type { MxWheelMode } from "../../../types";
 import { DPIControlRow, LabeledRow, LevelSliderRow, MacSegmented, MacToggle, SettingsSection } from "../../SettingsPrimitives";
 import { MX_MASTER_DPI_PRESETS } from "../format";
 import type { SettingsPageProps } from "../pageProps";
 
 /** MX Master: DPI and SmartShift. */
-export function MxMasterPage({ acc, onMxMasterDpi, onMxMasterSmartShift }: SettingsPageProps) {
+export function MxMasterPage({ acc }: SettingsPageProps) {
+  const run = useRun();
+  const setSmartShift = (mode: MxWheelMode, enabled: boolean, threshold: number) =>
+    run(aeronApi.setMxMasterSmartShift(mode, enabled, threshold));
+
   return (
     <>
       <SettingsSection
@@ -16,7 +22,7 @@ export function MxMasterPage({ acc, onMxMasterDpi, onMxMasterSmartShift }: Setti
           presets={MX_MASTER_DPI_PRESETS}
           min={acc.mxMaster.minDpi}
           max={acc.mxMaster.maxDpi}
-          onCommit={onMxMasterDpi}
+          onCommit={(dpi) => void run(aeronApi.setMxMasterDpi(dpi))}
         />
         <LabeledRow title="Wheel Mode">
           <MacSegmented<MxWheelMode>
@@ -26,7 +32,7 @@ export function MxMasterPage({ acc, onMxMasterDpi, onMxMasterSmartShift }: Setti
               { value: "freeSpin", label: "Free-Spin" },
             ]}
             onChange={(mode) =>
-              onMxMasterSmartShift(
+              setSmartShift(
                 mode,
                 acc.mxMaster.smartShiftEnabled,
                 acc.mxMaster.smartShiftThreshold
@@ -38,7 +44,7 @@ export function MxMasterPage({ acc, onMxMasterDpi, onMxMasterSmartShift }: Setti
           <MacToggle
             checked={acc.mxMaster.smartShiftEnabled}
             onChange={(enabled) =>
-              onMxMasterSmartShift(
+              setSmartShift(
                 acc.mxMaster.wheelMode,
                 enabled,
                 acc.mxMaster.smartShiftThreshold
@@ -54,7 +60,7 @@ export function MxMasterPage({ acc, onMxMasterDpi, onMxMasterSmartShift }: Setti
             max={50}
             step={1}
             onChange={(v) =>
-              onMxMasterSmartShift(
+              setSmartShift(
                 acc.mxMaster.wheelMode,
                 acc.mxMaster.smartShiftEnabled,
                 Math.round(v)

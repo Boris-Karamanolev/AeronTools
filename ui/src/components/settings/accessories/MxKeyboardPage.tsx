@@ -1,10 +1,30 @@
+import { aeronApi } from "../../../api";
+import { useRun } from "../../../snapshotStore";
 import type { BacklightEffect } from "../../../types";
 import { LabeledRow, LevelSliderRow, MacSelect, MacToggle, SettingsSection } from "../../SettingsPrimitives";
 import { MX_BACKLIGHT_DURATIONS, BACKLIGHT_EFFECT_LABELS, formatDuration } from "../format";
 import type { SettingsPageProps } from "../pageProps";
 
+type Backlight = Parameters<typeof aeronApi.setMxKeyboardBacklight>[0];
+
 /** MX keyboard: backlight and function keys. */
-export function MxKeyboardPage({ acc, onMxKeyboardBacklight, onMxKeyboardFnInversion }: SettingsPageProps) {
+export function MxKeyboardPage({ acc }: SettingsPageProps) {
+  const run = useRun();
+
+  // The keyboard takes its backlight settings in one write, so every change sends the full set.
+  const setBacklight = (patch: Partial<Backlight>) =>
+    run(
+      aeronApi.setMxKeyboardBacklight({
+        enabled: acc.mxKeyboard.backlightEnabled,
+        autoBrightness: acc.mxKeyboard.automaticBrightness,
+        batterySaving: acc.mxKeyboard.batterySaving,
+        level: acc.mxKeyboard.backlightLevel,
+        durationSeconds: acc.mxKeyboard.durationSeconds,
+        effect: acc.mxKeyboard.backlightEffect,
+        ...patch,
+      })
+    );
+
   return (
     <>
       {/* Until the keyboard reports its backlight, the fields are placeholders. */}
@@ -16,16 +36,7 @@ export function MxKeyboardPage({ acc, onMxKeyboardBacklight, onMxKeyboardFnInver
         <LabeledRow title="Backlight">
           <MacToggle
             checked={acc.mxKeyboard.backlightEnabled}
-            onChange={(enabled) =>
-              onMxKeyboardBacklight({
-                enabled,
-                autoBrightness: acc.mxKeyboard.automaticBrightness,
-                batterySaving: acc.mxKeyboard.batterySaving,
-                level: acc.mxKeyboard.backlightLevel,
-                durationSeconds: acc.mxKeyboard.durationSeconds,
-                effect: acc.mxKeyboard.backlightEffect,
-              })
-            }
+            onChange={(enabled) => void setBacklight({ enabled })}
           />
         </LabeledRow>
 
@@ -38,16 +49,7 @@ export function MxKeyboardPage({ acc, onMxKeyboardBacklight, onMxKeyboardFnInver
                 value: e,
                 label: BACKLIGHT_EFFECT_LABELS[e] ?? e,
               }))}
-              onChange={(effect) =>
-                onMxKeyboardBacklight({
-                  enabled: acc.mxKeyboard.backlightEnabled,
-                  autoBrightness: acc.mxKeyboard.automaticBrightness,
-                  batterySaving: acc.mxKeyboard.batterySaving,
-                  level: acc.mxKeyboard.backlightLevel,
-                  durationSeconds: acc.mxKeyboard.durationSeconds,
-                  effect,
-                })
-              }
+              onChange={(effect) => void setBacklight({ effect })}
             />
           </LabeledRow>
         )}
@@ -59,16 +61,7 @@ export function MxKeyboardPage({ acc, onMxKeyboardBacklight, onMxKeyboardFnInver
           <MacToggle
             checked={acc.mxKeyboard.automaticBrightness}
             disabled={!acc.mxKeyboard.backlightEnabled}
-            onChange={(autoBrightness) =>
-              onMxKeyboardBacklight({
-                enabled: acc.mxKeyboard.backlightEnabled,
-                autoBrightness,
-                batterySaving: acc.mxKeyboard.batterySaving,
-                level: acc.mxKeyboard.backlightLevel,
-                durationSeconds: acc.mxKeyboard.durationSeconds,
-                effect: acc.mxKeyboard.backlightEffect,
-              })
-            }
+            onChange={(autoBrightness) => void setBacklight({ autoBrightness })}
           />
         </LabeledRow>
 
@@ -80,16 +73,7 @@ export function MxKeyboardPage({ acc, onMxKeyboardBacklight, onMxKeyboardFnInver
             max={7}
             step={1}
             disabled={!acc.mxKeyboard.backlightEnabled}
-            onChange={(level) =>
-              onMxKeyboardBacklight({
-                enabled: acc.mxKeyboard.backlightEnabled,
-                autoBrightness: acc.mxKeyboard.automaticBrightness,
-                batterySaving: acc.mxKeyboard.batterySaving,
-                level: Math.round(level),
-                durationSeconds: acc.mxKeyboard.durationSeconds,
-                effect: acc.mxKeyboard.backlightEffect,
-              })
-            }
+            onChange={(level) => setBacklight({ level: Math.round(level) })}
           />
         )}
 
@@ -106,16 +90,7 @@ export function MxKeyboardPage({ acc, onMxKeyboardBacklight, onMxKeyboardFnInver
               value: sec,
               label: formatDuration(sec),
             }))}
-            onChange={(durationSeconds) =>
-              onMxKeyboardBacklight({
-                enabled: acc.mxKeyboard.backlightEnabled,
-                autoBrightness: acc.mxKeyboard.automaticBrightness,
-                batterySaving: acc.mxKeyboard.batterySaving,
-                level: acc.mxKeyboard.backlightLevel,
-                durationSeconds,
-                effect: acc.mxKeyboard.backlightEffect,
-              })
-            }
+            onChange={(durationSeconds) => void setBacklight({ durationSeconds })}
           />
         </LabeledRow>
 
@@ -123,16 +98,7 @@ export function MxKeyboardPage({ acc, onMxKeyboardBacklight, onMxKeyboardFnInver
           <MacToggle
             checked={acc.mxKeyboard.batterySaving}
             disabled={!acc.mxKeyboard.backlightEnabled}
-            onChange={(batterySaving) =>
-              onMxKeyboardBacklight({
-                enabled: acc.mxKeyboard.backlightEnabled,
-                autoBrightness: acc.mxKeyboard.automaticBrightness,
-                batterySaving,
-                level: acc.mxKeyboard.backlightLevel,
-                durationSeconds: acc.mxKeyboard.durationSeconds,
-                effect: acc.mxKeyboard.backlightEffect,
-              })
-            }
+            onChange={(batterySaving) => void setBacklight({ batterySaving })}
           />
         </LabeledRow>
       </SettingsSection>
@@ -145,7 +111,7 @@ export function MxKeyboardPage({ acc, onMxKeyboardBacklight, onMxKeyboardFnInver
         <LabeledRow title="Use F1–F12 as standard function keys">
           <MacToggle
             checked={acc.mxKeyboard.fnInversion ?? false}
-            onChange={onMxKeyboardFnInversion}
+            onChange={(standardFn) => void run(aeronApi.setMxKeyboardFnInversion(standardFn))}
           />
         </LabeledRow>
       </SettingsSection>

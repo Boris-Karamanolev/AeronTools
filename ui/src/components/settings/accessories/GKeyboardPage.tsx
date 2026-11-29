@@ -1,10 +1,16 @@
-import type { RgbEffect } from "../../../types";
+import { aeronApi } from "../../../api";
+import { useRun } from "../../../snapshotStore";
+import type { RgbEffect, RgbLighting } from "../../../types";
 import { ColorPickerRow, LabeledRow, LevelSliderRow, MacSelect, SettingsSection, StatusDot } from "../../SettingsPrimitives";
 import { RGB_EFFECT_LABELS, rgbToHex, hexToRgb, rgbEffectUsesColor, rgbEffectUsesSpeed } from "../format";
 import type { SettingsPageProps } from "../pageProps";
 
 /** Logitech G515 TKL: lighting and keyboard Game Mode. */
-export function GKeyboardPage({ acc, onGKeyboardLighting }: SettingsPageProps) {
+export function GKeyboardPage({ acc }: SettingsPageProps) {
+  const run = useRun();
+  const setLighting = (brightness: number, lighting: RgbLighting) =>
+    run(aeronApi.setGKeyboardLighting(brightness, lighting));
+
   return (
     <>
       <SettingsSection
@@ -19,7 +25,7 @@ export function GKeyboardPage({ acc, onGKeyboardLighting }: SettingsPageProps) {
               label: RGB_EFFECT_LABELS[e] ?? e,
             }))}
             onChange={(effect) =>
-              onGKeyboardLighting(acc.logitechGKeyboard.brightness, {
+              setLighting(acc.logitechGKeyboard.brightness, {
                 ...acc.logitechGKeyboard.lighting,
                 effect,
               })
@@ -36,7 +42,7 @@ export function GKeyboardPage({ acc, onGKeyboardLighting }: SettingsPageProps) {
               acc.logitechGKeyboard.lighting.color.blue
             )}
             onChange={(hex) =>
-              onGKeyboardLighting(acc.logitechGKeyboard.brightness, {
+              setLighting(acc.logitechGKeyboard.brightness, {
                 ...acc.logitechGKeyboard.lighting,
                 color: hexToRgb(hex),
               })
@@ -52,7 +58,7 @@ export function GKeyboardPage({ acc, onGKeyboardLighting }: SettingsPageProps) {
             max={10}
             step={1}
             onChange={(speed) =>
-              onGKeyboardLighting(acc.logitechGKeyboard.brightness, {
+              setLighting(acc.logitechGKeyboard.brightness, {
                 ...acc.logitechGKeyboard.lighting,
                 speed: Math.round(speed),
               })
@@ -69,7 +75,7 @@ export function GKeyboardPage({ acc, onGKeyboardLighting }: SettingsPageProps) {
           lowestLabel="Off"
           format={(v) => `${Math.round(v)}%`}
           onChange={(b) =>
-            onGKeyboardLighting(Math.round(b), acc.logitechGKeyboard.lighting)
+            setLighting(Math.round(b), acc.logitechGKeyboard.lighting)
           }
         />
       </SettingsSection>

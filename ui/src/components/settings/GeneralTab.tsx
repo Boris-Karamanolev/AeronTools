@@ -1,9 +1,12 @@
+import { aeronApi } from "../../api";
+import { useRun } from "../../snapshotStore";
 import type { GameModePolicy } from "../../types";
 import { LabeledRow, MacSegmented, MacToggle, SettingsSection, StatusDot } from "../SettingsPrimitives";
 import type { SettingsPageProps } from "./pageProps";
 
 /** General settings: app, cards, Game Mode, keep-awake, shortcuts and the local API. */
-export function GeneralTab({ snapshot, prefs, caps, setPref, onSetGameMode, onSetCaffeine }: SettingsPageProps) {
+export function GeneralTab({ snapshot, prefs, caps, setPref }: SettingsPageProps) {
+  const run = useRun();
   return (
     <div className="mx-auto max-w-[540px] space-y-6">
       {caps.supportsLaunchAtLogin && (
@@ -77,7 +80,7 @@ export function GeneralTab({ snapshot, prefs, caps, setPref, onSetGameMode, onSe
               { value: "forcedOn", label: "Force On" },
               { value: "forcedOff", label: "Off" },
             ]}
-            onChange={onSetGameMode}
+            onChange={(policy) => void run(aeronApi.setGameModePolicy(policy))}
           />
         </LabeledRow>
       </SettingsSection>
@@ -89,7 +92,7 @@ export function GeneralTab({ snapshot, prefs, caps, setPref, onSetGameMode, onSe
         <LabeledRow title="Keep awake">
           <MacToggle
             checked={snapshot.caffeine.isActive}
-            onChange={(v) => onSetCaffeine(v, null)}
+            onChange={(v) => void run(aeronApi.setCaffeine(v, null))}
           />
         </LabeledRow>
         {caps.supportsCaffeineRules && (

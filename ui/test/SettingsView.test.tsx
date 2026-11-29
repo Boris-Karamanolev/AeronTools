@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { version } from "../package.json";
 import type { AccessoryKey } from "../src/components/AccessoriesSection";
 import { SettingsView, type SettingsTab } from "../src/components/SettingsView";
-import type { SettingsActions } from "../src/components/settings/pageProps";
+import { RunProvider, useSnapshotStore } from "../src/snapshotStore";
 import type { AppSnapshot, MxKeyboardState, PlatformCapabilities } from "../src/types";
+import { installFakeBackend } from "./fakeBackend";
 import { ALL_CAPABILITIES, makeSnapshot } from "./fixtures";
 
 const TABS: SettingsTab[] = ["general", "displays", "accessories", "about"];
@@ -18,48 +19,35 @@ const ACCESSORIES: AccessoryKey[] = [
   "satechiHub",
 ];
 
-function makeActions() {
-  return {
-    onRefresh: vi.fn(),
-    onUpdatePreferences: vi.fn(),
-    onSetGameMode: vi.fn(),
-    onSetCaffeine: vi.fn(),
-    onDisplayBrightness: vi.fn(),
-    onDisplayVolume: vi.fn(),
-    onDisplayMute: vi.fn(),
-    onDisplayInput: vi.fn(),
-    onMxMasterDpi: vi.fn(),
-    onMxMasterSmartShift: vi.fn(),
-    onLogitechGDpi: vi.fn(),
-    onLogitechGReportRate: vi.fn(),
-    onLogitechGTriggers: vi.fn(),
-    onMxKeyboardBacklight: vi.fn(),
-    onMxKeyboardFnInversion: vi.fn(),
-    onGKeyboardLighting: vi.fn(),
-    onKeychronUpdate: vi.fn(),
-    onRazerDockLighting: vi.fn(),
-  } satisfies SettingsActions;
+/** The settings window as the app mounts it: over the real snapshot store, which loads from the backend. */
+function Settings({ tab, accessory }: { tab: SettingsTab; accessory: AccessoryKey | null }) {
+  const store = useSnapshotStore();
+  if (!store.snapshot) return null;
+  return (
+    <RunProvider value={store.run}>
+      <SettingsView snapshot={store.snapshot} initialTab={tab} initialAccessory={accessory} />
+    </RunProvider>
+  );
 }
 
-function renderSettings(
+async function renderSettings(
   options: {
     snapshot?: AppSnapshot;
     tab?: SettingsTab;
     accessory?: AccessoryKey;
   } = {}
 ) {
-  const actions = makeActions();
   const snapshot = options.snapshot ?? makeSnapshot();
-  const view = render(
-    <SettingsView
-      snapshot={snapshot}
-      initialTab={options.tab ?? "general"}
-      initialAccessory={options.accessory ?? null}
-      {...actions}
-    />
-  );
-  return { ...view, actions, snapshot };
+  const backend = installFakeBackend(snapshot);
+  const view = render(<Settings tab={options.tab ?? "general"} accessory={options.accessory ?? null} />);
+  await screen.findByRole("button", { name: "General" });
+  return { ...view, backend, snapshot };
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 function withCaps(caps: PlatformCapabilities | undefined): AppSnapshot {
   return makeSnapshot({ capabilities: caps });
@@ -95,31 +83,31 @@ const MAC_ONLY_DISPLAYS_ROW = "Brightness shortcuts follow the pointer";
 
 describe("SettingsView", () => {
   describe("renders every tab", () => {
-    it.each(TABS)("%s", (tab) => {
-      const { container } = renderSettings({ tab });
+    it.each(TABS)("%s", async (tab) => {
+      const { container } = await renderSettings({ tab });
       expect(container.textContent).not.toBe("");
       // The toolbar is always there.
       expect(screen.getByRole("button", { name: "General" })).toBeInTheDocument();
     });
 
-    it.each(ACCESSORIES)("accessories page for %s", (accessory) => {
-      const { snapshot } = renderSettings({ tab: "accessories", accessory });
+    it.each(ACCESSORIES)("accessories page for %s", async (accessory) => {
+      const { snapshot } = await renderSettings({ tab: "accessories", accessory });
       expect(screen.getByRole("heading", { name: "Device" })).toBeInTheDocument();
       expect(screen.getAllByText(snapshot.accessories[accessory].name).length).toBeGreaterThan(0);
       expect(screen.queryByText("Offline")).not.toBeInTheDocument();
     });
 
-    it("renders with every accessory disconnected", () => {
+    it("renders with every accessory disconnected", async () => {
       const snapshot = makeSnapshot();
       for (const key of ACCESSORIES) {
         (snapshot.accessories[key] as { connected: boolean }).connected = false;
       }
-      renderSettings({ snapshot, tab: "accessories" });
+      await renderSettings({ snapshot, tab: "accessories" });
       expect(screen.getByText("Offline")).toBeInTheDocument();
     });
 
-    it("switches tabs from the toolbar", () => {
-      renderSettings();
+    it("switches tabs from the toolbar", async () => {
+      await renderSettings();
       expect(screen.getByRole("heading", { name: "Game Mode" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Displays" }));
       expect(screen.getByRole("heading", { name: "Monitor Controls" })).toBeInTheDocument();
@@ -136,49 +124,49 @@ describe("SettingsView", () => {
     it.each([
       ["false", caps],
       ["missing (older daemon)", undefined],
-    ])("hides the Mac-only rows when capabilities are %s", (_label, value) => {
+    ])("hides the Mac-only rows when capabilities are %s", async (_label, value) => {
       const snapshot = withCaps(value);
 
-      const general = renderSettings({ snapshot, tab: "general" });
+      const general = await renderSettings({ snapshot, tab: "general" });
       for (const title of MAC_ONLY_GENERAL_ROWS) {
         expect(screen.queryByText(title)).not.toBeInTheDocument();
       }
       expect(screen.getByText("Keep awake")).toBeInTheDocument();
       general.unmount();
 
-      const displays = renderSettings({ snapshot, tab: "displays" });
+      const displays = await renderSettings({ snapshot, tab: "displays" });
       expect(screen.queryByText(MAC_ONLY_DISPLAYS_ROW)).not.toBeInTheDocument();
       expect(screen.getByText("Input source switching")).toBeInTheDocument();
       displays.unmount();
 
-      renderSettings({ snapshot, tab: "accessories", accessory: "mxMaster" });
+      await renderSettings({ snapshot, tab: "accessories", accessory: "mxMaster" });
       expect(screen.queryByRole("heading", { name: "Battery" })).not.toBeInTheDocument();
       expect(screen.queryByText("Low battery notification")).not.toBeInTheDocument();
     });
   });
 
   describe("with every capability true", () => {
-    it("shows the Mac-only rows", () => {
+    it("shows the Mac-only rows", async () => {
       const snapshot = withCaps(ALL_CAPABILITIES);
 
-      const general = renderSettings({ snapshot, tab: "general" });
+      const general = await renderSettings({ snapshot, tab: "general" });
       for (const title of MAC_ONLY_GENERAL_ROWS) {
         expect(screen.getByText(title)).toBeInTheDocument();
       }
       general.unmount();
 
-      const displays = renderSettings({ snapshot, tab: "displays" });
+      const displays = await renderSettings({ snapshot, tab: "displays" });
       expect(screen.getByText(MAC_ONLY_DISPLAYS_ROW)).toBeInTheDocument();
       displays.unmount();
 
-      renderSettings({ snapshot, tab: "accessories", accessory: "mxMaster" });
+      await renderSettings({ snapshot, tab: "accessories", accessory: "mxMaster" });
       expect(screen.getByRole("heading", { name: "Battery" })).toBeInTheDocument();
       expect(screen.getByText("Low battery notification")).toBeInTheDocument();
       expect(screen.getByText("15%")).toBeInTheDocument();
     });
 
-    it("keeps the Battery section off accessories without a battery", () => {
-      renderSettings({ snapshot: withCaps(ALL_CAPABILITIES), tab: "accessories", accessory: "razerDock" });
+    it("keeps the Battery section off accessories without a battery", async () => {
+      await renderSettings({ snapshot: withCaps(ALL_CAPABILITIES), tab: "accessories", accessory: "razerDock" });
       expect(screen.queryByRole("heading", { name: "Battery" })).not.toBeInTheDocument();
     });
   });
@@ -190,15 +178,15 @@ describe("SettingsView", () => {
     it.each([
       ["false", undefined],
       ["true", ALL_CAPABILITIES],
-    ])("shows no remapping controls with capabilities %s", (_label, caps) => {
+    ])("shows no remapping controls with capabilities %s", async (_label, caps) => {
       const snapshot = withCaps(caps);
       for (const tab of TABS) {
-        const view = renderSettings({ snapshot, tab });
+        const view = await renderSettings({ snapshot, tab });
         expect(view.container.textContent).not.toMatch(REMAPPING);
         view.unmount();
       }
       for (const accessory of ACCESSORIES) {
-        const view = renderSettings({ snapshot, tab: "accessories", accessory });
+        const view = await renderSettings({ snapshot, tab: "accessories", accessory });
         expect(view.container.textContent).not.toMatch(REMAPPING);
         view.unmount();
       }
@@ -206,21 +194,21 @@ describe("SettingsView", () => {
   });
 
   describe("About tab", () => {
-    it("shows the version from package.json", () => {
+    it("shows the version from package.json", async () => {
       expect(__APP_VERSION__).toBe(version);
-      renderSettings({ tab: "about" });
+      await renderSettings({ tab: "about" });
       expect(screen.getByText(new RegExp(`Version ${version.replace(/\./g, "\\.")}$`))).toBeInTheDocument();
     });
 
-    it("shows the platform and Game Mode backend", () => {
-      renderSettings({ snapshot: makeSnapshot({ isSteamos: true }), tab: "about" });
+    it("shows the platform and Game Mode backend", async () => {
+      await renderSettings({ snapshot: makeSnapshot({ isSteamos: true }), tab: "about" });
       expect(screen.getByText("linux · SteamOS · gamemoded")).toBeInTheDocument();
     });
   });
 
   describe("MX keyboard", () => {
-    it("shows no Backlight section until the keyboard reports it", () => {
-      renderSettings({
+    it("shows no Backlight section until the keyboard reports it", async () => {
+      await renderSettings({
         snapshot: withMxKeyboard({ backlightAvailable: false }),
         tab: "accessories",
         accessory: "mxKeyboard",
@@ -230,8 +218,8 @@ describe("SettingsView", () => {
       expect(screen.getByRole("heading", { name: "Keys" })).toBeInTheDocument();
     });
 
-    it("treats a missing backlightAvailable as unavailable", () => {
-      renderSettings({
+    it("treats a missing backlightAvailable as unavailable", async () => {
+      await renderSettings({
         snapshot: withMxKeyboard({ backlightAvailable: undefined }),
         tab: "accessories",
         accessory: "mxKeyboard",
@@ -239,8 +227,8 @@ describe("SettingsView", () => {
       expect(screen.queryByRole("heading", { name: "Backlight" })).not.toBeInTheDocument();
     });
 
-    it("shows the Backlight section once it is available", () => {
-      renderSettings({
+    it("shows the Backlight section once it is available", async () => {
+      await renderSettings({
         snapshot: withMxKeyboard({ backlightAvailable: true }),
         tab: "accessories",
         accessory: "mxKeyboard",
@@ -251,105 +239,135 @@ describe("SettingsView", () => {
     });
   });
 
-  describe("toggles call their action", () => {
-    it("updates a preference with the new value", () => {
-      const { actions, snapshot } = renderSettings({ tab: "general" });
+  describe("a control sends its change to the backend", () => {
+    it("updates a preference, and shows the state the backend answers with", async () => {
+      const { backend, snapshot } = await renderSettings({ tab: "general" });
+      expect(switchFor("Accessories cards")).toHaveAttribute("aria-checked", "true");
       fireEvent.click(switchFor("Accessories cards"));
-      expect(actions.onUpdatePreferences).toHaveBeenCalledTimes(1);
-      expect(actions.onUpdatePreferences).toHaveBeenCalledWith({
-        ...snapshot.preferences,
-        showAccessoriesCard: false,
-      });
+      expect(backend.actions).toEqual([
+        { type: "updatePreferences", ...snapshot.preferences, showAccessoriesCard: false },
+      ]);
+      await waitFor(() => expect(switchFor("Accessories cards")).toHaveAttribute("aria-checked", "false"));
     });
 
-    it("turns on Launch at login", () => {
-      const { actions, snapshot } = renderSettings({ snapshot: withCaps(ALL_CAPABILITIES) });
+    it("turns on Launch at login", async () => {
+      const { backend, snapshot } = await renderSettings({ snapshot: withCaps(ALL_CAPABILITIES) });
       fireEvent.click(switchFor("Launch at login"));
-      expect(actions.onUpdatePreferences).toHaveBeenCalledWith({
-        ...snapshot.preferences,
-        launchAtLogin: true,
-      });
+      expect(backend.actions).toEqual([
+        { type: "updatePreferences", ...snapshot.preferences, launchAtLogin: true },
+      ]);
     });
 
-    it("turns on a keep-awake rule", () => {
-      const { actions, snapshot } = renderSettings({ snapshot: withCaps(ALL_CAPABILITIES) });
+    it("turns on a keep-awake rule", async () => {
+      const { backend, snapshot } = await renderSettings({ snapshot: withCaps(ALL_CAPABILITIES) });
       fireEvent.click(switchFor("Keep awake while on power adapter"));
-      expect(actions.onUpdatePreferences).toHaveBeenCalledWith({
-        ...snapshot.preferences,
-        caffeineOnPowerAdapter: true,
-      });
+      expect(backend.actions).toEqual([
+        { type: "updatePreferences", ...snapshot.preferences, caffeineOnPowerAdapter: true },
+      ]);
     });
 
-    it("turns on Caffeine indefinitely", () => {
-      const { actions } = renderSettings();
+    it("turns on Caffeine indefinitely", async () => {
+      const { backend } = await renderSettings();
       fireEvent.click(switchFor("Keep awake"));
-      expect(actions.onSetCaffeine).toHaveBeenCalledWith(true, null);
+      expect(backend.actions).toEqual([{ type: "setCaffeine", active: true, durationSeconds: null }]);
+      await waitFor(() => expect(switchFor("Keep awake")).toHaveAttribute("aria-checked", "true"));
     });
 
-    it("sets the Game Mode policy", () => {
-      const { actions } = renderSettings();
+    it("sets the Game Mode policy", async () => {
+      const { backend } = await renderSettings();
       fireEvent.click(screen.getByRole("button", { name: "Force On" }));
-      expect(actions.onSetGameMode).toHaveBeenCalledWith("forcedOn");
+      expect(backend.actions).toEqual([{ type: "setGameMode", policy: "forcedOn" }]);
+      expect(await screen.findByText("Forced On")).toBeInTheDocument();
     });
 
-    it("turns off input source switching", () => {
-      const { actions, snapshot } = renderSettings({ tab: "displays" });
+    it("turns off input source switching", async () => {
+      const { backend, snapshot } = await renderSettings({ tab: "displays" });
       fireEvent.click(switchFor("Input source switching"));
-      expect(actions.onUpdatePreferences).toHaveBeenCalledWith({
-        ...snapshot.preferences,
-        showInputSwitching: false,
-      });
+      expect(backend.actions).toEqual([
+        { type: "updatePreferences", ...snapshot.preferences, showInputSwitching: false },
+      ]);
     });
 
-    it("turns off low battery notifications", () => {
-      const { actions, snapshot } = renderSettings({
+    it("turns off low battery notifications", async () => {
+      const { backend, snapshot } = await renderSettings({
         snapshot: withCaps(ALL_CAPABILITIES),
         tab: "accessories",
         accessory: "mxMaster",
       });
       fireEvent.click(switchFor("Low battery notification"));
-      expect(actions.onUpdatePreferences).toHaveBeenCalledWith({
-        ...snapshot.preferences,
-        lowBatteryAlertEnabled: false,
-      });
+      expect(backend.actions).toEqual([
+        { type: "updatePreferences", ...snapshot.preferences, lowBatteryAlertEnabled: false },
+      ]);
     });
 
-    it("turns off MX Master SmartShift, keeping the wheel mode and threshold", () => {
-      const { actions } = renderSettings({ tab: "accessories", accessory: "mxMaster" });
+    it("turns off MX Master SmartShift, keeping the wheel mode and threshold", async () => {
+      const { backend } = await renderSettings({ tab: "accessories", accessory: "mxMaster" });
       fireEvent.click(switchFor("SmartShift"));
-      expect(actions.onMxMasterSmartShift).toHaveBeenCalledWith("ratchet", false, 12);
+      expect(backend.actions).toEqual([
+        { type: "setMxMasterSmartShift", wheelMode: "ratchet", smartShiftEnabled: false, threshold: 12 },
+      ]);
     });
 
-    it("turns off the MX keyboard backlight, keeping its other settings", () => {
-      const { actions } = renderSettings({ tab: "accessories", accessory: "mxKeyboard" });
+    it("turns off the MX keyboard backlight, keeping its other settings", async () => {
+      const { backend } = await renderSettings({ tab: "accessories", accessory: "mxKeyboard" });
       fireEvent.click(switchFor("Backlight"));
-      expect(actions.onMxKeyboardBacklight).toHaveBeenCalledWith({
-        enabled: false,
-        autoBrightness: false,
-        batterySaving: true,
-        level: 4,
-        durationSeconds: 60,
-        effect: "staticLight",
-      });
+      expect(backend.actions).toEqual([
+        {
+          type: "setMxKeyboardBacklight",
+          enabled: false,
+          autoBrightness: false,
+          batterySaving: true,
+          level: 4,
+          durationSeconds: 60,
+          effect: "staticLight",
+        },
+      ]);
     });
 
-    it("turns on standard function keys", () => {
-      const { actions } = renderSettings({ tab: "accessories", accessory: "mxKeyboard" });
+    it("turns on standard function keys", async () => {
+      const { backend } = await renderSettings({ tab: "accessories", accessory: "mxKeyboard" });
       fireEvent.click(switchFor("Use F1–F12 as standard function keys"));
-      expect(actions.onMxKeyboardFnInversion).toHaveBeenCalledWith(true);
+      expect(backend.actions).toEqual([{ type: "setMxKeyboardFnInversion", standardFn: true }]);
     });
 
-    it("turns off Keychron motion sync, keeping its other settings", () => {
-      const { actions } = renderSettings({ tab: "accessories", accessory: "keychronM3Mini" });
+    it("turns off Keychron motion sync, keeping its other settings", async () => {
+      const { backend } = await renderSettings({ tab: "accessories", accessory: "keychronM3Mini" });
       fireEvent.click(switchFor("Motion sync"));
-      expect(actions.onKeychronUpdate).toHaveBeenCalledWith({
-        activeStage: 1,
-        dpi: 1600,
-        reportRateHz: 1000,
-        liftOffMm: 1,
-        motionSync: false,
-        angleSnapping: false,
-      });
+      expect(backend.actions).toEqual([
+        {
+          type: "setKeychronSettings",
+          activeStage: 1,
+          dpi: 1600,
+          reportRateHz: 1000,
+          liftOffMm: 1,
+          motionSync: false,
+          angleSnapping: false,
+        },
+      ]);
+    });
+
+    it("rescans devices from the Accessories tab", async () => {
+      const { backend } = await renderSettings({ tab: "accessories" });
+      fireEvent.click(screen.getByTitle("Rescan HID & USB devices"));
+      expect(backend.actions).toEqual([{ type: "refresh" }]);
+    });
+  });
+
+  describe("a change the backend refuses", () => {
+    it("is logged once, leaves the setting as it was and the window usable", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { backend } = await renderSettings();
+      backend.failNext = "gamemoded is not running";
+
+      fireEvent.click(screen.getByRole("button", { name: "Force On" }));
+      await waitFor(() => expect(logged).toHaveBeenCalledTimes(1));
+      expect(String(logged.mock.calls[0][1])).toContain("gamemoded is not running");
+      expect(screen.queryByText("Forced On")).not.toBeInTheDocument();
+
+      // The next change goes through.
+      fireEvent.click(switchFor("Keep awake"));
+      await waitFor(() => expect(switchFor("Keep awake")).toHaveAttribute("aria-checked", "true"));
+      expect(logged).toHaveBeenCalledTimes(1);
     });
   });
 });

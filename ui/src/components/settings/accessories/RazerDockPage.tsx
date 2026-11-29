@@ -1,11 +1,16 @@
-import type { BreathingStyle, RazerMode, WaveDirection } from "../../../types";
+import { aeronApi } from "../../../api";
+import { useRun } from "../../../snapshotStore";
+import type { BreathingStyle, RazerLighting, RazerMode, WaveDirection } from "../../../types";
 import { DockPortsView } from "../../DockPortsView";
 import { ChromaGlowBar, ColorPickerRow, LabeledRow, LevelSliderRow, MacSegmented, MacSelect, SettingsSection } from "../../SettingsPrimitives";
 import { DEFAULT_RAZER_LIGHTING, RAZER_MODE_LABELS, rgbToHex, hexToRgb } from "../format";
 import type { SettingsPageProps } from "../pageProps";
 
 /** Razer dock: ports, Chroma lighting and details. */
-export function RazerDockPage({ acc, onRazerDockLighting }: SettingsPageProps) {
+export function RazerDockPage({ acc }: SettingsPageProps) {
+  const run = useRun();
+  const setLighting = (brightness: number | null, lighting: RazerLighting | null) =>
+    run(aeronApi.setRazerDockLighting(brightness, lighting));
   const razerLighting = acc.razerDock.lighting ?? DEFAULT_RAZER_LIGHTING;
   const razerBrightnessPct = Math.round(((acc.razerDock.brightness ?? 255) / 255) * 100);
 
@@ -38,7 +43,7 @@ export function RazerDockPage({ acc, onRazerDockLighting }: SettingsPageProps) {
               label: RAZER_MODE_LABELS[m],
             }))}
             onChange={(mode) =>
-              onRazerDockLighting(null, { ...razerLighting, mode })
+              setLighting(null, { ...razerLighting, mode })
             }
           />
         </LabeledRow>
@@ -52,7 +57,7 @@ export function RazerDockPage({ acc, onRazerDockLighting }: SettingsPageProps) {
               razerLighting.primary.blue
             )}
             onChange={(hex) =>
-              onRazerDockLighting(null, {
+              setLighting(null, {
                 ...razerLighting,
                 primary: hexToRgb(hex),
               })
@@ -71,7 +76,7 @@ export function RazerDockPage({ acc, onRazerDockLighting }: SettingsPageProps) {
                   { value: "random", label: "Random" },
                 ]}
                 onChange={(breathing) =>
-                  onRazerDockLighting(null, { ...razerLighting, breathing })
+                  setLighting(null, { ...razerLighting, breathing })
                 }
               />
             </LabeledRow>
@@ -84,7 +89,7 @@ export function RazerDockPage({ acc, onRazerDockLighting }: SettingsPageProps) {
                   razerLighting.primary.blue
                 )}
                 onChange={(hex) =>
-                  onRazerDockLighting(null, {
+                  setLighting(null, {
                     ...razerLighting,
                     primary: hexToRgb(hex),
                   })
@@ -100,7 +105,7 @@ export function RazerDockPage({ acc, onRazerDockLighting }: SettingsPageProps) {
                   razerLighting.secondary.blue
                 )}
                 onChange={(hex) =>
-                  onRazerDockLighting(null, {
+                  setLighting(null, {
                     ...razerLighting,
                     secondary: hexToRgb(hex),
                   })
@@ -119,7 +124,7 @@ export function RazerDockPage({ acc, onRazerDockLighting }: SettingsPageProps) {
                 { value: "rightToLeft", label: "Right → Left" },
               ]}
               onChange={(waveDirection) =>
-                onRazerDockLighting(null, { ...razerLighting, waveDirection })
+                setLighting(null, { ...razerLighting, waveDirection })
               }
             />
           </LabeledRow>
@@ -135,7 +140,7 @@ export function RazerDockPage({ acc, onRazerDockLighting }: SettingsPageProps) {
             lowestLabel="Off"
             format={(v) => `${Math.round(v)}%`}
             onChange={(pct) =>
-              onRazerDockLighting(Math.round((pct / 100) * 255), null)
+              setLighting(Math.round((pct / 100) * 255), null)
             }
           />
         )}

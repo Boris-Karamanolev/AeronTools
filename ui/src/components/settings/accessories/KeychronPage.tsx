@@ -1,25 +1,30 @@
+import { aeronApi } from "../../../api";
+import { useRun } from "../../../snapshotStore";
 import { DPIControlRow, LabeledRow, MacSegmented, MacSelect, MacToggle, SettingsSection } from "../../SettingsPrimitives";
 import { GAMING_MOUSE_DPI_PRESETS, formatRateHz } from "../format";
-import type { SettingsActions, SettingsPageProps } from "../pageProps";
+import type { SettingsPageProps } from "../pageProps";
 
-type KeychronSettings = Parameters<SettingsActions["onKeychronUpdate"]>[0];
+type KeychronSettings = Parameters<typeof aeronApi.setKeychronSettings>[0];
 
 /** Keychron M3 Mini 4K: DPI stages, report rate and sensor. */
-export function KeychronPage({ acc, onKeychronUpdate }: SettingsPageProps) {
+export function KeychronPage({ acc }: SettingsPageProps) {
+  const run = useRun();
   const mouse = acc.keychronM3Mini;
   const activeDpi = mouse.stageDpis[mouse.activeStage] ?? 1600;
 
   // The mouse takes all of its settings in one write, so every change sends the full set.
   const update = (patch: Partial<KeychronSettings>) =>
-    onKeychronUpdate({
-      activeStage: mouse.activeStage,
-      dpi: activeDpi,
-      reportRateHz: mouse.reportRateHz,
-      liftOffMm: mouse.liftOffMm,
-      motionSync: mouse.motionSync,
-      angleSnapping: mouse.angleSnapping,
-      ...patch,
-    });
+    void run(
+      aeronApi.setKeychronSettings({
+        activeStage: mouse.activeStage,
+        dpi: activeDpi,
+        reportRateHz: mouse.reportRateHz,
+        liftOffMm: mouse.liftOffMm,
+        motionSync: mouse.motionSync,
+        angleSnapping: mouse.angleSnapping,
+        ...patch,
+      })
+    );
 
   return (
     <>
