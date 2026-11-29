@@ -255,6 +255,40 @@ describe("MacSlider", () => {
     expect(onChange).toHaveBeenCalledTimes(3);
   });
 
+  it("sends a click's value once, not again on release", async () => {
+    const onChange = vi.fn();
+    render(<MacSlider value={0.5} ariaLabel="level" onChange={onChange} />);
+    const pointer = onTrack(screen.getByRole("slider", { name: "level" }));
+
+    await advance(100);
+    pointer.down(70);
+    pointer.up(70);
+    await advance(100);
+    expect(onChange.mock.calls).toEqual([[0.7]]);
+  });
+
+  it("doesn't resend the value a drag ended on", async () => {
+    const onChange = vi.fn();
+    render(<MacSlider value={0.5} ariaLabel="level" onChange={onChange} />);
+    const pointer = onTrack(screen.getByRole("slider", { name: "level" }));
+
+    await advance(100);
+    pointer.down(10);
+    await advance(30);
+    pointer.move(80);
+    expect(onChange.mock.calls).toEqual([[0.1], [0.8]]);
+    pointer.up(80);
+    await advance(100);
+    expect(onChange.mock.calls).toEqual([[0.1], [0.8]]);
+  });
+
+  it("sends nothing for a key press at the end of the track", async () => {
+    const onChange = vi.fn();
+    render(<MacSlider value={1} ariaLabel="level" onChange={onChange} />);
+    press(screen.getByRole("slider", { name: "level" }));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it("takes up a new value from outside when the user isn't editing", async () => {
     const view = render(<MacSlider value={0.5} ariaLabel="level" onChange={() => {}} />);
     view.rerender(<MacSlider value={0.2} ariaLabel="level" onChange={() => {}} />);
