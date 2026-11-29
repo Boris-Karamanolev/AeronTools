@@ -16,6 +16,7 @@ dependencies = [
  "aeron-protocols",
  "axum",
  "serde",
+ "serde_json",
  "tokio",
  "tower-http",
  "tracing",

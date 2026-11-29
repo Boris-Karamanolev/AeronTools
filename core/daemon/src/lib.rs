@@ -1,120 +1,43 @@
 //! Local HTTP JSON API for AeronTools (used by SteamOS Decky Loader plugin, CLI scripts,
 //! and optional browser dashboard). Always binds to loopback `127.0.0.1`.
 
+mod action;
+
 use std::net::SocketAddr;
 
 use aeron_platform::AeronCore;
-use aeron_protocols::hidpp::MxWheelMode;
-use aeron_protocols::logitech_g::TriggerSettings;
-use aeron_protocols::logitech_keyboard::{BacklightEffect, RgbLighting};
-use aeron_protocols::models::{AppPreferences, AppSnapshot, GameModePolicy};
-use aeron_protocols::razer_chroma::RazerLighting;
+use aeron_protocols::models::AppSnapshot;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde_json::Value;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tracing::info;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LevelPayload {
-    level: f32,
-}
+pub use action::{apply, Action};
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct MutePayload {
-    muted: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct InputPayload {
-    code: u8,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CaffeinePayload {
-    active: bool,
-    duration_seconds: Option<u64>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GameModePayload {
-    policy: GameModePolicy,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DpiPayload {
-    dpi: u16,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SmartShiftPayload {
-    wheel_mode: MxWheelMode,
-    smart_shift_enabled: bool,
-    threshold: u8,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ReportRatePayload {
-    hz: u16,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct MxKeyboardPayload {
-    enabled: bool,
-    auto_brightness: bool,
-    #[serde(default)]
-    battery_saving: bool,
-    level: u8,
-    #[serde(default = "default_duration")]
-    duration_seconds: u16,
-    effect: BacklightEffect,
-}
-
-fn default_duration() -> u16 {
-    60
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct FnInversionPayload {
-    standard_fn: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GKeyboardPayload {
-    brightness: u16,
-    lighting: RgbLighting,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct KeychronPayload {
-    active_stage: u8,
-    dpi: u16,
-    report_rate_hz: u16,
-    lift_off_mm: u8,
-    motion_sync: bool,
-    angle_snapping: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RazerDockPayload {
-    brightness: Option<u8>,
-    lighting: Option<RazerLighting>,
-}
+/// The per-setting routes and the action each one's body decodes into. The Steam Deck panel
+/// posts to these; `/api/action` takes any action whole.
+const ROUTES: &[(&str, &str)] = &[
+    ("/api/displays/:id/brightness", "setDisplayBrightness"),
+    ("/api/displays/:id/volume", "setDisplayVolume"),
+    ("/api/displays/:id/mute", "setDisplayMuted"),
+    ("/api/displays/:id/input", "setDisplayInput"),
+    ("/api/caffeine", "setCaffeine"),
+    ("/api/game-mode", "setGameMode"),
+    ("/api/preferences", "updatePreferences"),
+    ("/api/accessories/mx-master/dpi", "setMxMasterDpi"),
+    ("/api/accessories/mx-master/smart-shift", "setMxMasterSmartShift"),
+    ("/api/accessories/logitech-g/dpi", "setLogitechGDpi"),
+    ("/api/accessories/logitech-g/report-rate", "setLogitechGReportRate"),
+    ("/api/accessories/logitech-g/triggers", "setLogitechGTriggers"),
+    ("/api/accessories/mx-keyboard/backlight", "setMxKeyboardBacklight"),
+    ("/api/accessories/mx-keyboard/fn-inversion", "setMxKeyboardFnInversion"),
+    ("/api/accessories/g-keyboard/lighting", "setGKeyboardLighting"),
+    ("/api/accessories/keychron", "setKeychronSettings"),
+    ("/api/accessories/razer-dock", "setRazerDockLighting"),
+];
 
 pub fn build_router(core: AeronCore) -> Router {
     // Loopback only, but a page on another site can still call 127.0.0.1 unless
@@ -138,47 +61,34 @@ pub fn build_router(core: AeronCore) -> Router {
         .allow_methods(Any)
         .allow_headers(Any);
 
-    Router::new()
+    routes().layer(cors).with_state(core)
+}
+
+fn routes() -> Router<AeronCore> {
+    let mut router = Router::new()
         .route("/api/health", get(|| async { "ok" }))
         .route("/api/state", get(get_state))
-        .route("/api/refresh", post(refresh_all))
-        .route("/api/displays/:id/brightness", post(set_brightness))
-        .route("/api/displays/:id/volume", post(set_volume))
-        .route("/api/displays/:id/mute", post(set_mute))
-        .route("/api/displays/:id/input", post(set_input))
-        .route("/api/caffeine", post(set_caffeine))
-        .route("/api/game-mode", post(set_game_mode))
-        .route("/api/preferences", post(update_preferences))
-        .route("/api/accessories/mx-master/dpi", post(set_mx_master_dpi))
+        // Takes no body, so a caller may post it bare.
+        .route("/api/refresh", post(|State(core): State<AeronCore>| run(core, Ok(Action::Refresh))))
         .route(
-            "/api/accessories/mx-master/smart-shift",
-            post(set_mx_master_smart_shift),
-        )
-        .route("/api/accessories/logitech-g/dpi", post(set_logitech_g_dpi))
-        .route(
-            "/api/accessories/logitech-g/report-rate",
-            post(set_logitech_g_report_rate),
-        )
-        .route(
-            "/api/accessories/logitech-g/triggers",
-            post(set_logitech_g_triggers),
-        )
-        .route(
-            "/api/accessories/mx-keyboard/backlight",
-            post(set_mx_keyboard_backlight),
-        )
-        .route(
-            "/api/accessories/mx-keyboard/fn-inversion",
-            post(set_mx_keyboard_fn_inversion),
-        )
-        .route(
-            "/api/accessories/g-keyboard/lighting",
-            post(set_g_keyboard_lighting),
-        )
-        .route("/api/accessories/keychron", post(set_keychron))
-        .route("/api/accessories/razer-dock", post(set_razer_dock))
-        .layer(cors)
-        .with_state(core)
+            "/api/action",
+            post(|State(core): State<AeronCore>, Json(body): Json<Value>| {
+                run(core, serde_json::from_value(body).map_err(|err| err.to_string()))
+            }),
+        );
+    for &(path, kind) in ROUTES {
+        let handler = if path.contains("/:id/") {
+            post(move |State(core): State<AeronCore>, Path(id): Path<String>, Json(body): Json<Value>| {
+                run(core, Action::from_route(kind, Some(id), body))
+            })
+        } else {
+            post(move |State(core): State<AeronCore>, Json(body): Json<Value>| {
+                run(core, Action::from_route(kind, None, body))
+            })
+        };
+        router = router.route(path, handler);
+    }
+    router
 }
 
 pub async fn serve(core: AeronCore, port: u16) -> Result<(), std::io::Error> {
@@ -188,181 +98,134 @@ pub async fn serve(core: AeronCore, port: u16) -> Result<(), std::io::Error> {
     axum::serve(listener, build_router(core)).await
 }
 
-/// Device I/O blocks (HID reads with timeouts, DDC). Keep it off the async workers.
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    tokio::task::spawn_blocking(work)
+type Reply = Result<Json<AppSnapshot>, (StatusCode, String)>;
+
+/// Applies a decoded action on a blocking thread and answers with the state after it. A body
+/// that doesn't decode is the caller's error (422); a change the OS refuses is ours (500).
+async fn run(core: AeronCore, action: Result<Action, String>) -> Reply {
+    let action = action.map_err(|err| (StatusCode::UNPROCESSABLE_ENTITY, err))?;
+    tokio::task::spawn_blocking(move || apply(&core, action))
         .await
         .expect("aeron-daemon blocking task panicked")
-}
-
-/// Makes a change and answers with the state after it.
-async fn change<T>(core: AeronCore, work: impl FnOnce(&AeronCore) -> T + Send + 'static) -> Json<AppSnapshot> {
-    Json(blocking(move || {
-        work(&core);
-        core.snapshot()
-    })
-    .await)
-}
-
-/// Like `change`, for a change the OS can refuse.
-async fn try_change<T>(
-    core: AeronCore,
-    work: impl FnOnce(&AeronCore) -> Result<T, String> + Send + 'static,
-) -> Result<Json<AppSnapshot>, (StatusCode, String)> {
-    blocking(move || work(&core).map(|_| core.snapshot()))
-        .await
         .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+        .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err))
 }
 
 async fn get_state(State(core): State<AeronCore>) -> Json<AppSnapshot> {
     Json(core.snapshot())
 }
 
-async fn refresh_all(State(core): State<AeronCore>) -> Json<AppSnapshot> {
-    // Waits for the hardware watcher's scan.
-    change(core, |core| core.refresh_all()).await
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aeron_protocols::models::{AppPreferences, GameModePolicy};
+    use serde_json::json;
 
-async fn set_brightness(
-    State(core): State<AeronCore>,
-    Path(id): Path<String>,
-    Json(body): Json<LevelPayload>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| core.set_display_brightness(&id, body.level)).await
-}
+    /// A body each per-setting route accepts, as the Steam Deck panel and the desktop app send it.
+    fn sample_body(kind: &str) -> Value {
+        match kind {
+            "setDisplayBrightness" | "setDisplayVolume" => json!({ "level": 0.4 }),
+            "setDisplayMuted" => json!({ "muted": true }),
+            "setDisplayInput" => json!({ "code": 17 }),
+            "setCaffeine" => json!({ "active": true, "durationSeconds": null }),
+            "setGameMode" => json!({ "policy": "forcedOn" }),
+            "updatePreferences" => serde_json::to_value(AppPreferences::default()).unwrap(),
+            "setMxMasterDpi" | "setLogitechGDpi" => json!({ "dpi": 1600 }),
+            "setMxMasterSmartShift" => {
+                json!({ "wheelMode": "ratchet", "smartShiftEnabled": true, "threshold": 12 })
+            }
+            "setLogitechGReportRate" => json!({ "hz": 1000 }),
+            "setLogitechGTriggers" => json!({ "actuation": 5, "rapidTrigger": 0, "haptics": 2 }),
+            "setMxKeyboardBacklight" => {
+                json!({ "enabled": true, "autoBrightness": false, "level": 4, "effect": "staticLight" })
+            }
+            "setMxKeyboardFnInversion" => json!({ "standardFn": true }),
+            "setGKeyboardLighting" => json!({
+                "brightness": 80,
+                "lighting": { "effect": "fixed", "color": { "red": 1, "green": 2, "blue": 3 }, "speed": 5 },
+            }),
+            "setKeychronSettings" => json!({
+                "activeStage": 1, "dpi": 1600, "reportRateHz": 1000, "liftOffMm": 1,
+                "motionSync": true, "angleSnapping": false,
+            }),
+            "setRazerDockLighting" => json!({ "brightness": 128 }),
+            other => panic!("no sample body for {other}"),
+        }
+    }
 
-async fn set_volume(
-    State(core): State<AeronCore>,
-    Path(id): Path<String>,
-    Json(body): Json<LevelPayload>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| core.set_display_volume(&id, body.level)).await
-}
+    #[test]
+    fn the_routes_register_without_a_conflict() {
+        // axum panics here on a bad or repeated path.
+        let _ = routes();
+    }
 
-async fn set_mute(
-    State(core): State<AeronCore>,
-    Path(id): Path<String>,
-    Json(body): Json<MutePayload>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| core.set_display_muted(&id, body.muted)).await
-}
+    #[test]
+    fn every_route_decodes_its_body() {
+        for &(path, kind) in ROUTES {
+            let id = path.contains("/:id/").then(|| "display-1".to_string());
+            if let Err(err) = Action::from_route(kind, id, sample_body(kind)) {
+                panic!("{path} ({kind}): {err}");
+            }
+        }
+    }
 
-async fn set_input(
-    State(core): State<AeronCore>,
-    Path(id): Path<String>,
-    Json(body): Json<InputPayload>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| core.set_display_input(&id, body.code)).await
-}
+    #[test]
+    fn a_display_route_takes_the_display_from_its_path() {
+        let action = Action::from_route("setDisplayInput", Some("dell/1".into()), json!({ "code": 15 }));
+        assert!(matches!(
+            action,
+            Ok(Action::SetDisplayInput { display_id, code: 15 }) if display_id == "dell/1"
+        ));
+    }
 
-async fn set_caffeine(
-    State(core): State<AeronCore>,
-    Json(body): Json<CaffeinePayload>,
-) -> Result<Json<AppSnapshot>, (StatusCode, String)> {
-    try_change(core, move |core| core.set_keep_awake(body.active, body.duration_seconds)).await
-}
+    #[test]
+    fn the_keyboard_backlight_fills_in_fields_an_older_panel_leaves_out() {
+        let action = Action::from_route("setMxKeyboardBacklight", None, sample_body("setMxKeyboardBacklight"));
+        assert!(matches!(
+            action,
+            Ok(Action::SetMxKeyboardBacklight { battery_saving: false, duration_seconds: 60, level: 4, .. })
+        ));
+    }
 
-async fn set_game_mode(
-    State(core): State<AeronCore>,
-    Json(body): Json<GameModePayload>,
-) -> Result<Json<AppSnapshot>, (StatusCode, String)> {
-    try_change(core, move |core| core.set_game_mode(body.policy)).await
-}
+    #[test]
+    fn caffeine_and_dock_lighting_take_missing_fields_as_none() {
+        assert!(matches!(
+            Action::from_route("setCaffeine", None, json!({ "active": false })),
+            Ok(Action::SetCaffeine { active: false, duration_seconds: None })
+        ));
+        assert!(matches!(
+            Action::from_route("setRazerDockLighting", None, json!({ "brightness": 128 })),
+            Ok(Action::SetRazerDockLighting { brightness: Some(128), lighting: None })
+        ));
+    }
 
-async fn update_preferences(
-    State(core): State<AeronCore>,
-    Json(prefs): Json<AppPreferences>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| core.update_preferences(prefs)).await
-}
+    #[test]
+    fn preferences_keep_every_field_through_an_action() {
+        let prefs = AppPreferences { launch_at_login: true, low_battery_threshold: 25, ..Default::default() };
+        let action = Action::from_route("updatePreferences", None, serde_json::to_value(&prefs).unwrap());
+        assert!(matches!(action, Ok(Action::UpdatePreferences(decoded)) if decoded == prefs));
+    }
 
-async fn set_mx_master_dpi(
-    State(core): State<AeronCore>,
-    Json(body): Json<DpiPayload>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| core.set_mx_master_dpi(body.dpi)).await
-}
+    #[test]
+    fn a_whole_action_decodes_as_the_desktop_app_sends_it() {
+        let decode = |value: Value| serde_json::from_value::<Action>(value);
+        assert!(matches!(decode(json!({ "type": "refresh" })), Ok(Action::Refresh)));
+        assert!(matches!(decode(json!({ "type": "toggleCaffeine" })), Ok(Action::ToggleCaffeine)));
+        assert!(matches!(decode(json!({ "type": "toggleGameModeForced" })), Ok(Action::ToggleGameModeForced)));
+        assert!(matches!(
+            decode(json!({ "type": "setDisplayBrightness", "displayId": "d", "level": 1 })),
+            Ok(Action::SetDisplayBrightness { level, .. }) if level == 1.0
+        ));
+        assert!(matches!(
+            decode(json!({ "type": "setGameMode", "policy": "automatic" })),
+            Ok(Action::SetGameMode { policy: GameModePolicy::Automatic })
+        ));
+    }
 
-async fn set_mx_master_smart_shift(
-    State(core): State<AeronCore>,
-    Json(body): Json<SmartShiftPayload>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| core.set_mx_master_smart_shift(body.wheel_mode, body.smart_shift_enabled, body.threshold)).await
-}
-
-async fn set_logitech_g_dpi(
-    State(core): State<AeronCore>,
-    Json(body): Json<DpiPayload>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| core.set_logitech_g_dpi(body.dpi)).await
-}
-
-async fn set_logitech_g_report_rate(
-    State(core): State<AeronCore>,
-    Json(body): Json<ReportRatePayload>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| core.set_logitech_g_report_rate(body.hz)).await
-}
-
-async fn set_logitech_g_triggers(
-    State(core): State<AeronCore>,
-    Json(body): Json<TriggerSettings>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| core.set_logitech_g_triggers(body)).await
-}
-
-async fn set_mx_keyboard_backlight(
-    State(core): State<AeronCore>,
-    Json(body): Json<MxKeyboardPayload>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| {
-        core.set_mx_keyboard_backlight(
-            body.enabled,
-            body.auto_brightness,
-            body.battery_saving,
-            body.level,
-            body.duration_seconds,
-            body.effect,
-        );
-    })
-    .await
-}
-
-async fn set_mx_keyboard_fn_inversion(
-    State(core): State<AeronCore>,
-    Json(body): Json<FnInversionPayload>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| core.set_mx_keyboard_fn_inversion(body.standard_fn)).await
-}
-
-async fn set_g_keyboard_lighting(
-    State(core): State<AeronCore>,
-    Json(body): Json<GKeyboardPayload>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| core.set_g_keyboard_lighting(body.brightness, body.lighting)).await
-}
-
-async fn set_keychron(
-    State(core): State<AeronCore>,
-    Json(body): Json<KeychronPayload>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| {
-        core.set_keychron_settings(
-            body.active_stage,
-            body.dpi,
-            body.report_rate_hz,
-            body.lift_off_mm,
-            body.motion_sync,
-            body.angle_snapping,
-        );
-    })
-    .await
-}
-
-async fn set_razer_dock(
-    State(core): State<AeronCore>,
-    Json(body): Json<RazerDockPayload>,
-) -> Json<AppSnapshot> {
-    change(core, move |core| core.set_razer_dock_lighting(body.brightness, body.lighting)).await
+    #[test]
+    fn a_bad_body_is_an_error_not_a_panic() {
+        assert!(Action::from_route("setDisplayBrightness", Some("d".into()), json!({})).is_err());
+        assert!(Action::from_route("setDisplayBrightness", Some("d".into()), json!([1])).is_err());
+        assert!(serde_json::from_value::<Action>(json!({ "type": "noSuchAction" })).is_err());
+    }
 }
