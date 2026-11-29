@@ -121,7 +121,7 @@ export function HeaderBar({
         </span>
       </div>
 
-      {/* Right: Native macOS icon toolbar actions */}
+      {/* Right: icon actions */}
       <div className="flex items-center gap-[4px]">
         {/* Caffeine split action + timer menu */}
         <div
