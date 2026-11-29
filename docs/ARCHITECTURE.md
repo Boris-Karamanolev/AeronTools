@@ -44,7 +44,7 @@ Windows/Linux app and the Steam Deck panel alike.
   - audio switching, the keyboard backlight, gamma dimming, and Apple displays' native brightness.
 
   Its preferences, sensors, Game Mode, DDC, keep-awake, battery alerts, display decisions and built-in screen switching all come from the core.
-- **Windows/Linux app:** the UI, the tray, the global shortcuts, launch at login and showing notifications. Its 24 Tauri commands each call one `AeronCore` method and answer with the snapshot after it.
+- **Windows/Linux app:** the UI, the tray, the global shortcuts, launch at login and showing notifications. Every change goes through one `apply_action` command, the same `Action` enum the daemon serves at `/api/action` (`core/daemon/src/action.rs`), and answers with the snapshot after it.
 - **Steam Deck panel:** the UI. It talks to `aeron-daemon`, which wraps the same `AeronCore`.
 
 The Tauri app ships for Windows and Linux only. It still compiles on a Mac for development, but the
