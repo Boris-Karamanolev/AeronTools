@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { RazerMode, RgbEffect } from "../../../../ui/src/types";
 import {
   DEFAULT_RAZER_LIGHTING,
-  GAME_MODE_OPTIONS,
   RAZER_MODE_LABELS,
   RGB_EFFECT_LABELS,
   formatBatterySubtitle,
@@ -10,14 +9,6 @@ import {
 } from "../src/format";
 
 describe("labels", () => {
-  it("offers the three Game Mode policies in order", () => {
-    expect(GAME_MODE_OPTIONS).toEqual([
-      { data: "automatic", label: "Automatic" },
-      { data: "forcedOn", label: "Force On" },
-      { data: "forcedOff", label: "Off" },
-    ]);
-  });
-
   it("labels every RGB effect", () => {
     const effects: RgbEffect[] = ["off", "fixed", "breathing", "colorCycle", "colorWave"];
     expect(Object.keys(RGB_EFFECT_LABELS).sort()).toEqual([...effects].sort());

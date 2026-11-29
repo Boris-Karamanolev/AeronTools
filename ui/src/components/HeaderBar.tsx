@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Coffee, Gamepad2, Power, Settings } from "lucide-react";
+import { ChevronDown, Coffee, Power, Settings } from "lucide-react";
 import { aeronApi } from "../api";
 import { useRun } from "../snapshotStore";
-import type { CaffeineState, GameModeState } from "../types";
+import type { CaffeineState } from "../types";
 
 interface HeaderBarProps {
   caffeine: CaffeineState;
-  gameMode: GameModeState;
   hasExternalDisplays: boolean;
   onOpenSettings: () => void;
 }
@@ -87,12 +86,11 @@ function AeronToolsGlyph({ hasExternal }: { hasExternal: boolean }) {
 
 export function HeaderBar({
   caffeine,
-  gameMode,
   hasExternalDisplays,
   onOpenSettings,
 }: HeaderBarProps) {
   const run = useRun();
-  const [openMenu, setOpenMenu] = useState<"caffeine" | "gamemode" | null>(null);
+  const [openMenu, setOpenMenu] = useState<"caffeine" | null>(null);
   const containerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -105,15 +103,6 @@ export function HeaderBar({
     window.addEventListener("mousedown", onPointerDown);
     return () => window.removeEventListener("mousedown", onPointerDown);
   }, [openMenu]);
-
-  const gameModeStatusText =
-    gameMode.policy === "forcedOn"
-      ? "Forced On"
-      : gameMode.policy === "forcedOff"
-        ? "Forced Off"
-        : gameMode.isActive
-          ? "Active"
-          : "Automatic";
 
   return (
     <header
@@ -134,62 +123,6 @@ export function HeaderBar({
 
       {/* Right: Native macOS icon toolbar actions */}
       <div className="flex items-center gap-[4px]">
-        {/* Game Mode split action + menu */}
-        <div
-          className={`relative flex items-center rounded-[7px] transition-colors ${
-            gameMode.isActive ? "bg-[#30d158]/[0.16]" : "hover:bg-white/[0.07]"
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => void run(aeronApi.toggleGameModeForced())}
-            title={`Game Mode (${gameModeStatusText}) – click to toggle`}
-            className={`flex h-[26px] items-center rounded-l-[7px] pl-[7px] pr-[2px] transition-colors ${
-              gameMode.isActive ? "text-[#30d158]" : "text-white/62 hover:text-white/92"
-            }`}
-          >
-            <Gamepad2 className="h-[14.5px] w-[14.5px]" strokeWidth={2} />
-          </button>
-          <button
-            type="button"
-            onClick={() => setOpenMenu((m) => (m === "gamemode" ? null : "gamemode"))}
-            title="Game Mode options"
-            className={`flex h-[26px] items-center rounded-r-[7px] pl-[1px] pr-[6px] transition-colors ${
-              gameMode.isActive ? "text-[#30d158]/80" : "text-white/42 hover:text-white/80"
-            }`}
-          >
-            <ChevronDown className="h-[9.5px] w-[9.5px]" />
-          </button>
-
-          {openMenu === "gamemode" && (
-            <div className="aeron-menu absolute right-0 top-[31px] z-40 w-[184px] p-[5px] text-[12px]">
-              <div className="px-2.5 py-1 text-[10px] font-semibold text-white/45">
-                Game Mode ({gameModeStatusText})
-              </div>
-              {(
-                [
-                  ["forcedOn", "Force Game Mode On"],
-                  ["automatic", "Automatic"],
-                  ["forcedOff", "Force Off"],
-                ] as const
-              ).map(([policy, label]) => (
-                <button
-                  key={policy}
-                  type="button"
-                  onClick={() => {
-                    void run(aeronApi.setGameModePolicy(policy));
-                    setOpenMenu(null);
-                  }}
-                  className="flex w-full items-center justify-between rounded-[6px] px-2.5 py-[5.5px] text-left text-white/90 hover:bg-[#0a84ff] hover:text-white"
-                >
-                  <span>{label}</span>
-                  {gameMode.policy === policy && <Check className="h-3 w-3" />}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
         {/* Caffeine split action + timer menu */}
         <div
           className={`relative flex items-center rounded-[7px] transition-colors ${

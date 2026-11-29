@@ -13,6 +13,7 @@ export const ALL_CAPABILITIES: PlatformCapabilities = {
   supportsMediaKeysFollowPointer: true,
   supportsCaffeineRules: true,
   supportsBatteryAlerts: true,
+  supportsGameMode: true,
 };
 
 const razerPorts: DockLayout = {
@@ -248,7 +249,8 @@ export function makeSnapshot(overrides: Partial<AppSnapshot> = {}): AppSnapshot 
       fans: [{ index: 0, name: "CPU Fan", rpm: 2400, maxRpm: 5200 }],
     },
     caffeine: { isActive: false, endsAtMs: null, isAutomatic: false, isManual: false },
-    gameMode: { supported: true, isActive: false, policy: "automatic", backendName: "gamemoded" },
+    // What the engine reports off the Mac.
+    gameMode: { supported: false, isActive: false, policy: "automatic", backendName: "" },
     preferences: {
       showAccessoriesCard: true,
       showWattageMeter: true,
@@ -277,6 +279,7 @@ export function makeSnapshot(overrides: Partial<AppSnapshot> = {}): AppSnapshot 
       supportsMediaKeysFollowPointer: false,
       supportsCaffeineRules: false,
       supportsBatteryAlerts: false,
+      supportsGameMode: false,
     },
   };
   return { ...base, ...overrides };

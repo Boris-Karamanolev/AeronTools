@@ -1,10 +1,12 @@
 import { aeronApi } from "../../api";
 import { useRun } from "../../snapshotStore";
-import type { GameModePolicy } from "../../types";
-import { LabeledRow, MacSegmented, MacToggle, SettingsSection, StatusDot } from "../SettingsPrimitives";
+import { LabeledRow, MacToggle, SettingsSection } from "../SettingsPrimitives";
 import type { SettingsPageProps } from "./pageProps";
 
-/** General settings: app, cards, Game Mode, keep-awake, shortcuts and the local API. */
+/** Shortcuts an older preferences file can still list, which the app no longer binds. */
+const RETIRED_HOTKEYS = ["toggleBuiltinScreen", "toggleGameMode"];
+
+/** General settings: app, cards, keep-awake, shortcuts and the local API. */
 export function GeneralTab({ snapshot, prefs, caps, setPref }: SettingsPageProps) {
   const run = useRun();
   return (
@@ -55,37 +57,6 @@ export function GeneralTab({ snapshot, prefs, caps, setPref }: SettingsPageProps
       </SettingsSection>
 
       <SettingsSection
-        title="Game Mode"
-        footer={`Backend: ${snapshot.gameMode.backendName}. Automatic enables Game Mode when a fullscreen game runs; Force On prioritizes CPU/GPU scheduling immediately.`}
-      >
-        <LabeledRow title="Status">
-          <div className="flex items-center gap-2">
-            <StatusDot isActive={snapshot.gameMode.isActive} />
-            <span className="text-[12px] font-medium text-white/85">
-              {snapshot.gameMode.policy === "forcedOn"
-                ? "Forced On"
-                : snapshot.gameMode.policy === "forcedOff"
-                  ? "Forced Off"
-                  : snapshot.gameMode.isActive
-                    ? "Active"
-                    : "Automatic"}
-            </span>
-          </div>
-        </LabeledRow>
-        <LabeledRow title="Policy">
-          <MacSegmented<GameModePolicy>
-            value={snapshot.gameMode.policy}
-            options={[
-              { value: "automatic", label: "Automatic" },
-              { value: "forcedOn", label: "Force On" },
-              { value: "forcedOff", label: "Off" },
-            ]}
-            onChange={(policy) => void run(aeronApi.setGameModePolicy(policy))}
-          />
-        </LabeledRow>
-      </SettingsSection>
-
-      <SettingsSection
         title="Caffeine"
         footer="Prevents display and system sleep while active."
       >
@@ -115,7 +86,7 @@ export function GeneralTab({ snapshot, prefs, caps, setPref }: SettingsPageProps
 
       <SettingsSection title="Global Shortcuts">
         {prefs.hotkeys
-          .filter((hk) => hk.action !== "toggleBuiltinScreen")
+          .filter((hk) => !RETIRED_HOTKEYS.includes(hk.action))
           .map((hk) => (
           <LabeledRow key={hk.action} title={hk.label}>
             <kbd className="font-mono-tabular rounded-[5px] border border-white/[0.14] bg-white/[0.07] px-2 py-[2.5px] text-[11px] font-medium text-white/80 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.1)]">

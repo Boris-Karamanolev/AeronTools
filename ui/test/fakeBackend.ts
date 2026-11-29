@@ -25,8 +25,6 @@ function reduce(state: AppSnapshot, action: SentAction): AppSnapshot {
       return { ...state, preferences: fields as unknown as AppSnapshot["preferences"] };
     case "setCaffeine":
       return { ...state, caffeine: { ...state.caffeine, isActive: fields.active as boolean } };
-    case "setGameMode":
-      return { ...state, gameMode: { ...state.gameMode, policy: fields.policy as AppSnapshot["gameMode"]["policy"] } };
     case "setDisplayBrightness":
       return display({ brightness: fields.level as number });
     case "setDisplayVolume":
