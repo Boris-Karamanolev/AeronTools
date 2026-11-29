@@ -72,30 +72,6 @@ extension CoreAccessoryConnection {
     }
 }
 
-extension CoreMxMasterState {
-    func options() -> CoreMxMasterOptions {
-        CoreMxMasterOptions(
-            standardVerticalScroll: standardVerticalScroll,
-            smoothScrolling: smoothScrolling,
-            scrollSpeedMultiplier: scrollSpeedMultiplier,
-            thumbwheelAction: thumbwheelAction,
-            invertThumbwheel: invertThumbwheel,
-            middleButtonAction: middleButtonAction,
-            backButtonAction: backButtonAction,
-            forwardButtonAction: forwardButtonAction,
-            gestureButtonAction: gestureButtonAction,
-            modeShiftButtonAction: modeShiftButtonAction,
-            hapticPanelButtonAction: hapticPanelButtonAction,
-            gesturesEnabled: gesturesEnabled,
-            gestureUpAction: gestureUpAction,
-            gestureDownAction: gestureDownAction,
-            gestureLeftAction: gestureLeftAction,
-            gestureRightAction: gestureRightAction,
-            savesToMouse: savesToMouse
-        )
-    }
-}
-
 
 // MARK: - Cards
 

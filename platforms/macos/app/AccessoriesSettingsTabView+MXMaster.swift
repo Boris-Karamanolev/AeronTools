@@ -41,7 +41,7 @@ extension AccessoriesSettingsTabView {
                 }
                 SettingsSection(title: "Thumbwheel") {
                     Picker("Action", selection: Binding(
-                        get: { mx.thumbwheelAction },
+                        get: { mx.options.thumbwheelAction },
                         set: { action in updateMx { $0.thumbwheelAction = action } }
                     )) {
                         Text("Horizontal Scroll").tag(CoreThumbwheelAction.horizontalScroll)
@@ -54,20 +54,20 @@ extension AccessoriesSettingsTabView {
                     Toggle("Invert direction", isOn: mxBinding(\.invertThumbwheel))
                 }
                 SettingsSection(title: "Buttons", footer: "System Default keeps the button's normal behavior.") {
-                    buttonPicker("Middle", mx.middleButtonAction) { action in updateMx { $0.middleButtonAction = action } }
-                    buttonPicker("Back", mx.backButtonAction) { action in updateMx { $0.backButtonAction = action } }
-                    buttonPicker("Forward", mx.forwardButtonAction) { action in updateMx { $0.forwardButtonAction = action } }
-                    buttonPicker("Gesture", mx.gestureButtonAction) { action in updateMx { $0.gestureButtonAction = action } }
-                    buttonPicker("Mode Shift", mx.modeShiftButtonAction) { action in updateMx { $0.modeShiftButtonAction = action } }
-                    buttonPicker("Haptic Panel", mx.hapticPanelButtonAction) { action in updateMx { $0.hapticPanelButtonAction = action } }
+                    buttonPicker("Middle", mx.options.middleButtonAction) { action in updateMx { $0.middleButtonAction = action } }
+                    buttonPicker("Back", mx.options.backButtonAction) { action in updateMx { $0.backButtonAction = action } }
+                    buttonPicker("Forward", mx.options.forwardButtonAction) { action in updateMx { $0.forwardButtonAction = action } }
+                    buttonPicker("Gesture", mx.options.gestureButtonAction) { action in updateMx { $0.gestureButtonAction = action } }
+                    buttonPicker("Mode Shift", mx.options.modeShiftButtonAction) { action in updateMx { $0.modeShiftButtonAction = action } }
+                    buttonPicker("Haptic Panel", mx.options.hapticPanelButtonAction) { action in updateMx { $0.hapticPanelButtonAction = action } }
                 }
                 SettingsSection(title: "Gestures") {
                     Toggle("Hold-and-drag gestures", isOn: mxBinding(\.gesturesEnabled))
-                    if mx.gesturesEnabled {
-                        buttonPicker("Up", mx.gestureUpAction) { action in updateMx { $0.gestureUpAction = action } }
-                        buttonPicker("Down", mx.gestureDownAction) { action in updateMx { $0.gestureDownAction = action } }
-                        buttonPicker("Left", mx.gestureLeftAction) { action in updateMx { $0.gestureLeftAction = action } }
-                        buttonPicker("Right", mx.gestureRightAction) { action in updateMx { $0.gestureRightAction = action } }
+                    if mx.options.gesturesEnabled {
+                        buttonPicker("Up", mx.options.gestureUpAction) { action in updateMx { $0.gestureUpAction = action } }
+                        buttonPicker("Down", mx.options.gestureDownAction) { action in updateMx { $0.gestureDownAction = action } }
+                        buttonPicker("Left", mx.options.gestureLeftAction) { action in updateMx { $0.gestureLeftAction = action } }
+                        buttonPicker("Right", mx.options.gestureRightAction) { action in updateMx { $0.gestureRightAction = action } }
                     }
                 }
                 SettingsSection(
@@ -82,20 +82,20 @@ extension AccessoriesSettingsTabView {
 
     var mxSpeed: Binding<Double> {
         Binding(
-            get: { mx?.scrollSpeedMultiplier ?? 1 },
+            get: { mx?.options.scrollSpeedMultiplier ?? 1 },
             set: { value in updateMx { $0.scrollSpeedMultiplier = value } }
         )
     }
 
     func mxBinding(_ keyPath: WritableKeyPath<CoreMxMasterOptions, Bool>) -> Binding<Bool> {
         Binding(
-            get: { mx?.options()[keyPath: keyPath] ?? false },
+            get: { mx?.options[keyPath: keyPath] ?? false },
             set: { value in updateMx { $0[keyPath: keyPath] = value } }
         )
     }
 
     func updateMx(_ change: @escaping (inout CoreMxMasterOptions) -> Void) {
-        guard var options = mx?.options() else { return }
+        guard var options = mx?.options else { return }
         change(&options)
         Task { await engine.setMxMasterOptions(options) }
     }
