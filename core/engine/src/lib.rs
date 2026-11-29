@@ -25,6 +25,7 @@ mod aeron_core;
 #[cfg(any(not(target_os = "macos"), test))]
 mod platform_shared;
 mod preferences;
+mod saver;
 mod sync;
 mod watcher;
 

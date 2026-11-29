@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, ThreadId};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aeron_protocols::ddc::{vcp, VcpValue};
 use aeron_protocols::models::{
@@ -17,6 +17,7 @@ use super::{now_ms, AeronCore};
 use crate::ddc_queue::{DdcWriteQueue, Spacing};
 use crate::display_list::common_input_sources;
 use crate::preferences;
+use crate::saver::DEBOUNCE;
 use crate::{DdcReader, DisplayList, PlatformBackend};
 
 /// Long enough for another thread to act, on any machine. Only a failing test waits this long.
@@ -287,4 +288,66 @@ fn the_first_write_to_an_unread_monitor_reads_its_maximum_off_the_callers_thread
     let guard = engine.core.inner.lock().unwrap();
     assert_eq!(guard.backend.displays().all()[0].volume, 1.0);
     assert_eq!(guard.preferences.monitor_settings["fake-monitor"].volume, Some(1.0));
+}
+
+#[test]
+fn an_immediate_save_is_not_overwritten_by_an_older_debounced_one() {
+    let engine = TestEngine::new();
+
+    // Two changes queue a debounced save: a whole set of preferences, then a dragged slider.
+    let older = AppPreferences { low_battery_threshold: 11, ..AppPreferences::default() };
+    engine.core.set_preferences(older);
+    engine.core.set_display_volume(MONITOR, 0.3);
+    assert!(engine.core.prefs_saver.is_dirty());
+
+    // Inside the debounce, newer preferences are saved at once.
+    let newer = AppPreferences { low_battery_threshold: 22, ..AppPreferences::default() };
+    engine.core.update_preferences(newer.clone());
+    assert_eq!(engine.saved_preferences(), newer);
+    assert!(!engine.core.prefs_saver.is_dirty(), "the older save is settled, not left waiting");
+
+    // Long after the debounced save would have run, the file still holds the newer ones.
+    thread::sleep(DEBOUNCE * 3);
+    assert_eq!(engine.saved_preferences(), newer);
+    assert_eq!(engine.core.preferences(), newer);
+}
+
+#[test]
+fn a_debounced_save_writes_the_preferences_as_they_are_when_it_runs() {
+    let engine = TestEngine::new();
+    engine.core.set_preferences(AppPreferences { low_battery_threshold: 11, ..AppPreferences::default() });
+
+    // The preferences move on before the save runs, as when another thread changes a level
+    // between a change and its save being queued.
+    engine.core.inner.lock().unwrap().preferences.low_battery_threshold = 33;
+
+    let waited = Instant::now();
+    while !engine.dir.preferences_file().exists() {
+        assert!(waited.elapsed() < SOON, "the debounced save never ran");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(engine.saved_preferences().low_battery_threshold, 33);
+    assert_eq!(engine.saved_preferences(), engine.core.preferences());
+}
+
+#[test]
+fn levels_set_from_two_threads_are_all_in_the_saved_preferences() {
+    let engine = TestEngine::new();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            for step in 0..=50 {
+                engine.core.set_display_volume(MONITOR, step as f32 / 50.0);
+            }
+        });
+        scope.spawn(|| {
+            for step in 0..=50 {
+                engine.core.set_display_brightness(MONITOR, step as f32 / 50.0);
+            }
+        });
+    });
+
+    // Quitting writes what is waiting: the last level from each thread, whichever queued last.
+    let engine = engine.restarted();
+    let saved = engine.saved_preferences().monitor_settings["fake-monitor"].clone();
+    assert_eq!((saved.brightness, saved.volume), (Some(1.0), Some(1.0)));
 }
