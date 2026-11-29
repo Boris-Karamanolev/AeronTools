@@ -13,8 +13,6 @@ final class VirtualDisplayManager {
 
     struct ActiveVirtualDisplay {
         let displayID: CGDirectDisplayID
-        let width: Int
-        let height: Int
         let backingObject: NSObject
     }
 
@@ -23,13 +21,6 @@ final class VirtualDisplayManager {
     /// Returns true if the given `CGDirectDisplayID` belongs to an Aeron Tools virtual display.
     nonisolated static func isVirtualDisplay(_ displayID: CGDirectDisplayID) -> Bool {
         CGDisplayVendorNumber(displayID) == virtualVendorID
-    }
-
-    nonisolated var isRuntimeSupported: Bool {
-        NSClassFromString("CGVirtualDisplay") != nil &&
-        NSClassFromString("CGVirtualDisplayDescriptor") != nil &&
-        NSClassFromString("CGVirtualDisplaySettings") != nil &&
-        NSClassFromString("CGVirtualDisplayMode") != nil
     }
 
     var activeDisplayID: CGDirectDisplayID? {
@@ -62,14 +53,17 @@ final class VirtualDisplayManager {
 
         // 1. Configure CGVirtualDisplayDescriptor
         let descriptor = descriptorClass.init()
-        descriptor.setValue(name, forKey: "name")
-        descriptor.setValue(NSNumber(value: maxPixelsW), forKey: "maxPixelsWide")
-        descriptor.setValue(NSNumber(value: maxPixelsH), forKey: "maxPixelsHigh")
-        descriptor.setValue(CGSize(width: 380, height: 240), forKey: "sizeInMillimeters")
-        descriptor.setValue(NSNumber(value: Self.virtualVendorID), forKey: "vendorID")
-        descriptor.setValue(NSNumber(value: Self.virtualProductID), forKey: "productID")
-        descriptor.setValue(NSNumber(value: 0x1001), forKey: "serialNum")
-        descriptor.setValue(DispatchQueue.main, forKey: "queue")
+        let descriptorValues: [(key: String, value: Any)] = [
+            ("name", name),
+            ("maxPixelsWide", NSNumber(value: maxPixelsW)),
+            ("maxPixelsHigh", NSNumber(value: maxPixelsH)),
+            ("sizeInMillimeters", CGSize(width: 380, height: 240)),
+            ("vendorID", NSNumber(value: Self.virtualVendorID)),
+            ("productID", NSNumber(value: Self.virtualProductID)),
+            ("serialNum", NSNumber(value: 0x1001)),
+            ("queue", DispatchQueue.main)
+        ]
+        guard Self.setPrivateValues(descriptorValues, on: descriptor) else { return nil }
 
         // 2. Instantiate CGVirtualDisplay with exact +1 retain semantics so dealloc unplugs the display
         let allocSel = NSSelectorFromString("alloc")
@@ -136,8 +130,11 @@ final class VirtualDisplayManager {
 
         // 4. Configure CGVirtualDisplaySettings & applySettings:
         let settings = settingsClass.init()
-        settings.setValue(NSNumber(value: scale.usesHiDPI ? 1 : 0), forKey: "hiDPI")
-        settings.setValue(modes, forKey: "modes")
+        let settingsValues: [(key: String, value: Any)] = [
+            ("hiDPI", NSNumber(value: scale.usesHiDPI ? 1 : 0)),
+            ("modes", modes)
+        ]
+        guard Self.setPrivateValues(settingsValues, on: settings) else { return nil }
 
         let applySelector = NSSelectorFromString("applySettings:")
         if virtualDisplayObj.responds(to: applySelector) {
@@ -145,7 +142,9 @@ final class VirtualDisplayManager {
         }
 
         // 5. Extract displayID
-        guard let displayIDNumber = virtualDisplayObj.value(forKey: "displayID") as? NSNumber else {
+        guard virtualDisplayObj.responds(to: NSSelectorFromString("displayID")),
+              let displayIDNumber = virtualDisplayObj.value(forKey: "displayID") as? NSNumber else {
+            dlog("CGVirtualDisplay no longer has a displayID property")
             return nil
         }
         let displayID = CGDirectDisplayID(displayIDNumber.uint32Value)
@@ -158,12 +157,28 @@ final class VirtualDisplayManager {
 
         activeDisplay = ActiveVirtualDisplay(
             displayID: displayID,
-            width: logicalW,
-            height: logicalH,
             backingObject: virtualDisplayObj
         )
 
         return displayID
+    }
+
+    /// Sets private properties by name, but only when the object still has a setter for every one of them.
+    /// `setValue(_:forKey:)` on a property a later macOS renamed or removed raises an Objective-C
+    /// exception, which Swift can't catch and which would take the app down; without the setter the
+    /// virtual display is reported unavailable and the caller mirrors the main screen instead.
+    private static func setPrivateValues(_ values: [(key: String, value: Any)], on object: NSObject) -> Bool {
+        for (key, _) in values {
+            let setter = NSSelectorFromString("set" + key.prefix(1).uppercased() + key.dropFirst() + ":")
+            guard object.responds(to: setter) else {
+                dlog("\(type(of: object)) no longer has a '\(key)' property; virtual display unavailable")
+                return false
+            }
+        }
+        for (key, value) in values {
+            object.setValue(value, forKey: key)
+        }
+        return true
     }
 
     /// Ensures the virtual display is configured as a separate extended space instead of mirroring the main display.
