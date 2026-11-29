@@ -26,14 +26,12 @@ public final class DisplayHardwareManager: @unchecked Sendable {
     
     // Function signatures
     private typealias SLSGetDisplayListFunc = @convention(c) (UInt32, UnsafeMutablePointer<CGDirectDisplayID>, UnsafeMutablePointer<UInt32>) -> CGError
-    private typealias DisplayServicesSetBrightnessFunc = @convention(c) (CGDirectDisplayID, Float) -> Int32
     private typealias DisplayServicesGetBrightnessFunc = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
     private typealias DisplayServicesCanChangeBrightnessFunc = @convention(c) (CGDirectDisplayID) -> Bool
     private typealias DisplayServicesRegisterBrightnessFunc = @convention(c) (CGDirectDisplayID, UnsafeRawPointer?, CFNotificationCallback) -> Int32
     private typealias DisplayServicesUnregisterBrightnessFunc = @convention(c) (CGDirectDisplayID, UnsafeRawPointer?) -> Int32
 
     private var slsGetDisplayList: SLSGetDisplayListFunc?
-    private var dsSetBrightness: DisplayServicesSetBrightnessFunc?
     private var dsGetBrightness: DisplayServicesGetBrightnessFunc?
     private var dsCanChangeBrightness: DisplayServicesCanChangeBrightnessFunc?
     private var dsRegisterBrightness: DisplayServicesRegisterBrightnessFunc?
@@ -52,9 +50,6 @@ public final class DisplayHardwareManager: @unchecked Sendable {
 
         // 2. DisplayServices for native Apple displays
         let dsHandle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY)
-        if let setBrightSym = dlsym(dsHandle ?? rtldDefault, "DisplayServicesSetBrightness") {
-            dsSetBrightness = unsafeBitCast(setBrightSym, to: DisplayServicesSetBrightnessFunc.self)
-        }
         if let getBrightSym = dlsym(dsHandle ?? rtldDefault, "DisplayServicesGetBrightness") {
             dsGetBrightness = unsafeBitCast(getBrightSym, to: DisplayServicesGetBrightnessFunc.self)
         }
@@ -67,21 +62,15 @@ public final class DisplayHardwareManager: @unchecked Sendable {
             dsRegisterBrightness = unsafeBitCast(registerSym, to: DisplayServicesRegisterBrightnessFunc.self)
             dsUnregisterBrightness = unsafeBitCast(unregisterSym, to: DisplayServicesUnregisterBrightnessFunc.self)
         }
-
-        // These are private APIs; a future macOS may drop them.
-        if dsSetBrightness == nil {
-            dlog("Missing private display API: DisplayServicesSetBrightness")
-        }
     }
 
-    // MARK: - Query Displays (Clean Filtering: Only Physically Online Displays)
+    // MARK: - Query Displays
 
     public func getOnlineDisplayIDs() -> [CGDirectDisplayID] {
         var onlineDisplays = [CGDirectDisplayID](repeating: 0, count: 32)
         var displayCount: UInt32 = 0
         CGGetOnlineDisplayList(32, &onlineDisplays, &displayCount)
-        let valid = Array(onlineDisplays.prefix(Int(displayCount)))
-        return valid.filter { CGDisplayIsOnline($0) != 0 }
+        return Array(onlineDisplays.prefix(Int(displayCount)))
     }
 
     // A disabled built-in panel can stay "online" while CGDisplayIsBuiltin reports 0, so exclude it by ID and require externals to be active.
@@ -119,15 +108,6 @@ public final class DisplayHardwareManager: @unchecked Sendable {
 
     // MARK: - Brightness
 
-    /// Built-in panel brightness, falling back to the last level the app saw.
-    public func builtinBrightness(for displayID: CGDirectDisplayID) -> Float {
-        if let value = nativeBrightness(for: displayID), value > 0 {
-            return value
-        }
-        let saved = UserDefaults.standard.float(forKey: "savedBuiltinBrightness")
-        return saved > 0.05 ? saved : 0.75
-    }
-
     /// DisplayServices only drives Apple panels: the built-in screen, Studio Display and Pro Display XDR.
     public func supportsNativeBrightness(_ displayID: CGDirectDisplayID) -> Bool {
         if CGDisplayIsBuiltin(displayID) != 0 {
@@ -160,14 +140,6 @@ public final class DisplayHardwareManager: @unchecked Sendable {
     /// The display ID doubles as the observer token, so the callback knows which display changed.
     fileprivate static func observerToken(for displayID: CGDirectDisplayID) -> UnsafeRawPointer? {
         UnsafeRawPointer(bitPattern: UInt(displayID))
-    }
-
-    public func setBuiltinBrightness(for displayID: CGDirectDisplayID, level: Float) {
-        let clamped = max(0.0, min(1.0, level))
-        if clamped > 0.05 {
-            UserDefaults.standard.set(clamped, forKey: "savedBuiltinBrightness")
-        }
-        _ = dsSetBrightness?(displayID, clamped)
     }
 
     // MARK: - Software Dimming (Gamma)
