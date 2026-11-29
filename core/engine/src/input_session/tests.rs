@@ -83,7 +83,7 @@ fn mx_state() -> SessionState {
 }
 
 fn dpi_and_battery(state: &SessionState) -> (u16, Option<u8>) {
-    let live = state.live().unwrap();
+    let live = state.live();
     let mx = live.mx.as_ref().unwrap();
     (mx.dpi, mx.battery.percent)
 }
@@ -91,7 +91,7 @@ fn dpi_and_battery(state: &SessionState) -> (u16, Option<u8>) {
 #[test]
 fn a_device_step_runs_unlocked_and_an_edit_made_during_it_lands_on_its_result() {
     let state = mx_state();
-    let stepped = state.with_device(|work| {
+    state.with_device(|work| {
         // What the step learns from the device.
         let mx = work.mx.as_mut().unwrap();
         mx.dpi = 1750;
@@ -101,9 +101,8 @@ fn a_device_step_runs_unlocked_and_an_edit_made_during_it_lands_on_its_result() 
         state.enqueue(DeviceWrite::MxDpi(2400));
         assert_eq!(dpi_and_battery(&state), (2400, None), "the edit, and nothing of the unfinished step");
     });
-    assert!(stepped.is_some());
     assert_eq!(dpi_and_battery(&state), (2400, Some(85)), "the step's result with the edit on top");
-    assert_eq!(state.lock().unwrap().pending.len(), 1);
+    assert_eq!(state.lock().pending.len(), 1);
 }
 
 #[test]

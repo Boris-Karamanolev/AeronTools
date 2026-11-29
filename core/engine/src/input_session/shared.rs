@@ -21,6 +21,7 @@ use std::ops::Deref;
 use std::sync::{Mutex, MutexGuard};
 
 use super::{DeviceRuntime, DeviceWrite};
+use crate::sync::lock;
 
 /// A change to the live state made by a setter. `Fn`, not `FnOnce`: one made during a device
 /// step runs twice, on the state the snapshot reads and later on the step's result.
@@ -60,16 +61,14 @@ impl SessionState {
         }
     }
 
-    /// The live state for the snapshot. `None` if a thread panicked while holding the lock.
-    pub(crate) fn live(&self) -> Option<LiveGuard<'_>> {
-        self.shared.lock().ok().map(LiveGuard)
+    /// The live state for the snapshot.
+    pub(crate) fn live(&self) -> LiveGuard<'_> {
+        LiveGuard(lock(&self.shared))
     }
 
     /// Changes the live state now, without waiting for a device step in progress.
     pub(crate) fn edit(&self, edit: impl Fn(&mut DeviceRuntime) + Send + 'static) {
-        let Ok(mut shared) = self.shared.lock() else {
-            return;
-        };
+        let mut shared = lock(&self.shared);
         edit(&mut shared.live);
         if let Some(edits) = shared.during_step.as_mut() {
             edits.push(Box::new(edit));
@@ -78,22 +77,20 @@ impl SessionState {
 
     /// Queues a write for the session thread, without waiting for a device step in progress.
     pub(crate) fn enqueue(&self, write: DeviceWrite) {
-        if let Ok(mut shared) = self.shared.lock() {
-            write.queue_into(&mut shared.pending);
-        }
+        write.queue_into(&mut lock(&self.shared).pending);
     }
 
     /// For the session thread's own short work between device steps. Never held across I/O.
-    pub(super) fn lock(&self) -> Option<MutexGuard<'_, Shared>> {
-        self.shared.lock().ok()
+    pub(super) fn lock(&self) -> MutexGuard<'_, Shared> {
+        lock(&self.shared)
     }
 
     /// Runs one device step on a copy of the live state with the lock released, then puts the copy
     /// back with the edits made meanwhile applied on top. Only the session thread calls this, one
-    /// step at a time. `None` if the lock is poisoned.
-    pub(super) fn with_device<R>(&self, step: impl FnOnce(&mut DeviceRuntime) -> R) -> Option<R> {
+    /// step at a time.
+    pub(super) fn with_device<R>(&self, step: impl FnOnce(&mut DeviceRuntime) -> R) -> R {
         let mut work = {
-            let mut shared = self.shared.lock().ok()?;
+            let mut shared = lock(&self.shared);
             shared.during_step = Some(Vec::new());
             shared.live.clone()
         };
@@ -101,12 +98,12 @@ impl SessionState {
         let collecting = StopCollecting(&self.shared);
         let result = step(&mut work);
         std::mem::forget(collecting);
-        let mut shared = self.shared.lock().ok()?;
+        let mut shared = lock(&self.shared);
         for edit in shared.during_step.take().unwrap_or_default() {
             edit(&mut work);
         }
         shared.live = work;
-        Some(result)
+        result
     }
 }
 
@@ -114,8 +111,6 @@ struct StopCollecting<'a>(&'a Mutex<Shared>);
 
 impl Drop for StopCollecting<'_> {
     fn drop(&mut self) {
-        if let Ok(mut shared) = self.0.lock() {
-            shared.during_step = None;
-        }
+        lock(self.0).during_step = None;
     }
 }

@@ -194,19 +194,18 @@ fn reader(
             hook();
         }
     };
-    if state.with_device(|live| start(&dev, live)).is_none() {
-        return;
-    }
+    state.with_device(|live| start(&dev, live));
     changed();
     let mut last_telemetry = Instant::now();
     let mut last_discover = Instant::now();
     let mut smoothing = false;
     while !stop.load(Ordering::Relaxed) {
-        let needs_discover = state.live().is_some_and(|live| {
+        let needs_discover = {
+            let live = state.live();
             live.mx.as_ref().is_some_and(|mx| mx.features.reprog.is_none() && mx.features.wheel.is_none())
                 || live.keyboard.as_ref().is_some_and(|keyboard| keyboard.reprog.is_none() && !keyboard.actions.is_empty())
                 || live.g_mouse.as_ref().is_some_and(|mouse| mouse.spy.is_none() && mouse.wants_spy())
-        });
+        };
         if needs_discover && last_discover.elapsed() >= DISCOVER_RETRY {
             last_discover = Instant::now();
             state.with_device(|live| {
@@ -242,9 +241,7 @@ fn reader(
         let mut relink = false;
         {
             // No device I/O in this block: it only handles the report and collects the writes.
-            let Some(mut shared) = state.lock() else {
-                break;
-            };
+            let mut shared = state.lock();
             let shared = &mut *shared;
             let live = &mut shared.live;
             if let Some(report) = report.as_deref() {
@@ -304,14 +301,11 @@ fn reader(
         }
         let mut state_changed = false;
         if !writes.is_empty() {
-            let performed = state.with_device(|live| {
+            state.with_device(|live| {
                 for write in writes {
                     perform_write(&dev, live, write);
                 }
             });
-            if performed.is_none() {
-                break;
-            }
             state_changed = true;
         }
         if relink {
