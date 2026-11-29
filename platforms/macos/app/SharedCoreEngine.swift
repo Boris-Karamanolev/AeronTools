@@ -119,6 +119,26 @@ public final class SharedCoreEngine {
         }
     }
 
+    // MARK: Built-in screen. Quick (no display refresh), so called directly on the main actor.
+
+    /// Turns the built-in screen off or back on. False when the engine refused (e.g. no external monitor
+    /// to switch to) or hasn't started yet.
+    public func switchBuiltinDisplay(_ enabled: Bool) -> Bool {
+        guard let box else { return false }
+        do {
+            _ = try box.engine.switchBuiltinDisplay(enabled: enabled)
+            return true
+        } catch {
+            dlog("Built-in display \(enabled ? "on" : "off") failed: \(error)")
+            return false
+        }
+    }
+
+    /// Nil until the engine has started.
+    public func builtinDisplayState() -> CoreBuiltinDisplayState? {
+        box?.engine.builtinDisplayState()
+    }
+
     /// Power and temperatures, read off the main thread.
     public func telemetry() async -> CoreTelemetry? {
         await startIfNeeded()

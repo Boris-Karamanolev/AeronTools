@@ -28,7 +28,7 @@ Windows/Linux app and the Steam Deck panel alike.
 | Dock port layout | `core/protocols/src/dock_topology.rs` | reading the USB tree: `platforms/macos/backend/macos_dock.rs`, `linux/docks.rs`, `windows/docks.rs` |
 | Dock Ethernet link | `net_link.rs` | per OS in the same file |
 | Monitor brightness, volume, input (DDC/CI) | `core/protocols/src/ddc.rs`, the backends' `ddc.rs` | the I2C transport per OS |
-| Built-in screen off/on, new-monitor levels, brightness schedule | `display_policy.rs` (tested) | Mac app: CoreGraphics and DisplayServices calls in `DisplayHardwareManager.swift` |
+| Built-in screen off/on, new-monitor levels, brightness schedule | `display_policy.rs` (tested); switching the screen in `platforms/macos/backend/macos/displays.rs`, with the panel kept in `builtin_state.rs` | Mac app: Apple displays' native brightness and gamma in `DisplayHardwareManager.swift` |
 | Keep-awake | `keep_awake.rs`, `aeron_core/caffeine.rs` | the power assertion per OS |
 | Temperatures and power | the backends' `thermals.rs` and `power.rs` | SMC/IOKit, hwmon/sysfs, PDH/`GetSystemPowerStatus` |
 | Game Mode | the backends' `game_mode.rs` | `gamepolicyctl`, `gamemoded`, the registry |
@@ -41,18 +41,17 @@ Windows/Linux app and the Steam Deck panel alike.
   - menu bar, popover and settings UI;
   - the on-screen indicator, media keys and global shortcuts;
   - Wireless Display (screen capture, the virtual display, the web stream);
-  - audio switching, the keyboard backlight, and the CoreGraphics and DisplayServices calls for displays.
+  - audio switching, the keyboard backlight, gamma dimming, and Apple displays' native brightness.
 
-  Its preferences, sensors, Game Mode, DDC, keep-awake, battery alerts and display decisions all come from the core.
+  Its preferences, sensors, Game Mode, DDC, keep-awake, battery alerts, display decisions and built-in screen switching all come from the core.
 - **Windows/Linux app:** the UI, the tray, the global shortcuts, launch at login and showing notifications. Its 24 Tauri commands each call one `AeronCore` method.
 - **Steam Deck panel:** the UI. It talks to `aeron-daemon`, which wraps the same `AeronCore`.
 
 ## Known duplication
 
-- **Built-in screen switching:**
-  - The Mac app switches the built-in screen with its own Swift code (`DisplayHardwareManager`), which handles the keyboard backlight and restoring brightness.
-  - The engine's macOS backend has an equivalent used only by the engine-driven app (Tauri on macOS), which isn't shipped.
-  - Moving the Mac app onto the engine's version needs testing with an external monitor.
+None. Built-in screen switching was the last: the Mac app had its own copy, and now uses the
+engine's. The engine saves the panel's ID and brightness in the app's macOS preferences, so after a
+crash or relaunch it still knows which panel to turn back on and at what brightness.
 
 ## Checks
 

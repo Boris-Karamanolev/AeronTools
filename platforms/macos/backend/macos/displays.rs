@@ -1,6 +1,7 @@
 //! Display enumeration and the built-in screen: which displays are online and active, turning the
 //! panel off and on, and display names from the IORegistry.
 
+use super::builtin_state;
 use std::collections::HashMap;
 use std::process::Command;
 use std::thread;
@@ -120,6 +121,7 @@ impl MacosBackend {
             let mut br = 0.0f32;
             if unsafe { get_fn(panel_id, &mut br) } == 0 && br > 0.05 {
                 self.saved_builtin_brightness = br.clamp(0.05, 1.0);
+                builtin_state::store_brightness(self.saved_builtin_brightness);
             }
         }
 
@@ -127,6 +129,8 @@ impl MacosBackend {
 
         if self.set_display_enabled(panel_id, false) {
             self.saved_panel_id = Some(panel_id);
+            // Saved before anything else can fail, so a crash still knows which panel to turn on.
+            builtin_state::store_panel_id(Some(panel_id));
             self.is_builtin_turned_off = true;
             Ok(())
         } else {
@@ -176,6 +180,7 @@ impl MacosBackend {
         }
 
         self.saved_panel_id = None;
+        builtin_state::store_panel_id(None);
         self.is_builtin_turned_off = false;
         if ok {
             Ok(())
@@ -184,10 +189,6 @@ impl MacosBackend {
         }
     }
 
-    /// Exact port of Swift `DisplayStateModel.restoreIfRealExternalsGone`:
-    /// Unplugging the last external monitor makes macOS spawn a placeholder display,
-    /// so we track real external IDs seen while the panel was on and restore immediately
-    /// as soon as none of those real externals remain active.
     /// What the shared display policy needs to decide about the built-in screen.
     pub(super) fn screen_observation(&self, externals: &[CGDirectDisplayID]) -> ScreenObservation {
         let state = self.builtin_display_state();

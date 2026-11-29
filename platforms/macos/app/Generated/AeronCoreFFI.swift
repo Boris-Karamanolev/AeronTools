@@ -586,6 +586,11 @@ nonisolated public protocol AeronEngineProtocol : AnyObject {
     func accessoriesSnapshot()  -> CoreAccessoriesSnapshot
     
     /**
+     * Whether there is a built-in screen, whether it's off, and whether it can be turned off.
+     */
+    func builtinDisplayState()  -> CoreBuiltinDisplayState
+    
+    /**
      * Whether the display answers DDC/CI. Blocks briefly; call off the main thread.
      */
     func displayHasDdc(displayId: String)  -> Bool
@@ -684,6 +689,12 @@ nonisolated public protocol AeronEngineProtocol : AnyObject {
     
     func stepAllBrightness(delta: Float) throws  -> CoreAppSnapshot
     
+    /**
+     * Turns the built-in screen off (only with an external monitor active) or back on. Quick: it
+     * doesn't refresh the displays, so it can run on the main thread.
+     */
+    func switchBuiltinDisplay(enabled: Bool) throws  -> CoreBuiltinDisplayState
+    
     func systemDidWake() 
     
     /**
@@ -778,6 +789,16 @@ public convenience init() {
 open func accessoriesSnapshot() -> CoreAccessoriesSnapshot {
     return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_accessories_snapshot(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+    /**
+     * Whether there is a built-in screen, whether it's off, and whether it can be turned off.
+     */
+open func builtinDisplayState() -> CoreBuiltinDisplayState {
+    return try!  FfiConverterTypeCoreBuiltinDisplayState.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_method_aeronengine_builtin_display_state(self.uniffiClonePointer(),$0
     )
 })
 }
@@ -1117,6 +1138,18 @@ open func stepAllBrightness(delta: Float)throws  -> CoreAppSnapshot {
     return try  FfiConverterTypeCoreAppSnapshot.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
     uniffi_aeron_ffi_fn_method_aeronengine_step_all_brightness(self.uniffiClonePointer(),
         FfiConverterFloat.lower(delta),$0
+    )
+})
+}
+    
+    /**
+     * Turns the built-in screen off (only with an external monitor active) or back on. Quick: it
+     * doesn't refresh the displays, so it can run on the main thread.
+     */
+open func switchBuiltinDisplay(enabled: Bool)throws  -> CoreBuiltinDisplayState {
+    return try  FfiConverterTypeCoreBuiltinDisplayState.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
+    uniffi_aeron_ffi_fn_method_aeronengine_switch_builtin_display(self.uniffiClonePointer(),
+        FfiConverterBool.lower(enabled),$0
     )
 })
 }
@@ -7971,6 +8004,9 @@ nonisolated private let initializationResult: InitializationResult = {
     if (uniffi_aeron_ffi_checksum_method_aeronengine_accessories_snapshot() != 1959) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_builtin_display_state() != 37902) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_display_has_ddc() != 16239) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8080,6 +8116,9 @@ nonisolated private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_step_all_brightness() != 1416) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_switch_builtin_display() != 41459) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_system_did_wake() != 13554) {

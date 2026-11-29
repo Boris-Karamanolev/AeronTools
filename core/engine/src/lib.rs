@@ -76,6 +76,11 @@ pub trait PlatformBackend: Send {
     fn builtin_display_state(&self) -> BuiltinDisplayState {
         BuiltinDisplayState::default()
     }
+    /// Turns the built-in screen off or back on, and nothing else: no display refresh, so it's quick
+    /// enough to call from a UI thread.
+    fn switch_builtin_display(&mut self, _enabled: bool) -> Result<(), String> {
+        Err("Built-in display control is not supported on this platform".to_string())
+    }
     fn set_builtin_display_enabled(&mut self, _enabled: bool) -> Result<(), String> {
         Err("Built-in display control is not supported on this platform".to_string())
     }

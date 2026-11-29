@@ -182,18 +182,15 @@ extension DisplayStateModel {
     }
 
     // MARK: - Built-in Screen Control
-
-    var savedPanelID: CGDirectDisplayID? {
-        let id = CGDirectDisplayID(UserDefaults.standard.integer(forKey: DisplayHardwareManager.disabledPanelIDKey))
-        return id != 0 ? id : nil
-    }
+    // The engine switches the built-in screen and remembers which panel it turned off, across launches.
 
     /// Asks the engine whether to turn the built-in screen off or back on, and does it.
     func applyBuiltinPolicy(externalAdded: Bool, previousExternalCount: Int) {
-        let panelID = savedPanelID ?? builtinDisplayID
+        // Until the engine has started, fall back to what this side found.
+        let state = SharedCoreEngine.shared.builtinDisplayState()
         let observation = CoreScreenObservation(
-            builtinPresent: panelID != nil,
-            builtinOff: panelID.map { !isDisplayActive($0) } ?? false,
+            builtinPresent: state?.present ?? (builtinDisplayID != nil),
+            builtinOff: state?.isTurnedOff ?? builtinDisplayID.map { !isDisplayActive($0) } ?? false,
             externalCount: UInt32(externalDisplays.count),
             previousExternalCount: UInt32(previousExternalCount),
             externalAdded: externalAdded,
@@ -207,9 +204,7 @@ extension DisplayStateModel {
             dlog("All external displays disconnected; turning built-in display back on")
             turnOnBuiltin()
         case .turnOff:
-            if let bID = builtinDisplayID {
-                turnOffBuiltinDisplay(displayID: bID)
-            }
+            turnOffBuiltinDisplay()
         case .keep:
             break
         }
@@ -217,25 +212,26 @@ extension DisplayStateModel {
 
     /// Applies the auto-off setting right away, e.g. when it's switched on with a monitor already connected.
     public func checkAutoTurnOff() {
-        guard autoTurnOffBuiltin, hasExternalDisplays, !isBuiltinTurnedOff, !isTransitioning, let bID = builtinDisplayID else {
+        guard autoTurnOffBuiltin, hasExternalDisplays, !isBuiltinTurnedOff, !isTransitioning, builtinDisplayID != nil else {
             return
         }
-        turnOffBuiltinDisplay(displayID: bID)
+        turnOffBuiltinDisplay()
     }
 
     public func toggleBuiltinDisplay() {
         if isBuiltinTurnedOff {
             turnOnBuiltin()
-        } else if canTurnOffBuiltin, let bID = builtinDisplayID {
-            turnOffBuiltinDisplay(displayID: bID)
+        } else if canTurnOffBuiltin {
+            turnOffBuiltinDisplay()
         }
     }
 
-    func turnOffBuiltinDisplay(displayID: CGDirectDisplayID) {
+    /// The engine refuses unless an external monitor is active, so this can't leave the Mac without a screen.
+    func turnOffBuiltinDisplay() {
         guard canTurnOffBuiltin, !isTransitioning else { return }
         isTransitioning = true
 
-        if DisplayHardwareManager.shared.turnOffBuiltinDisplay(displayID: displayID) {
+        if SharedCoreEngine.shared.switchBuiltinDisplay(false) {
             isBuiltinTurnedOff = true
             keyboardRestoreTask?.cancel()
             if turnOffKeyboardWithScreen {
@@ -249,13 +245,10 @@ extension DisplayStateModel {
         }
     }
 
-    /// Re-enables the panel by the ID saved at turn-off. Built-in detection is unreliable while the
-    /// panel is off, so the current guess is only tried alongside it.
+    /// The engine re-enables the panel by the ID it saved at turn-off (built-in detection is unreliable while
+    /// the panel is off) and restores its brightness.
     public func turnOnBuiltin() {
-        let ids = Set([savedPanelID, builtinDisplayID].compactMap { $0 })
-        for id in ids {
-            DisplayHardwareManager.shared.turnOnBuiltinDisplay(displayID: id)
-        }
+        _ = SharedCoreEngine.shared.switchBuiltinDisplay(true)
         // Restore regardless of the current setting so the backlight is never left off.
         restoreKeyboardBacklight()
         isTransitioning = false

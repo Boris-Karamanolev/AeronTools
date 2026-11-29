@@ -21,12 +21,10 @@ func isDisplayActive(_ displayID: CGDirectDisplayID) -> Bool {
 
 public final class DisplayHardwareManager: @unchecked Sendable {
     public static let shared = DisplayHardwareManager()
-    public static let disabledPanelIDKey = "disabledBuiltinPanelID"
 
     private let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
     
     // Function signatures
-    private typealias SLSConfigureDisplayEnabledFunc = @convention(c) (CGDisplayConfigRef?, CGDirectDisplayID, Bool) -> CGError
     private typealias SLSGetDisplayListFunc = @convention(c) (UInt32, UnsafeMutablePointer<CGDirectDisplayID>, UnsafeMutablePointer<UInt32>) -> CGError
     private typealias DisplayServicesSetBrightnessFunc = @convention(c) (CGDirectDisplayID, Float) -> Int32
     private typealias DisplayServicesGetBrightnessFunc = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
@@ -34,7 +32,6 @@ public final class DisplayHardwareManager: @unchecked Sendable {
     private typealias DisplayServicesRegisterBrightnessFunc = @convention(c) (CGDirectDisplayID, UnsafeRawPointer?, CFNotificationCallback) -> Int32
     private typealias DisplayServicesUnregisterBrightnessFunc = @convention(c) (CGDirectDisplayID, UnsafeRawPointer?) -> Int32
 
-    private var slsConfigureDisplayEnabled: SLSConfigureDisplayEnabledFunc?
     private var slsGetDisplayList: SLSGetDisplayListFunc?
     private var dsSetBrightness: DisplayServicesSetBrightnessFunc?
     private var dsGetBrightness: DisplayServicesGetBrightnessFunc?
@@ -47,12 +44,8 @@ public final class DisplayHardwareManager: @unchecked Sendable {
     }
 
     private func loadDynamicSymbols() {
-        // 1. SkyLight / CoreGraphics for display connect / disconnect & list
+        // 1. SkyLight, to find the built-in panel while it's off. The engine turns it off and on.
         let skyLightHandle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
-        if let sym = dlsym(skyLightHandle ?? rtldDefault, "SLSConfigureDisplayEnabled") ??
-                     dlsym(rtldDefault, "CGSConfigureDisplayEnabled") {
-            slsConfigureDisplayEnabled = unsafeBitCast(sym, to: SLSConfigureDisplayEnabledFunc.self)
-        }
         if let symList = dlsym(skyLightHandle ?? rtldDefault, "SLSGetDisplayList") {
             slsGetDisplayList = unsafeBitCast(symList, to: SLSGetDisplayListFunc.self)
         }
@@ -76,8 +69,8 @@ public final class DisplayHardwareManager: @unchecked Sendable {
         }
 
         // These are private APIs; a future macOS may drop them.
-        if slsConfigureDisplayEnabled == nil || dsSetBrightness == nil {
-            dlog("Missing private display APIs: configure=\(slsConfigureDisplayEnabled != nil) brightness=\(dsSetBrightness != nil)")
+        if dsSetBrightness == nil {
+            dlog("Missing private display API: DisplayServicesSetBrightness")
         }
     }
 
@@ -122,85 +115,6 @@ public final class DisplayHardwareManager: @unchecked Sendable {
         }
 
         return nil
-    }
-
-    // MARK: - MacBook Display Power Down & Restore
-
-    @discardableResult
-    public func turnOffBuiltinDisplay(displayID: CGDirectDisplayID) -> Bool {
-        // Safety check: Never disable built-in screen if 0 external displays are online
-        guard !getExternalDisplayIDs(builtinID: displayID).isEmpty else {
-            dlog("Not turning off built-in display: no external display online")
-            return false
-        }
-
-        let current = builtinBrightness(for: displayID)
-        if current > 0.05 {
-            UserDefaults.standard.set(current, forKey: "savedBuiltinBrightness")
-        }
-
-        // Disabling powers the panel down; zeroing the backlight too left it dark after re-enable.
-        let disabled = setDisplayEnabled(displayID: displayID, enabled: false)
-        if disabled {
-            // Built-in detection is unreliable while the panel is off, so remember its ID now.
-            UserDefaults.standard.set(Int(displayID), forKey: Self.disabledPanelIDKey)
-        }
-        return disabled
-    }
-
-    @discardableResult
-    public func turnOnBuiltinDisplay(displayID: CGDirectDisplayID) -> Bool {
-        // 1. Re-enable in WindowServer
-        var enabledSuccess = true
-        if !isDisplayActive(displayID) {
-            enabledSuccess = setDisplayEnabled(displayID: displayID, enabled: true)
-            usleep(50_000)
-        }
-
-        // 2. Restore physical backlight to exactly what was previously set
-        let saved = UserDefaults.standard.float(forKey: "savedBuiltinBrightness")
-        let restoreLevel = saved > 0.05 ? saved : 0.75
-        setBuiltinBrightness(for: displayID, level: restoreLevel)
-
-        return enabledSuccess
-    }
-
-    @discardableResult
-    public func setDisplayEnabled(displayID: CGDirectDisplayID, enabled: Bool) -> Bool {
-        guard let configureFunc = slsConfigureDisplayEnabled else {
-            dlog("SLSConfigureDisplayEnabled not found")
-            return false
-        }
-
-        // If already in target state, avoid redundant configuration transaction
-        if enabled && isDisplayActive(displayID) {
-            return true
-        }
-
-        var configRef: CGDisplayConfigRef?
-        let beginStatus = CGBeginDisplayConfiguration(&configRef)
-        guard beginStatus == .success, let config = configRef else {
-            dlog("CGBeginDisplayConfiguration failed: \(beginStatus)")
-            return false
-        }
-
-        let configureStatus = configureFunc(config, displayID, enabled)
-        guard configureStatus == .success else {
-            dlog("SLSConfigureDisplayEnabled(\(displayID), \(enabled)) failed: \(configureStatus)")
-            CGCancelDisplayConfiguration(config)
-            return false
-        }
-
-        // .forSession so a stuck-disabled panel recovers on logout/reboot.
-        let completeStatus = CGCompleteDisplayConfiguration(config, .forSession)
-        if completeStatus != .success {
-            dlog("CGCompleteDisplayConfiguration failed: \(completeStatus)")
-            CGCancelDisplayConfiguration(config)
-            return false
-        }
-
-        dlog("Display \(displayID) \(enabled ? "enabled" : "disabled")")
-        return true
     }
 
     // MARK: - Brightness
