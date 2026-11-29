@@ -586,11 +586,26 @@ nonisolated public protocol AeronEngineProtocol : AnyObject {
     func accessoriesSnapshot()  -> CoreAccessoriesSnapshot
     
     /**
+     * Whether the display answers DDC/CI. Blocks briefly; call off the main thread.
+     */
+    func displayHasDdc(displayId: String)  -> Bool
+    
+    /**
+     * The inputs the display lists. Takes a few seconds; call off the main thread and cache it.
+     */
+    func displayInputSources(displayId: String)  -> Data?
+    
+    /**
      * Game Mode alone, without a full snapshot. `refresh` skips the short cache.
      */
     func gameMode(refresh: Bool)  -> CoreGameModeState
     
     func prepareForTermination() 
+    
+    /**
+     * Reads one DDC/CI value. Blocks for tens of milliseconds; call off the main thread.
+     */
+    func readDisplayVcp(displayId: String, vcp: UInt8)  -> CoreVcpValue?
     
     func refreshAccessoriesAndDocks() 
     
@@ -738,6 +753,28 @@ open func accessoriesSnapshot() -> CoreAccessoriesSnapshot {
 }
     
     /**
+     * Whether the display answers DDC/CI. Blocks briefly; call off the main thread.
+     */
+open func displayHasDdc(displayId: String) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_method_aeronengine_display_has_ddc(self.uniffiClonePointer(),
+        FfiConverterString.lower(displayId),$0
+    )
+})
+}
+    
+    /**
+     * The inputs the display lists. Takes a few seconds; call off the main thread and cache it.
+     */
+open func displayInputSources(displayId: String) -> Data? {
+    return try!  FfiConverterOptionData.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_method_aeronengine_display_input_sources(self.uniffiClonePointer(),
+        FfiConverterString.lower(displayId),$0
+    )
+})
+}
+    
+    /**
      * Game Mode alone, without a full snapshot. `refresh` skips the short cache.
      */
 open func gameMode(refresh: Bool) -> CoreGameModeState {
@@ -752,6 +789,18 @@ open func prepareForTermination() {try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_prepare_for_termination(self.uniffiClonePointer(),$0
     )
 }
+}
+    
+    /**
+     * Reads one DDC/CI value. Blocks for tens of milliseconds; call off the main thread.
+     */
+open func readDisplayVcp(displayId: String, vcp: UInt8) -> CoreVcpValue? {
+    return try!  FfiConverterOptionTypeCoreVcpValue.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_method_aeronengine_read_display_vcp(self.uniffiClonePointer(),
+        FfiConverterString.lower(displayId),
+        FfiConverterUInt8.lower(vcp),$0
+    )
+})
 }
     
 open func refreshAccessoriesAndDocks() {try! rustCall() {
@@ -4377,6 +4426,72 @@ nonisolated public func FfiConverterTypeCoreTriggerSettings_lower(_ value: CoreT
 }
 
 
+nonisolated public struct CoreVcpValue {
+    public var current: UInt16
+    public var max: UInt16
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(current: UInt16, max: UInt16) {
+        self.current = current
+        self.max = max
+    }
+}
+
+
+
+nonisolated extension CoreVcpValue: Equatable, Hashable {
+    public static func ==(lhs: CoreVcpValue, rhs: CoreVcpValue) -> Bool {
+        if lhs.current != rhs.current {
+            return false
+        }
+        if lhs.max != rhs.max {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(current)
+        hasher.combine(max)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreVcpValue: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreVcpValue {
+        return
+            try CoreVcpValue(
+                current: FfiConverterUInt16.read(from: &buf), 
+                max: FfiConverterUInt16.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoreVcpValue, into buf: inout [UInt8]) {
+        FfiConverterUInt16.write(value.current, into: &buf)
+        FfiConverterUInt16.write(value.max, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreVcpValue_lift(_ buf: RustBuffer) throws -> CoreVcpValue {
+    return try FfiConverterTypeCoreVcpValue.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreVcpValue_lower(_ value: CoreVcpValue) -> RustBuffer {
+    return FfiConverterTypeCoreVcpValue.lower(value)
+}
+
+
 nonisolated public struct CoreWattageSnapshot {
     public var supported: Bool
     public var isPluggedIn: Bool
@@ -5855,6 +5970,30 @@ nonisolated fileprivate struct FfiConverterOptionTypeCoreTriggerSettings: FfiCon
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+nonisolated fileprivate struct FfiConverterOptionTypeCoreVcpValue: FfiConverterRustBuffer {
+    typealias SwiftType = CoreVcpValue?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeCoreVcpValue.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeCoreVcpValue.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 nonisolated fileprivate struct FfiConverterOptionTypeCoreAccessoryConnection: FfiConverterRustBuffer {
     typealias SwiftType = CoreAccessoryConnection?
 
@@ -6213,6 +6352,25 @@ nonisolated public func aeronEngineVersion() -> String {
     )
 })
 }
+/**
+ * Inputs to offer when a monitor doesn't list its own.
+ */
+nonisolated public func ddcCommonInputSources() -> Data {
+    return try!  FfiConverterData.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_func_ddc_common_input_sources($0
+    )
+})
+}
+/**
+ * The MCCS name of a display input source (VCP 0x60 value), e.g. "HDMI 1".
+ */
+nonisolated public func ddcInputSourceName(code: UInt8) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_func_ddc_input_source_name(
+        FfiConverterUInt8.lower(code),$0
+    )
+})
+}
 
 nonisolated private enum InitializationResult {
     case ok
@@ -6235,13 +6393,28 @@ nonisolated private let initializationResult: InitializationResult = {
     if (uniffi_aeron_ffi_checksum_func_aeron_engine_version() != 53734) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aeron_ffi_checksum_func_ddc_common_input_sources() != 57200) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aeron_ffi_checksum_func_ddc_input_source_name() != 35751) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_accessories_snapshot() != 1959) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_display_has_ddc() != 16239) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_display_input_sources() != 12162) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_game_mode() != 6383) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_prepare_for_termination() != 31823) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_read_display_vcp() != 10756) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_refresh_accessories_and_docks() != 40513) {

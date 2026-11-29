@@ -123,6 +123,31 @@ public final class SharedCoreEngine {
         return await Task.detached(priority: .utility) { box.engine.telemetry() }.value
     }
 
+    // MARK: DDC/CI reads. They block on the monitor, so they run off the main thread.
+
+    public func displayHasDDC(_ displayID: String) async -> Bool {
+        await startIfNeeded()
+        guard let box else { return false }
+        return await Task.detached(priority: .userInitiated) { box.engine.displayHasDdc(displayId: displayID) }.value
+    }
+
+    public func readDisplayValue(_ vcp: UInt8, from displayID: String) async -> CoreVcpValue? {
+        await startIfNeeded()
+        guard let box else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            box.engine.readDisplayVcp(displayId: displayID, vcp: vcp)
+        }.value
+    }
+
+    /// The inputs the monitor lists. Takes a few seconds, so callers cache it.
+    public func displayInputSources(_ displayID: String) async -> [UInt8]? {
+        await startIfNeeded()
+        guard let box else { return nil }
+        return await Task.detached(priority: .utility) {
+            box.engine.displayInputSources(displayId: displayID).map { [UInt8]($0) }
+        }.value
+    }
+
     /// Game Mode state, read off the main thread. `refresh` skips the engine's short cache.
     public func gameMode(refresh: Bool) async -> CoreGameModeState? {
         await startIfNeeded()

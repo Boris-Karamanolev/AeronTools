@@ -388,7 +388,6 @@ public final class DisplayStateModel {
     private func processReconfigurationBatch() {
         let added = pendingAddedExternals
         pendingAddedExternals.removeAll()
-        DDCController.shared.invalidate()
         defer {
             DisplayHardwareManager.shared.reapplyGamma()
             switchAudioToNewMonitors(added)
@@ -477,10 +476,6 @@ public final class DisplayStateModel {
             connectTasks.removeValue(forKey: id)?.cancel()
             DisplayHardwareManager.shared.forgetGamma(for: id)
         }
-        if !removed.isEmpty || !connected.isEmpty {
-            DDCController.shared.invalidate()
-        }
-
         if detected != externalDisplays {
             externalDisplays = detected
         }
@@ -563,7 +558,9 @@ public final class DisplayStateModel {
             guard let display = externalDisplays.first(where: { $0.id == id }) else { return }
             let saved = MonitorSettingsStore.shared.settings(for: display.settingsKey)
             let isNative = DisplayHardwareManager.shared.supportsNativeBrightness(id)
-            let hasDDC = await DDCController.shared.hasService(for: id)
+            let engine = SharedCoreEngine.shared
+            let engineID = Self.engineDisplayID(id)
+            let hasDDC = await engine.displayHasDDC(engineID)
             guard !Task.isCancelled else { return }
 
             mutateDisplay(id) { $0.hasHardwareControl = isNative || hasDDC }
@@ -574,7 +571,7 @@ public final class DisplayStateModel {
                 updateBrightness(for: id, level: level)
             } else if let brightness = saved?.brightness, !isNative {
                 updateBrightness(for: id, level: brightness)
-            } else if hasDDC, !isNative, let reading = await DDCController.shared.read(DDCVCP.brightness, from: id), reading.max > 0 {
+            } else if hasDDC, !isNative, let reading = await engine.readDisplayValue(DDCVCP.brightness, from: engineID), reading.max > 0 {
                 guard !Task.isCancelled else { return }
                 mutateDisplay(id) { $0.brightness = Float(reading.current) / Float(reading.max) }
             }
@@ -586,7 +583,7 @@ public final class DisplayStateModel {
                 if saved?.isMuted == true {
                     setMonitorMuted(true, for: id)
                 }
-            } else if let reading = await DDCController.shared.read(DDCVCP.volume, from: id), reading.max > 0 {
+            } else if let reading = await engine.readDisplayValue(DDCVCP.volume, from: engineID), reading.max > 0 {
                 guard !Task.isCancelled else { return }
                 mutateDisplay(id) { $0.volume = Float(reading.current) / Float(reading.max) }
             }
@@ -968,7 +965,7 @@ public final class DisplayStateModel {
 
     /// Inputs to offer: what the monitor reported, else the common ones.
     public func inputChoices(for display: ExternalDisplayInfo) -> [UInt8] {
-        var choices = display.inputSources.isEmpty ? InputSource.commonCodes : display.inputSources
+        var choices = display.inputSources.isEmpty ? [UInt8](ddcCommonInputSources()) : display.inputSources
         if let current = display.currentInput, !choices.contains(current) {
             choices.insert(current, at: 0)
         }
@@ -983,7 +980,8 @@ public final class DisplayStateModel {
     }
 
     public func refreshInputSource(for displayID: CGDirectDisplayID) async {
-        guard let reading = await DDCController.shared.read(DDCVCP.inputSource, from: displayID) else { return }
+        let engineID = Self.engineDisplayID(displayID)
+        guard let reading = await SharedCoreEngine.shared.readDisplayValue(DDCVCP.inputSource, from: engineID) else { return }
         // Some monitors report the input in the high byte.
         let code = UInt8(truncatingIfNeeded: reading.current & 0xFF == 0 ? reading.current >> 8 : reading.current)
         mutateDisplay(displayID) { $0.currentInput = code }
@@ -992,8 +990,7 @@ public final class DisplayStateModel {
     /// Reads the capabilities string once per monitor and caches the input list.
     public func loadInputSources(for displayID: CGDirectDisplayID) async {
         guard let display = externalDisplays.first(where: { $0.id == displayID }),
-              let capabilities = await DDCController.shared.capabilities(for: displayID) else { return }
-        let sources = DDCProtocol.inputSources(fromCapabilities: capabilities)
+              let sources = await SharedCoreEngine.shared.displayInputSources(Self.engineDisplayID(displayID)) else { return }
         MonitorSettingsStore.shared.update(display.settingsKey) { $0.inputSources = sources }
         mutateDisplay(displayID) { $0.inputSources = sources }
     }

@@ -305,7 +305,7 @@ public struct SettingsView: View {
                                         Text("Unknown").tag(UInt8(0))
                                     }
                                     ForEach(model.inputChoices(for: display), id: \.self) { code in
-                                        Text(InputSource.name(for: code)).tag(code)
+                                        Text(ddcInputSourceName(code: code)).tag(code)
                                     }
                                 }
                             } else {

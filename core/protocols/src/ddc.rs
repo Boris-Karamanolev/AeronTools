@@ -113,13 +113,24 @@ pub fn input_sources_from_capabilities(caps: &str) -> Vec<u8> {
     Vec::new()
 }
 
-/// Human-readable MCCS VCP 0x60 input source label.
+/// Offered when a monitor doesn't list its inputs: DisplayPort 1–2, HDMI 1–2 and USB-C.
+pub const COMMON_INPUT_SOURCES: [u8; 5] = [0x0F, 0x10, 0x11, 0x12, 0x1B];
+
+/// Human-readable MCCS VCP 0x60 input source label. Vendors reuse codes freely, so unknown
+/// values fall back to hex.
 pub fn input_source_name(code: u8) -> String {
     match code {
         0x01 => "VGA 1".into(),
         0x02 => "VGA 2".into(),
         0x03 => "DVI 1".into(),
         0x04 => "DVI 2".into(),
+        0x05 => "Composite 1".into(),
+        0x06 => "Composite 2".into(),
+        0x07 => "S-Video 1".into(),
+        0x08 => "S-Video 2".into(),
+        0x0C => "Component 1".into(),
+        0x0D => "Component 2".into(),
+        0x0E => "Component 3".into(),
         0x0F => "DisplayPort 1".into(),
         0x10 => "DisplayPort 2".into(),
         0x11 => "HDMI 1".into(),
@@ -145,6 +156,36 @@ mod tests {
         let reply = [0x6E, 0x88, 0x02, 0x00, 0x10, 0x00, 0x00, 0x64, 0x00, 0x4B, 0x00];
         let parsed = parse_vcp_reply(&reply, vcp::BRIGHTNESS).unwrap();
         assert_eq!(parsed, VcpValue { current: 75, max: 100 });
+    }
+
+    #[test]
+    fn checksum_starts_from_the_host_and_sub_address_seed() {
+        let checksum = (0x6E ^ 0x51) ^ 0x82 ^ 0x01 ^ 0x10;
+        assert_eq!(checksummed(&[0x82, 0x01, 0x10]), vec![0x82, 0x01, 0x10, checksum]);
+        assert_eq!(get_vcp_packet(vcp::BRIGHTNESS), vec![0x82, 0x01, 0x10, checksum]);
+        assert_eq!(set_vcp_packet(vcp::BRIGHTNESS, 0x012C), checksummed(&[0x84, 0x03, 0x10, 0x01, 0x2C]));
+    }
+
+    #[test]
+    fn rejects_replies_for_another_code_or_unsupported() {
+        let other_code = [0x6E, 0x88, 0x02, 0x00, 0x62, 0x00, 0x00, 0x64, 0x00, 0x32, 0x00];
+        assert_eq!(parse_vcp_reply(&other_code, vcp::BRIGHTNESS), None);
+        let unsupported = [0x6E, 0x88, 0x02, 0x01, 0x10, 0x00, 0x00, 0x64, 0x00, 0x32, 0x00];
+        assert_eq!(parse_vcp_reply(&unsupported, vcp::BRIGHTNESS), None);
+    }
+
+    #[test]
+    fn reads_capability_fragments_in_order() {
+        let fragment = [0x6E, 0x80 | 6, 0xE3, 0x00, 0x20, b'v', b'c', b'p'];
+        assert_eq!(parse_capabilities_fragment(&fragment, 0x20), Some(b"vcp".to_vec()));
+        assert_eq!(parse_capabilities_fragment(&fragment, 0x00), None);
+        let end = [0x6E, 0x80 | 3, 0xE3, 0x00, 0x23];
+        assert_eq!(parse_capabilities_fragment(&end, 0x23), Some(Vec::new()));
+    }
+
+    #[test]
+    fn finds_no_inputs_without_a_60_entry() {
+        assert!(input_sources_from_capabilities("(vcp(10 12))").is_empty());
     }
 
     #[test]
