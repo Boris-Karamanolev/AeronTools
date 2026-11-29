@@ -2,7 +2,7 @@
 //! write queue, and the bus lock that keeps their traffic apart.
 
 use std::collections::HashMap;
-use std::ffi::{c_void, CStr, CString};
+use std::ffi::{c_void, CString};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -342,45 +342,6 @@ impl MacosBackend {
     pub(super) fn ddc_read(&self, service: CFTypeRef, vcp: u8) -> Option<ddc::VcpValue> {
         self.ddc_reader_for(service)?.read(vcp)
     }
-}
-
-fn read_cf_string_prop(entry: IoObjectT, key: &str) -> Option<String> {
-    let ckey = CString::new(key).ok()?;
-    let cf_key = unsafe {
-        CFStringCreateWithCString(std::ptr::null(), ckey.as_ptr(), K_CF_STRING_ENCODING_UTF8)
-    };
-    if cf_key.is_null() {
-        return None;
-    }
-    let val = unsafe { IORegistryEntryCreateCFProperty(entry, cf_key, std::ptr::null(), 0) };
-    unsafe { CFRelease(cf_key) };
-    if val.is_null() {
-        return None;
-    }
-    let result = if unsafe { CFGetTypeID(val) == CFStringGetTypeID() } {
-        let mut buf = [0i8; 256];
-        let ok = unsafe {
-            CFStringGetCString(
-                val,
-                buf.as_mut_ptr(),
-                buf.len() as isize,
-                K_CF_STRING_ENCODING_UTF8,
-            )
-        };
-        if ok != 0 {
-            Some(
-                unsafe { CStr::from_ptr(buf.as_ptr()) }
-                    .to_string_lossy()
-                    .into_owned(),
-            )
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    unsafe { CFRelease(val) };
-    result
 }
 
 fn read_ancestor_identity(entry: IoObjectT) -> Option<ddc::MonitorIdentity> {

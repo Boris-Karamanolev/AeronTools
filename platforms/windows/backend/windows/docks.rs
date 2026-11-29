@@ -1,9 +1,7 @@
-//! USB / Thunderbolt 4 dock port topology from the SetupAPI PnP device tree: the device records,
-//! the USB nodes built from them, and a short-lived cache of the result.
+//! USB / Thunderbolt 4 dock port topology from the SetupAPI PnP device tree: the device records
+//! and the USB nodes built from them.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use aeron_protocols::dock_topology::{
     self, DockLayout, DockModel, UsbNode, USB_BILLBOARD_CLASS, USB_HUB_CLASS,
@@ -21,20 +19,7 @@ use windows_sys::Win32::Devices::Properties::{
 };
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 
-const DOCK_SCAN_CACHE_TTL: Duration = Duration::from_secs(5);
-
-pub(crate) fn cached_dock_layouts() -> (DockLayout, DockLayout) {
-    static CACHE: Mutex<Option<(Instant, DockLayout, DockLayout)>> = Mutex::new(None);
-    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, razer, satechi)) = guard.as_ref() {
-        if at.elapsed() < DOCK_SCAN_CACHE_TTL {
-            return (razer.clone(), satechi.clone());
-        }
-    }
-    let scanned = scan_windows_usb_docks();
-    *guard = Some((Instant::now(), scanned.0.clone(), scanned.1.clone()));
-    scanned
-}
+use crate::platform_shared::encode_location_id;
 
 // MARK: - Windows PnP USB Dock Port Topology Scanner
 
@@ -51,7 +36,7 @@ struct WinPnpUsbRecord {
     class_name: Option<String>,
 }
 
-fn scan_windows_usb_docks() -> (DockLayout, DockLayout) {
+pub(crate) fn scan_windows_usb_docks() -> (DockLayout, DockLayout) {
     let records = query_windows_pnp_usb();
     if records.is_empty() {
         return (DockLayout::empty_razer(), DockLayout::empty_satechi());
@@ -306,7 +291,7 @@ fn build_windows_usb_nodes(records: &[WinPnpUsbRecord]) -> Vec<UsbNode> {
         let parent_id = parent_key.as_ref().and_then(|k| id_map.get(k).copied());
 
         let (bus, port_chain) = resolve_windows_bus_and_ports(&key, &record_by_key, &pci_bus_map);
-        let location_id = encode_location_id(bus, &port_chain);
+        let location_id = encode_location_id(bus.into(), &port_chain);
 
         let is_root = is_windows_root_hub(&key);
         let (vendor_id, product_id) = if is_root {
@@ -468,15 +453,6 @@ fn resolve_windows_bus_and_ports(
 
     ports_rev.reverse();
     (bus, ports_rev)
-}
-
-fn encode_location_id(bus: u8, ports: &[u8]) -> u32 {
-    let mut loc = (bus as u32) << 24;
-    for (idx, &port) in ports.iter().take(6).enumerate() {
-        let shift = 20 - (idx as u32) * 4;
-        loc |= ((port & 0x0F) as u32) << shift;
-    }
-    loc
 }
 
 /// Parses `"Port_#0004.Hub_#0002"` -> `Some(4)`.

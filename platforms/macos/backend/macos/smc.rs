@@ -5,7 +5,7 @@ use std::ffi::{c_void, CStr, CString};
 
 use super::ffi::*;
 
-// MARK: - AppleSMC Client (exact 80-byte kernel SMCParamStruct from SMCConnection.swift)
+// MARK: - AppleSMC client (the kernel's 80-byte SMCParamStruct)
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

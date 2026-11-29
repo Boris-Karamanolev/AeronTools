@@ -2,9 +2,10 @@
 
 use std::process::Command;
 
-use aeron_protocols::models::{GameModePolicy, GameModeState};
+use aeron_protocols::models::GameModeState;
 
 use super::LinuxBackend;
+use crate::platform_shared::game_mode_active;
 
 impl LinuxBackend {
     /// What `read_game_mode` reports.
@@ -20,15 +21,9 @@ impl LinuxBackend {
             .map(|o| String::from_utf8_lossy(&o.stdout).contains("is active"))
             .unwrap_or(false);
 
-        let is_active = match self.game_mode_policy {
-            GameModePolicy::ForcedOn => true,
-            GameModePolicy::ForcedOff => false,
-            GameModePolicy::Automatic => gamescope_running || gamemoded_active,
-        };
-
         GameModeState {
             supported: true,
-            is_active,
+            is_active: game_mode_active(self.game_mode_policy, gamescope_running || gamemoded_active),
             policy: self.game_mode_policy,
             backend_name: if gamescope_running {
                 "SteamOS GameScope".into()

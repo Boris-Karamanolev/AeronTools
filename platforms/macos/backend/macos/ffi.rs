@@ -1,6 +1,7 @@
-//! CoreGraphics, IOKit, CoreFoundation and libc bindings the macOS backend calls.
+//! CoreGraphics, IOKit, CoreFoundation and libc bindings the macOS backend calls, and the
+//! IORegistry string reader its files share.
 
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
 
 // MARK: - CoreGraphics / IOKit / CoreFoundation FFI
 
@@ -61,6 +62,8 @@ extern "C" {
     pub(super) fn IOServiceClose(connect: IoConnectT) -> KernReturn;
     pub(super) fn IOObjectRelease(object: IoObjectT) -> KernReturn;
     pub(super) fn IOObjectRetain(object: IoObjectT) -> KernReturn;
+    pub(super) fn IOObjectConformsTo(object: IoObjectT, class_name: *const c_char) -> u32;
+    pub(super) fn IORegistryEntryGetRegistryEntryID(entry: IoObjectT, entry_id: *mut u64) -> KernReturn;
     pub(super) fn IORegistryEntryCreateCFProperty(
         entry: IoObjectT,
         key: CFStringRef,
@@ -72,6 +75,13 @@ extern "C" {
         plane: *const c_char,
         parent: *mut IoObjectT,
     ) -> KernReturn;
+    pub(super) fn IORegistryEntrySearchCFProperty(
+        entry: IoObjectT,
+        plane: *const c_char,
+        key: CFStringRef,
+        allocator: CFAllocatorRef,
+        options: u32,
+    ) -> CFTypeRef;
     pub(super) fn IOConnectCallStructMethod(
         connection: IoConnectT,
         selector: u32,
@@ -156,4 +166,51 @@ extern "C" {
         newp: *const c_void,
         newlen: usize,
     ) -> c_int;
+}
+
+// MARK: - IORegistry strings
+
+/// A registry entry's string property, trimmed. None when it's missing, empty or not a string.
+pub(super) fn read_cf_string_prop(entry: IoObjectT, key: &str) -> Option<String> {
+    let ckey = CString::new(key).ok()?;
+    let cf_key = unsafe {
+        CFStringCreateWithCString(std::ptr::null(), ckey.as_ptr(), K_CF_STRING_ENCODING_UTF8)
+    };
+    if cf_key.is_null() {
+        return None;
+    }
+    let val = unsafe { IORegistryEntryCreateCFProperty(entry, cf_key, std::ptr::null(), 0) };
+    unsafe { CFRelease(cf_key) };
+    cf_to_string_and_release(val)
+}
+
+/// Copies a CFString out and releases it. Takes ownership of `val`, which may be null.
+pub(super) fn cf_to_string_and_release(val: CFTypeRef) -> Option<String> {
+    if val.is_null() {
+        return None;
+    }
+    let result = if unsafe { CFGetTypeID(val) == CFStringGetTypeID() } {
+        let mut buf = [0i8; 256];
+        let ok = unsafe {
+            CFStringGetCString(
+                val,
+                buf.as_mut_ptr(),
+                buf.len() as isize,
+                K_CF_STRING_ENCODING_UTF8,
+            )
+        };
+        if ok != 0 {
+            let s = unsafe { CStr::from_ptr(buf.as_ptr()) }
+                .to_string_lossy()
+                .trim()
+                .to_string();
+            (!s.is_empty()).then_some(s)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    unsafe { CFRelease(val) };
+    result
 }

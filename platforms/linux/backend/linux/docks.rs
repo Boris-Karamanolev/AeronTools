@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use aeron_protocols::dock_topology::{self, DockLayout, DockModel, ThunderboltNode, UsbNode};
 
+use crate::platform_shared::encode_location_id;
+
 pub(crate) fn scan_sysfs_usb_docks() -> (DockLayout, DockLayout) {
     let usb_nodes = scan_sysfs_usb_nodes();
     let tb_nodes = scan_sysfs_thunderbolt_nodes();
@@ -215,15 +217,6 @@ fn parse_sysfs_usb_path(sys_name: &str) -> (Option<String>, Vec<u8>) {
         Some(format!("{bus}-{}", parts[..parts.len() - 1].join(".")))
     };
     (parent, chain)
-}
-
-fn encode_location_id(bus_group: u32, port_chain: &[u8]) -> u32 {
-    let mut loc = (bus_group & 0xFF) << 24;
-    for (i, &port) in port_chain.iter().take(6).enumerate() {
-        let shift = 20 - (i as u32 * 4);
-        loc |= ((port as u32) & 0x0F) << shift;
-    }
-    loc
 }
 
 fn find_pci_controller_key(canonical: &Path) -> Option<String> {

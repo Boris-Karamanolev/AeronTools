@@ -15,7 +15,7 @@ use crate::{device_events, AeronCore};
 #[cfg(target_os = "linux")]
 use crate::linux;
 #[cfg(target_os = "macos")]
-use crate::macos_dock;
+use crate::macos;
 #[cfg(target_os = "windows")]
 use crate::windows;
 
@@ -35,7 +35,7 @@ pub(crate) struct WatchWake {
     pub(crate) shutdown: bool,
 }
 
-/// With no OS device notifications, scan this often as before.
+/// With no OS device notifications, scan this often.
 const FALLBACK_SCAN: Duration = Duration::from_secs(4);
 /// With no OS network notifications, re-read the dock Ethernet link this often while a dock has one.
 const FALLBACK_LINK_CHECK: Duration = Duration::from_secs(5);
@@ -48,7 +48,7 @@ const DISPLAY_POLICY_TICK: Duration = Duration::from_secs(1);
 fn scan_host_docks() -> (DockLayout, DockLayout) {
     #[cfg(target_os = "macos")]
     {
-        macos_dock::scan_macos_usb_docks()
+        macos::scan_macos_usb_docks()
     }
     #[cfg(target_os = "linux")]
     {
@@ -56,7 +56,7 @@ fn scan_host_docks() -> (DockLayout, DockLayout) {
     }
     #[cfg(target_os = "windows")]
     {
-        windows::cached_dock_layouts()
+        windows::scan_windows_usb_docks()
     }
 }
 
@@ -259,8 +259,8 @@ pub(crate) fn start(
                     || (!sources.network && dock_ethernet && now >= last_link_check + FALLBACK_LINK_CHECK);
 
                 if scan {
-                    // Dock walks and HID probes stay off `inner`. Windows shells out to
-                    // PowerShell here; holding `inner` across that freezes brightness sliders.
+                    // Dock walks and HID probes stay off `inner`: the SetupAPI walk on Windows is
+                    // slow, and holding `inner` across it freezes brightness sliders.
                     let (razer, satechi) = scan_host_docks();
                     if let Ok(mut h) = hid_arc.lock() {
                         h.set_dock_layouts(razer, satechi);
