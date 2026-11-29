@@ -13,12 +13,34 @@
 // frontend), when an entry names a field that no longer exists, or when a frontend's code
 // disagrees with its entry.
 //
+// What "uses" means, and so what the check can and cannot prove. A frontend uses a field when
+// the field's camelCase name appears as a whole word anywhere in its source, outside comments and
+// TypeScript type declarations. Nothing ties that word to the model it came from.
+//   - "hidden" is the strong half: the name appears nowhere, so the frontend can't be reading
+//     the field. It can fail for nothing, when the word is there as something else (a local
+//     variable, a field of another struct). SNAPSHOT_KEYS below is the way out for a struct whose
+//     field names are that common.
+//   - "shown" and "gated" are the weak half: they prove only that the word is in the source.
+//     Another struct's field of the same name satisfies them (`name`, `connected`, `brightness`,
+//     `isCharging`), and so does a write-only mention, as when a field is copied into a request
+//     and never put on screen. A field that is really gone from the UI still passes while any
+//     such mention is left. For "gated", the capability's name must appear somewhere too, not
+//     necessarily around the field.
+//   - Only the frontend's own directory is read. A field that a frontend reaches through shared
+//     code (the Steam Deck panel imports ui/src/compositeSettings.ts) isn't seen there; give it
+//     "internal" if the frontend has no control or readout of its own for it.
+// Matching `<snapshotKey>.<field>` access paths instead was tried and left out: the frontends
+// reach fields through locals (`const mouse = acc.keychronM3Mini`), destructuring, callbacks
+// (`displays.map((d) => d.brightness)`) and, in Swift, key paths and bindings, so a path match
+// would miss most real uses and fail "shown" fields that are plainly on screen.
+//
 //   node scripts/parity/check.mjs           check
 //   node scripts/parity/check.mjs --report  also print each frontend's hidden and gated fields
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripComments } from "./strip-comments.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const manifestPath = join(root, "scripts", "parity", "manifest.json");
@@ -99,7 +121,8 @@ function listFiles(dir, ext, skip) {
 
 /** Drops comments and TypeScript type declarations, which mention fields without using them. */
 function codeOnly(text, typescript) {
-  let code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  // Not a regex over `//`: that also cut the rest of a line after "http://" in a string.
+  const code = stripComments(text);
   if (!typescript) return code;
   const decl = /(?:export\s+)?(?:interface\s+\w+[^{]*|type\s+\w+(?:<[^>]*>)?\s*=\s*)\{/g;
   let result = "";
