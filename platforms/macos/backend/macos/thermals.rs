@@ -6,7 +6,7 @@ use std::ffi::{c_void, CStr, CString};
 use aeron_protocols::models::{FanReading, ThermalPressure, ThermalSnapshot};
 
 use super::ffi::*;
-use super::power::{dict_i64, read_smart_battery_dict};
+use super::power::battery_celsius;
 use super::smc::SmcClient;
 use super::MacosBackend;
 
@@ -60,12 +60,10 @@ impl MacosBackend {
         }
         drop(smc_guard);
 
-        let mut battery_celsius = read_smart_battery_dict()
-            .and_then(|dict| {
-                dict_i64(&dict, "Temperature")
-                    .filter(|&v| v > 0)
-                    .map(|v| v as f64 / 100.0)
-            })
+        let mut battery_celsius = self
+            .smart_battery_for_thermals()
+            .as_ref()
+            .and_then(battery_celsius)
             .or(smc_battery_celsius);
 
         // Fallback to Apple Silicon IOHIDEventSystemClient thermal sensors whenever SMC keys are unavailable
