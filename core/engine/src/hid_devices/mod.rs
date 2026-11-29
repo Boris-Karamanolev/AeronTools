@@ -1,0 +1,754 @@
+//! Cross-platform HID device discovery and communication via `hidapi`.
+//! Speaks Logitech HID++ 1.0/2.0 (Unifying, Logi Bolt, LIGHTSPEED, USB, BLE),
+//! Keychron 4K (receiver, USB cable, BLE), and Razer Chroma protocols across macOS, Linux, and Windows.
+//!
+//! This file holds the manager, the device scan and the published snapshot. Each vendor's
+//! discovery and settings live in its own file: `logitech`, `keychron_mouse` and `razer`.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::thread::ThreadId;
+use std::time::{Duration, Instant};
+
+use aeron_protocols::dock_topology::DockLayout;
+use aeron_protocols::hidpp::{self, DeviceKind, MxWheelMode, PairedDevice, ReceiverFamily};
+use aeron_protocols::keychron::{self, KeychronSettingsBlock};
+use aeron_protocols::logitech_g::{self, TriggerSettings};
+use aeron_protocols::logitech_keyboard::{
+    self, BacklightConfig, BacklightEffect, RgbEffect, RgbLighting,
+};
+use aeron_protocols::models::{
+    AccessoriesSnapshot, AccessoryButtonAction, AccessoryConnection, KeychronM3MiniState,
+    LogitechGKeyboardState, LogitechGMouseState, MxKeyboardKey, MxKeyboardState, MxMasterOptions,
+    MxMasterState,
+    MxThumbwheelAction, RazerDockState, SatechiHubState, default_rgb_lighting,
+};
+use aeron_protocols::razer_chroma::{self, RazerLighting, ReplyStatus};
+use hidapi::{BusType, HidApi, HidDevice};
+use tracing::{debug, warn};
+
+use crate::accessory_store;
+#[cfg(target_os = "macos")]
+use crate::hid_input::{GMouseLive, KeyboardLive, MxLive};
+#[cfg(target_os = "macos")]
+use crate::input_session::DeviceRuntime;
+use crate::input_session::{DeviceWrite, Interest, PathSession};
+
+mod keychron_mouse;
+mod logitech;
+mod razer;
+
+use keychron_mouse::KeychronLink;
+
+pub struct HidManager {
+    api: Option<HidApi>,
+    /// Thread that created the IOHIDManager. macOS pins that manager to the
+    /// thread's run loop; enumerating elsewhere is a PAC trap in CFRunLoopAddSource.
+    api_thread: Option<ThreadId>,
+    state: AccessoriesSnapshot,
+    mx_master_path: Option<(String, u8)>,
+    mx_keyboard_path: Option<(String, u8)>,
+    logitech_g_mouse_path: Option<(String, u8)>,
+    logitech_g_keyboard_path: Option<(String, u8)>,
+    g_keyboard_effect_indices: HashMap<RgbEffect, u8>,
+    keychron_path: Option<(String, bool)>,
+    keychron_settings_block: Option<KeychronSettingsBlock>,
+    /// Open Keychron receiver / cable handles, kept open so the reports the receiver and mouse send
+    /// on their own (link changes, DPI button, charging) are buffered between scans.
+    keychron_links: HashMap<String, KeychronLink>,
+    /// Set for a scan the user or a wake asked for; such a scan re-reads every device.
+    forced_scan: bool,
+    razer_dock_path: Option<String>,
+    sessions: Vec<PathSession>,
+    stored: accessory_store::Stored,
+    mx_backlight: Option<BacklightConfig>,
+    g_mouse_primed: bool,
+    g_keyboard_primed: bool,
+    /// Receivers that were asked for link notifications (register 0x00).
+    receiver_notifications: HashSet<String>,
+    /// The G mouse was put in host mode (onboard profiles off) and must be handed back on quit.
+    /// Unlike `g_mouse_primed`, a sleeping mouse doesn't clear it: it may still be in host mode.
+    g_mouse_hosted: bool,
+    /// Settings the Keychron mouse didn't take (it was dozing), retried on the next scan.
+    keychron_pending_write: Option<(String, KeychronSettingsBlock)>,
+    /// The last scan found a device that only answers when asked: a wireless one behind a receiver
+    /// with no input session, whose sleep, wake and battery raise no OS event.
+    needs_recheck: bool,
+    /// Called when an input session changes what the snapshot shows, so it is published right away.
+    change_hook: Option<ChangeHook>,
+}
+
+pub type ChangeHook = Arc<dyn Fn() + Send + Sync>;
+
+/// How often the devices behind `needs_recheck` are asked again. Opening a settings page or a
+/// wake still rescans at once.
+const ACCESSORY_RECHECK: Duration = Duration::from_secs(60);
+
+impl Default for HidManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+thread_local! {
+    // Set on the thread whose run loop hidapi's global IOHIDManager is scheduled on.
+    static OWNS_HIDAPI: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Keeps the thread that first initialized hidapi alive. On macOS hidapi schedules its global
+/// IOHIDManager on that thread's run loop and never unschedules it, so if the thread exits, the
+/// next device added during any later enumeration is scheduled on a freed run loop and crashes.
+pub(crate) fn park_if_hidapi_owner() {
+    if OWNS_HIDAPI.with(|owns| owns.get()) {
+        loop {
+            std::thread::park();
+        }
+    }
+}
+
+#[derive(Default)]
+struct ScanSeen {
+    mx_master: bool,
+    mx_keyboard: bool,
+    logitech_g_mouse: bool,
+    logitech_g_keyboard: bool,
+    keychron: bool,
+    razer_dock_hid: bool,
+}
+
+impl HidManager {
+    pub fn new() -> Self {
+        let mut state = default_accessories_snapshot();
+        let stored = accessory_store::apply(&mut state);
+        Self {
+            api: None,
+            api_thread: None,
+            state,
+            mx_master_path: None,
+            mx_keyboard_path: None,
+            logitech_g_mouse_path: None,
+            logitech_g_keyboard_path: None,
+            g_keyboard_effect_indices: HashMap::new(),
+            keychron_path: None,
+            keychron_settings_block: None,
+            keychron_links: HashMap::new(),
+            forced_scan: false,
+            razer_dock_path: None,
+            sessions: Vec::new(),
+            stored,
+            mx_backlight: None,
+            g_mouse_primed: false,
+            g_keyboard_primed: false,
+            receiver_notifications: HashSet::new(),
+            g_mouse_hosted: false,
+            keychron_pending_write: None,
+            needs_recheck: false,
+            change_hook: None,
+        }
+    }
+
+    pub fn set_change_hook(&mut self, hook: ChangeHook) {
+        self.change_hook = Some(hook);
+    }
+
+    /// How long the watcher may wait before scanning again with no OS event, if it must at all.
+    pub fn recheck_interval(&self) -> Option<Duration> {
+        self.needs_recheck.then_some(ACCESSORY_RECHECK)
+    }
+
+    /// A dock with an Ethernet port is attached, so its link state is worth following.
+    pub fn has_dock_ethernet(&self) -> bool {
+        self.state.razer_dock.ports.ethernet_interface.is_some()
+            || self.state.satechi_hub.ports.ethernet_interface.is_some()
+    }
+
+    /// Re-reads the dock Ethernet link state after a network change, without rescanning devices.
+    pub fn refresh_link_state(&mut self) {
+        for layout in [&mut self.state.razer_dock.ports, &mut self.state.satechi_hub.ports] {
+            layout.ethernet_link_active = layout
+                .ethernet_interface
+                .as_deref()
+                .and_then(crate::net_link::link_active);
+        }
+    }
+
+    pub fn snapshot(&self) -> AccessoriesSnapshot {
+        let mut snap = self.state.clone();
+        for session in &self.sessions {
+            let Ok(live) = session.runtime.lock() else {
+                continue;
+            };
+            if let Some(mx) = &live.mx {
+                let options = &mx.options;
+                snap.mx_master.dpi = mx.dpi;
+                snap.mx_master.wheel_mode = mx.wheel_mode;
+                snap.mx_master.smart_shift_enabled = mx.smart_shift_enabled;
+                snap.mx_master.smart_shift_threshold = mx.smart_shift_threshold;
+                if let Some(percent) = mx.battery_percent {
+                    snap.mx_master.battery_percent = Some(percent);
+                    snap.mx_master.is_charging = mx.is_charging;
+                }
+                snap.mx_master.standard_vertical_scroll = options.standard_vertical_scroll;
+                snap.mx_master.smooth_scrolling = options.smooth_scrolling;
+                snap.mx_master.scroll_speed_multiplier = options.scroll_speed_multiplier;
+                snap.mx_master.thumbwheel_action = options.thumbwheel_action;
+                snap.mx_master.invert_thumbwheel = options.invert_thumbwheel;
+                snap.mx_master.middle_button_action = options.middle_button_action;
+                snap.mx_master.back_button_action = options.back_button_action;
+                snap.mx_master.forward_button_action = options.forward_button_action;
+                snap.mx_master.gesture_button_action = options.gesture_button_action;
+                snap.mx_master.mode_shift_button_action = options.mode_shift_button_action;
+                snap.mx_master.haptic_panel_button_action = options.haptic_panel_button_action;
+                snap.mx_master.gestures_enabled = options.gestures_enabled;
+                snap.mx_master.gesture_up_action = options.gesture_up_action;
+                snap.mx_master.gesture_down_action = options.gesture_down_action;
+                snap.mx_master.gesture_left_action = options.gesture_left_action;
+                snap.mx_master.gesture_right_action = options.gesture_right_action;
+                snap.mx_master.saves_to_mouse = options.saves_to_mouse;
+            }
+            if let Some(keyboard) = &live.keyboard {
+                snap.mx_keyboard.key_actions = keyboard.actions.clone();
+                if let Some(percent) = keyboard.battery_percent {
+                    snap.mx_keyboard.battery_percent = Some(percent);
+                    snap.mx_keyboard.is_charging = keyboard.is_charging;
+                }
+                snap.mx_keyboard.backlight_available = keyboard.backlight.is_some();
+                let mut keys: Vec<MxKeyboardKey> = keyboard
+                    .keys
+                    .iter()
+                    .map(|key| MxKeyboardKey {
+                        position: key.f_key_position,
+                        task_id: key.task,
+                        divertable: key.divertable,
+                    })
+                    .collect();
+                keys.sort_by_key(|key| key.position);
+                keys.dedup_by_key(|key| key.position);
+                snap.mx_keyboard.keys = keys;
+                if let Some(cfg) = &keyboard.backlight {
+                    snap.mx_keyboard.backlight_enabled = cfg.is_enabled;
+                    snap.mx_keyboard.automatic_brightness = cfg.is_automatic_brightness();
+                    snap.mx_keyboard.battery_saving = cfg.is_battery_saving();
+                    snap.mx_keyboard.backlight_level = cfg.level;
+                    snap.mx_keyboard.duration_seconds = cfg.duration_seconds();
+                    let effects = cfg.supported_effects();
+                    if !effects.is_empty() {
+                        snap.mx_keyboard.supported_effects = effects;
+                    }
+                }
+                if let Some(effect) = keyboard.backlight_effect {
+                    snap.mx_keyboard.backlight_effect = effect;
+                }
+                if let Some(standard) = keyboard.fn_standard {
+                    snap.mx_keyboard.fn_inversion = Some(standard);
+                }
+                if let Some(host) = keyboard.current_host {
+                    snap.mx_keyboard.current_host = Some(host);
+                }
+            }
+            if let Some(mouse) = &live.g_mouse {
+                snap.logitech_g_mouse.back_button_action = mouse.back;
+                snap.logitech_g_mouse.forward_button_action = mouse.forward;
+                snap.logitech_g_mouse.dpi = mouse.dpi;
+                snap.logitech_g_mouse.lift_off_distance = mouse.lift_off;
+                snap.logitech_g_mouse.report_rate_hz = mouse.report_rate_hz;
+                snap.logitech_g_mouse.triggers = Some(mouse.triggers);
+                snap.logitech_g_mouse.saves_to_onboard_profile = mouse.saves_profile;
+                if let Some(percent) = mouse.battery_percent {
+                    snap.logitech_g_mouse.battery_percent = Some(percent);
+                    snap.logitech_g_mouse.is_charging = mouse.is_charging;
+                }
+            }
+        }
+        snap
+    }
+
+    pub fn shutdown(&mut self) {
+        let sessions = std::mem::take(&mut self.sessions);
+        for session in sessions {
+            session.stop();
+        }
+        // macOS sessions hand the G mouse back on stop. Elsewhere there's no session, so leave host mode
+        // here; otherwise the mouse ignores its onboard profile (and G HUB) until it's power-cycled.
+        #[cfg(not(target_os = "macos"))]
+        if self.g_mouse_hosted {
+            if let Some((path, dev_idx)) = self.logitech_g_mouse_path.clone() {
+                if let Some(dev) = self.open_path(&path) {
+                    if let Some(feature) =
+                        self.resolve_feature(&dev, dev_idx, logitech_g::FEATURE_ONBOARD_PROFILES)
+                    {
+                        let packet =
+                            hidpp::make_long_packet(dev_idx, feature, 1, hidpp::SOFTWARE_ID, &[0x01]);
+                        let _ = self.hidpp_request(&dev, &packet);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn set_dock_layouts(&mut self, razer: DockLayout, satechi: DockLayout) {
+        self.state.razer_dock.ports = razer;
+        self.state.razer_dock.connected =
+            self.state.razer_dock.ports.is_present || self.razer_dock_path.is_some();
+        if self.state.razer_dock.serial_number.is_none() {
+            self.state.razer_dock.serial_number = self.state.razer_dock.ports.serial_number.clone();
+        }
+        self.state.satechi_hub.connected = satechi.is_present;
+        self.state.satechi_hub.ports = satechi;
+        self.refresh_link_state();
+    }
+
+    /// Creates the HID manager on the calling thread, or refuses to enumerate
+    /// if this thread is not the one that created it.
+    fn prepare_api(&mut self) -> bool {
+        let current = std::thread::current().id();
+        if self.api.is_none() {
+            match HidApi::new() {
+                Ok(api) => {
+                    // hidapi seizes devices on macOS by default; share them like the old IOHIDManager code did.
+                    #[cfg(target_os = "macos")]
+                    api.set_open_exclusive(false);
+                    self.api = Some(api);
+                    self.api_thread = Some(current);
+                    OWNS_HIDAPI.with(|owns| owns.set(true));
+                }
+                Err(err) => {
+                    warn!("hidapi initialization failed: {err}");
+                    return false;
+                }
+            }
+        }
+        self.api_thread == Some(current)
+    }
+
+    /// Re-enumerates HID devices and queries telemetry for any connected supported accessories.
+    /// Paired wireless devices whose receiver is present stay `connected = true` even while asleep,
+    /// preserving their last-read battery and feature state until they wake again or are unplugged.
+    ///
+    /// `force` is set when the user or a wake asked for the scan. Periodic scans skip requests that
+    /// would wake a sleeping wireless mouse (and keep the Mac from idling).
+    /// `woke` marks the forced scan that follows a system wake.
+    pub fn refresh(&mut self, force: bool, woke: bool) {
+        self.forced_scan = force;
+        if woke {
+            // The devices may have power-cycled back to their onboard settings while asleep.
+            self.g_mouse_primed = false;
+            self.g_keyboard_primed = false;
+        }
+        if force {
+            // Reopen the Keychron handles: a replug or resume can reuse the same path.
+            self.keychron_links.clear();
+        }
+        if !self.prepare_api() {
+            return;
+        }
+        let Some(api) = self.api.as_mut() else {
+            return;
+        };
+        if let Err(err) = api.refresh_devices() {
+            warn!("hidapi refresh_devices failed: {err}");
+            return;
+        }
+
+        self.needs_recheck = false;
+        self.mx_master_path = None;
+        self.mx_keyboard_path = None;
+        self.logitech_g_mouse_path = None;
+        self.logitech_g_keyboard_path = None;
+        self.keychron_path = None;
+        self.razer_dock_path = None;
+
+        let infos: Vec<_> = api
+            .device_list()
+            .map(|d| {
+                (
+                    d.vendor_id(),
+                    d.product_id(),
+                    d.usage_page(),
+                    d.usage(),
+                    d.interface_number(),
+                    d.bus_type(),
+                    d.path().to_string_lossy().into_owned(),
+                    d.product_string().unwrap_or_default().to_string(),
+                )
+            })
+            .collect();
+
+        let mut seen = ScanSeen::default();
+        let mut seen_logitech_paths = HashSet::new();
+        let mut seen_keychron_paths = HashSet::new();
+        let mut seen_razer_paths = HashSet::new();
+        let mut keychron_ble_present = false;
+
+        for (vid, pid, usage_page, usage, iface, bus_type, path, product_name) in infos {
+            match vid {
+                hidpp::LOGITECH_VENDOR_ID => {
+                    // On macOS/Windows, HID++ vendor collections report usage_page 0xFF00 or 0xFF43.
+                    // On Linux hidraw, usage_page can be 0 unless parsed from report descriptors,
+                    // so also allow usage_page == 0 (preferring interface 2 for receivers).
+                    let is_hidpp_collection = usage_page == 0xFF00
+                        || usage_page == 0xFF43
+                        || (cfg!(target_os = "linux")
+                            && usage_page == 0
+                            && (iface == 2 || iface < 0));
+                    if is_hidpp_collection && seen_logitech_paths.insert(path.clone()) {
+                        self.probe_logitech_device(
+                            pid,
+                            bus_type,
+                            &path,
+                            &product_name,
+                            &mut seen,
+                        );
+                    }
+                }
+                keychron::VENDOR_ID
+                    if pid == keychron::RECEIVER_PRODUCT_ID
+                        || pid == keychron::M3_MINI_PRODUCT_ID =>
+                {
+                    if pid == keychron::M3_MINI_PRODUCT_ID && matches!(bus_type, BusType::Bluetooth) {
+                        keychron_ble_present = true;
+                    }
+                    let matches_usage = (usage_page == keychron::USAGE_PAGE
+                        && usage == keychron::USAGE)
+                        || (cfg!(target_os = "linux") && usage_page == 0);
+                    if matches_usage && seen_keychron_paths.insert(path.clone()) {
+                        let routed = pid == keychron::RECEIVER_PRODUCT_ID;
+                        // Prefer USB cable over receiver if both are attached simultaneously.
+                        if !seen.keychron || !routed {
+                            self.probe_keychron(&path, routed, &mut seen);
+                        }
+                    }
+                }
+                razer_chroma::VENDOR_ID if pid == razer_chroma::DOCK_CHROMA_PRODUCT_ID => {
+                    let matches_usage = (usage_page == razer_chroma::USAGE_PAGE
+                        && usage == razer_chroma::USAGE)
+                        || (cfg!(target_os = "linux") && usage_page == 0);
+                    if matches_usage
+                        && seen_razer_paths.insert(path.clone())
+                        && self.razer_dock_path.is_none()
+                    {
+                        self.probe_razer_dock(&path, &mut seen);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Bluetooth fallback for Keychron M3 Mini (protocol isn't carried over BLE, but connection is visible).
+        if !seen.keychron && keychron_ble_present {
+            seen.keychron = true;
+            self.state.keychron_m3_mini.connected = true;
+            self.state.keychron_m3_mini.connection = Some(AccessoryConnection::BluetoothLe);
+            // The 4K protocol isn't carried over Bluetooth, so a battery level read earlier is stale.
+            self.state.keychron_m3_mini.battery_percent = None;
+            self.state.keychron_m3_mini.is_charging = false;
+        }
+
+        // Clear disconnected devices cleanly while keeping cached telemetry for still-connected sleeping devices.
+        if !seen.mx_master {
+            self.state.mx_master.connected = false;
+            self.state.mx_master.connection = None;
+            self.state.mx_master.battery_percent = None;
+            self.state.mx_master.is_charging = false;
+        }
+        if !seen.mx_keyboard {
+            self.state.mx_keyboard.connected = false;
+            self.state.mx_keyboard.connection = None;
+            self.state.mx_keyboard.battery_percent = None;
+            self.state.mx_keyboard.is_charging = false;
+        }
+        if !seen.logitech_g_mouse {
+            self.state.logitech_g_mouse.connected = false;
+            self.state.logitech_g_mouse.connection = None;
+            self.state.logitech_g_mouse.battery_percent = None;
+            self.state.logitech_g_mouse.is_charging = false;
+            self.g_mouse_primed = false;
+            self.g_mouse_hosted = false;
+        }
+        if !seen.logitech_g_keyboard {
+            self.g_keyboard_primed = false;
+            self.state.logitech_g_keyboard.connected = false;
+            self.state.logitech_g_keyboard.connection = None;
+            self.state.logitech_g_keyboard.battery_percent = None;
+            self.state.logitech_g_keyboard.is_charging = false;
+            self.g_keyboard_effect_indices.clear();
+        }
+        if !seen.keychron {
+            self.state.keychron_m3_mini.connected = false;
+            self.state.keychron_m3_mini.connection = None;
+            self.state.keychron_m3_mini.battery_percent = None;
+            self.state.keychron_m3_mini.is_charging = false;
+            self.keychron_settings_block = None;
+            self.keychron_pending_write = None;
+        }
+        self.keychron_links
+            .retain(|path, _| seen_keychron_paths.contains(path));
+        // The receiver only says whether the mouse is linked when asked.
+        self.needs_recheck |= !seen_keychron_paths.is_empty();
+        self.receiver_notifications
+            .retain(|path| seen_logitech_paths.contains(path));
+        self.state.razer_dock.connected =
+            seen.razer_dock_hid || self.state.razer_dock.ports.is_present;
+        #[cfg(target_os = "macos")]
+        self.sync_sessions();
+    }
+
+    fn session_interest(&self, path: &str) -> Option<Interest> {
+        self.sessions
+            .iter()
+            .find(|session| session.path == path)
+            .map(|session| session.interest)
+    }
+
+    /// Updates a session's live state before its reader thread runs the write, so the snapshot taken
+    /// right after a setter shows the new value instead of the old one until the next poll.
+    fn update_live(&self, path: &str, f: impl FnOnce(&mut crate::input_session::DeviceRuntime)) {
+        if let Some(session) = self.sessions.iter().find(|session| session.path == path) {
+            if let Ok(mut live) = session.runtime.lock() {
+                f(&mut live);
+            }
+            session.wake();
+        }
+    }
+
+    fn enqueue(&self, path: &str, write: DeviceWrite) {
+        let Some(session) = self.sessions.iter().find(|session| session.path == path) else {
+            return;
+        };
+        if let Ok(mut live) = session.runtime.lock() {
+            write.queue_into(&mut live.pending);
+        }
+        session.wake();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn sync_sessions(&mut self) {
+        let mut wanted: Vec<(String, Interest)> = Vec::new();
+        let mut add = |path: &str, fill: &dyn Fn(&mut Interest)| {
+            if let Some((_, interest)) = wanted.iter_mut().find(|(existing, _)| existing == path) {
+                fill(interest);
+            } else {
+                let mut interest = Interest::default();
+                fill(&mut interest);
+                wanted.push((path.to_string(), interest));
+            }
+        };
+        if let Some((path, index)) = self.mx_master_path.clone() {
+            add(&path, &|interest| interest.mx = Some(index));
+        }
+        if let Some((path, index)) = self.mx_keyboard_path.clone() {
+            add(&path, &|interest| interest.keyboard = Some(index));
+        }
+        if let Some((path, index)) = self.logitech_g_mouse_path.clone() {
+            add(&path, &|interest| interest.g_mouse = Some(index));
+        }
+
+        let stale: Vec<usize> = self
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, session)| {
+                !wanted
+                    .iter()
+                    .any(|(path, interest)| path == &session.path && interest == &session.interest)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        for index in stale.into_iter().rev() {
+            self.sessions.remove(index).stop();
+        }
+        for (path, interest) in wanted {
+            if self
+                .sessions
+                .iter()
+                .any(|session| session.path == path && session.interest == interest)
+            {
+                continue;
+            }
+            self.start_session(path, interest);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn start_session(&mut self, path: String, interest: Interest) {
+        // One handle only reads, so its thread can block until a report arrives. The other sends
+        // commands and reads their replies. Each handle gets its own copy of every report.
+        let (Some(device), Some(reports)) = (self.open_path(&path), self.open_path(&path)) else {
+            return;
+        };
+        let runtime = DeviceRuntime {
+            mx: interest.mx.map(|index| {
+                MxLive::from_state(
+                    index,
+                    &self.state.mx_master,
+                    self.stored.mx_dpi,
+                    self.stored.mx_smart_shift,
+                )
+            }),
+            keyboard: interest.keyboard.map(|index| {
+                KeyboardLive::new(index, self.state.mx_keyboard.key_actions.clone())
+            }),
+            g_mouse: interest.g_mouse.map(|index| {
+                let mut mouse = GMouseLive::new(
+                    index,
+                    self.state.logitech_g_mouse.back_button_action,
+                    self.state.logitech_g_mouse.forward_button_action,
+                );
+                mouse.dpi = self.state.logitech_g_mouse.dpi;
+                mouse.lift_off = self.state.logitech_g_mouse.lift_off_distance;
+                mouse.report_rate_hz = self.state.logitech_g_mouse.report_rate_hz;
+                mouse.triggers = self
+                    .state
+                    .logitech_g_mouse
+                    .triggers
+                    .unwrap_or_default();
+                mouse.reapply_dpi = self.stored.g_dpi;
+                mouse.reapply_rate = self.stored.g_report_rate;
+                mouse.saves_profile = self.state.logitech_g_mouse.saves_to_onboard_profile;
+                mouse.profile_dirty = true;
+                mouse
+            }),
+            pending: Vec::new(),
+        };
+        self.sessions
+            .push(PathSession::spawn(path, interest, device, reports, runtime, self.change_hook.clone()));
+    }
+
+    fn open_path(&self, path: &str) -> Option<HidDevice> {
+        let api = self.api.as_ref()?;
+        let cpath = std::ffi::CString::new(path).ok()?;
+        match api.open_path(&cpath) {
+            Ok(dev) => Some(dev),
+            Err(err) => {
+                warn!("hidapi open_path({path}) failed: {err}");
+                None
+            }
+        }
+    }
+}
+
+impl Drop for HidManager {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+pub fn default_accessories_snapshot() -> AccessoriesSnapshot {
+    AccessoriesSnapshot {
+        mx_master: MxMasterState {
+            connected: false,
+            name: "MX Master".into(),
+            connection: None,
+            battery_percent: None,
+            is_charging: false,
+            dpi: 1600,
+            min_dpi: 200,
+            max_dpi: 8000,
+            dpi_step: 50,
+            wheel_mode: MxWheelMode::Ratchet,
+            smart_shift_enabled: true,
+            smart_shift_threshold: 25,
+            standard_vertical_scroll: true,
+            smooth_scrolling: true,
+            scroll_speed_multiplier: 1.25,
+            thumbwheel_action: MxThumbwheelAction::HorizontalScroll,
+            invert_thumbwheel: false,
+            middle_button_action: AccessoryButtonAction::SystemDefault,
+            back_button_action: AccessoryButtonAction::NavigateBack,
+            forward_button_action: AccessoryButtonAction::NavigateForward,
+            gesture_button_action: AccessoryButtonAction::MissionControl,
+            mode_shift_button_action: AccessoryButtonAction::SystemDefault,
+            haptic_panel_button_action: AccessoryButtonAction::SystemDefault,
+            gestures_enabled: true,
+            gesture_up_action: AccessoryButtonAction::MissionControl,
+            gesture_down_action: AccessoryButtonAction::AppExpose,
+            gesture_left_action: AccessoryButtonAction::SpaceLeft,
+            gesture_right_action: AccessoryButtonAction::SpaceRight,
+            saves_to_mouse: true,
+        },
+        mx_keyboard: MxKeyboardState {
+            connected: false,
+            name: "MX Keyboard".into(),
+            connection: None,
+            battery_percent: None,
+            is_charging: false,
+            backlight_enabled: true,
+            automatic_brightness: true,
+            battery_saving: false,
+            backlight_level: 3,
+            backlight_effect: BacklightEffect::StaticLight,
+            supported_effects: BacklightEffect::ALL.to_vec(),
+            duration_seconds: 60,
+            fn_inversion: Some(false),
+            current_host: None,
+            key_actions: HashMap::new(),
+            backlight_available: false,
+            keys: Vec::new(),
+        },
+        logitech_g_mouse: LogitechGMouseState {
+            connected: false,
+            name: "G2 Superstrike".into(),
+            connection: None,
+            battery_percent: None,
+            is_charging: false,
+            dpi: 1600,
+            min_dpi: 100,
+            max_dpi: 44_000,
+            report_rate_hz: 1000,
+            supported_report_rates: vec![125, 250, 500, 1000, 2000, 4000, 8000],
+            lift_off_distance: 1,
+            triggers: Some(TriggerSettings::default()),
+            back_button_action: AccessoryButtonAction::SystemDefault,
+            forward_button_action: AccessoryButtonAction::SystemDefault,
+            saves_to_onboard_profile: true,
+        },
+        logitech_g_keyboard: LogitechGKeyboardState {
+            connected: false,
+            name: "Logitech G515 TKL".into(),
+            connection: None,
+            battery_percent: None,
+            is_charging: false,
+            brightness: 100,
+            max_brightness: 100,
+            lighting: default_rgb_lighting(),
+            supported_effects: vec![
+                RgbEffect::Off,
+                RgbEffect::Fixed,
+                RgbEffect::Breathing,
+                RgbEffect::ColorCycle,
+                RgbEffect::ColorWave,
+            ],
+            game_mode_on: false,
+        },
+        keychron_m3_mini: KeychronM3MiniState {
+            connected: false,
+            name: "Keychron M3 Mini 4K".into(),
+            connection: None,
+            battery_percent: None,
+            is_charging: false,
+            active_stage: 2,
+            stage_dpis: vec![400, 800, 1600, 3200, 6400],
+            report_rate_hz: 1000,
+            max_report_rate_hz: 4000,
+            lift_off_mm: 1,
+            motion_sync: true,
+            angle_snapping: false,
+            back_button_action: AccessoryButtonAction::NavigateBack,
+            forward_button_action: AccessoryButtonAction::NavigateForward,
+        },
+        razer_dock: RazerDockState {
+            connected: false,
+            name: "Razer Thunderbolt 4 Dock Chroma".into(),
+            firmware: None,
+            serial_number: None,
+            brightness: None,
+            lighting: None,
+            ports: DockLayout::empty_razer(),
+        },
+        satechi_hub: SatechiHubState {
+            connected: false,
+            name: "Satechi Thunderbolt 4 Slim Hub Pro".into(),
+            ports: DockLayout::empty_satechi(),
+        },
+    }
+}
