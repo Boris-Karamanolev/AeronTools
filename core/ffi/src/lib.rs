@@ -4,9 +4,10 @@
 //! use `AeronCore` directly.
 //!
 //! This file sets up the scaffolding and the host action export. Most records and enums Swift
-//! sees are the `aeron-protocols` models themselves, which derive them behind that crate's `ffi`
-//! feature. The few written by hand are in `records`, the free functions in `functions`, the
-//! error in `error`, and the `AeronEngine` object in `engine`.
+//! sees are the `aeron-protocols` models and the engine's display policy types themselves, which
+//! derive them behind those crates' `ffi` features and take their `Core…` Swift names there. The
+//! few written by hand are in `records`, the free functions in `functions`, the error in `error`,
+//! and the `AeronEngine` object in `engine`.
 
 mod engine;
 mod error;

@@ -77,7 +77,7 @@ pub(super) fn read_hwmon_thermals() -> ThermalSnapshot {
                                 .filter(|s| !s.is_empty())
                                 .unwrap_or_else(|| format!("Fan {}", fans.len() + 1));
                             fans.push(FanReading {
-                                index: fans.len(),
+                                index: fans.len() as u32,
                                 name: label,
                                 rpm: rpm as u32,
                                 max_rpm,

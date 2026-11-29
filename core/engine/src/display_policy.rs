@@ -20,6 +20,7 @@ pub fn is_night(minute_of_day: u16, night_start: u16, day_start: u16) -> bool {
 
 /// What the platform knows about the screens right now.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreScreenObservation"))]
 pub struct ScreenObservation {
     /// The Mac has a built-in screen (a MacBook, not a Mac mini).
     pub builtin_present: bool,
@@ -27,9 +28,9 @@ pub struct ScreenObservation {
     pub builtin_off: bool,
     /// Real external monitors connected now: no virtual displays and no placeholder macOS adds
     /// after the last unplug.
-    pub external_count: usize,
+    pub external_count: u32,
     /// The external count at the previous observation.
-    pub previous_external_count: usize,
+    pub previous_external_count: u32,
     /// A display event just reported a real external monitor being added.
     pub external_added: bool,
     /// The monitors seen while the built-in screen was on, recorded so a placeholder display can't
@@ -44,6 +45,7 @@ pub struct ScreenObservation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreBuiltinAction"))]
 pub enum BuiltinAction {
     Keep,
     TurnOff,
@@ -77,9 +79,10 @@ pub fn builtin_action(observation: &ScreenObservation, auto_turn_off: bool) -> B
 
 /// Where a level for a newly connected monitor comes from.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreInitialLevel"))]
 pub enum InitialLevel {
     /// Send this level to the monitor.
-    Set(f32),
+    Set { level: f32 },
     /// Read the monitor's own value over DDC/CI.
     ReadFromMonitor,
     /// Leave it as it is.
@@ -90,11 +93,11 @@ pub enum InitialLevel {
 /// what the monitor reports. Displays with native brightness (Apple displays) report their own.
 pub fn initial_brightness(automation: Option<f32>, saved: Option<f32>, native: bool, has_ddc: bool) -> InitialLevel {
     if let Some(level) = automation {
-        InitialLevel::Set(level)
+        InitialLevel::Set { level }
     } else if native {
         InitialLevel::Keep
     } else if let Some(level) = saved {
-        InitialLevel::Set(level)
+        InitialLevel::Set { level }
     } else if has_ddc {
         InitialLevel::ReadFromMonitor
     } else {
@@ -106,7 +109,7 @@ pub fn initial_brightness(automation: Option<f32>, saved: Option<f32>, native: b
 pub fn initial_volume(saved: Option<f32>, has_ddc: bool) -> InitialLevel {
     match (has_ddc, saved) {
         (false, _) => InitialLevel::Keep,
-        (true, Some(level)) => InitialLevel::Set(level),
+        (true, Some(level)) => InitialLevel::Set { level },
         (true, None) => InitialLevel::ReadFromMonitor,
     }
 }
@@ -131,6 +134,7 @@ fn scheduled_level(prefs: &AppPreferences, minute_of_day: u16) -> f32 {
 
 /// What automation last applied, so it only acts on a change.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreAutomationMemory"))]
 pub struct AutomationMemory {
     pub last_matched: Option<f32>,
     pub last_was_night: Option<bool>,
@@ -229,12 +233,12 @@ mod tests {
 
     #[test]
     fn picks_initial_levels() {
-        assert_eq!(initial_brightness(Some(0.3), Some(0.8), false, true), InitialLevel::Set(0.3));
-        assert_eq!(initial_brightness(None, Some(0.8), false, true), InitialLevel::Set(0.8));
+        assert_eq!(initial_brightness(Some(0.3), Some(0.8), false, true), InitialLevel::Set { level: 0.3 });
+        assert_eq!(initial_brightness(None, Some(0.8), false, true), InitialLevel::Set { level: 0.8 });
         assert_eq!(initial_brightness(None, Some(0.8), true, false), InitialLevel::Keep);
         assert_eq!(initial_brightness(None, None, false, true), InitialLevel::ReadFromMonitor);
         assert_eq!(initial_brightness(None, None, false, false), InitialLevel::Keep);
-        assert_eq!(initial_volume(Some(0.4), true), InitialLevel::Set(0.4));
+        assert_eq!(initial_volume(Some(0.4), true), InitialLevel::Set { level: 0.4 });
         assert_eq!(initial_volume(None, true), InitialLevel::ReadFromMonitor);
         assert_eq!(initial_volume(Some(0.4), false), InitialLevel::Keep);
     }

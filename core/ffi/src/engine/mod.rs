@@ -10,11 +10,10 @@ use std::sync::Arc;
 use aeron_platform::AeronCore;
 
 use aeron_protocols::ddc::VcpValue;
-use aeron_protocols::models::{AppPreferences, BuiltinDisplayState, CaffeineState, GameModePolicy, GameModeState};
+use aeron_protocols::models::{AccessoriesSnapshot, AppPreferences, BuiltinDisplayState, CaffeineState, GameModePolicy, GameModeState};
 
 use crate::{
-    AeronEngineError, CoreAccessoriesSnapshot, CoreLowBatteryAlert, CoreTelemetry, EXPORTED_HOST_ACTION,
-    KEEP_HOST_ACTION_EXPORT,
+    AeronEngineError, CoreLowBatteryAlert, CoreTelemetry, EXPORTED_HOST_ACTION, KEEP_HOST_ACTION_EXPORT,
 };
 
 /// Thread-safe UniFFI wrapper around `aeron_platform::AeronCore`.
@@ -36,15 +35,12 @@ impl AeronEngine {
     /// Power and temperatures only, for the sensor cards and menu bar stats.
     pub fn telemetry(&self) -> CoreTelemetry {
         let (wattage, thermals) = self.core.telemetry();
-        CoreTelemetry {
-            wattage,
-            thermals: thermals.into(),
-        }
+        CoreTelemetry { wattage, thermals }
     }
 
     /// Accessory state: a cheap read of what the hardware watcher last published.
-    pub fn accessories_snapshot(&self) -> CoreAccessoriesSnapshot {
-        self.core.accessories_snapshot().into()
+    pub fn accessories_snapshot(&self) -> AccessoriesSnapshot {
+        self.core.accessories_snapshot()
     }
 
     /// Blocks until accessory state is newer than version `seen` and returns the new version.
