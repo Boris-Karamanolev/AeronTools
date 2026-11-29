@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Manager, PhysicalPosition, Position, Rect, WindowEvent};
+use tauri::plugin::TauriPlugin;
+use tauri::{App, AppHandle, Manager, PhysicalPosition, Position, Rect, Window, WindowEvent, Wry};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, ShortcutState};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -20,183 +21,29 @@ static LAST_POPOVER_BLUR: Mutex<Option<Instant>> = Mutex::new(None);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::from_default_env().add_directive("info".parse().unwrap()))
-        .try_init();
+    init_logging();
 
     let core = AeronCore::new();
-    let api_core = core.clone();
-    let shortcut_core = core.clone();
-    let battery_core = core.clone();
-    let daemon_port = core.preferences().daemon_port;
+    let shortcuts = shortcut_plugin(core.clone());
+    let setup_core = core.clone();
 
     tauri::Builder::default()
         .manage(core)
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(move |_app, shortcut, event| {
-                    if event.state() != ShortcutState::Pressed {
-                        return;
-                    }
-                    info!("Global shortcut pressed: {shortcut}");
-                    match shortcut.key {
-                        Code::KeyC => {
-                            let _ = shortcut_core.toggle_keep_awake();
-                        }
-                        Code::KeyG => {
-                            let _ = shortcut_core.toggle_game_mode_forced();
-                        }
-                        Code::F2 => shortcut_core.step_brightness(0.1),
-                        Code::F1 => shortcut_core.step_brightness(-0.1),
-                        _ => {}
-                    }
-                })
-                .build(),
-        )
+        .plugin(shortcuts)
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
         .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
-            let prefs = battery_core.preferences();
-            desktop_integration::sync_launch_at_login(app.handle(), prefs.launch_at_login);
-            desktop_integration::watch_battery_levels(app.handle().clone(), battery_core.clone());
-
-            // Run as a macOS menu bar accessory app (LSUIElement / Accessory activation policy)
-            // so the popover can float directly over other windows and native Fullscreen Spaces
-            // without forcing a Space switch back to the desktop.
-            #[cfg(target_os = "macos")]
-            {
-                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            }
-
-            // Expose the local loopback HTTP API so SteamOS Decky Loader or CLI tools can talk
-            // directly to this running instance (silently skipped if aeron-daemon already owns the port).
-            tauri::async_runtime::spawn(async move {
-                if let Err(err) = aeron_daemon::serve(api_core, daemon_port).await {
-                    warn!("Local API port {daemon_port} unavailable (daemon may already be running): {err}");
-                }
-            });
-
-            // Register default global shortcuts (best-effort; Wayland may restrict global grabs)
-            for accel in [
-                "Ctrl+Alt+F1",
-                "Ctrl+Alt+F2",
-                "Ctrl+Alt+C",
-                "Ctrl+Alt+G",
-            ] {
-                if let Err(err) = app.global_shortcut().register(accel) {
-                    warn!("Could not register global shortcut {accel}: {err}");
-                }
-            }
-
-            // Build native system tray icon and menu
-            let show_item = MenuItem::with_id(app, "show", "Show Aeron Tools", true, None::<&str>)?;
-            let settings_item = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
-            let caffeine_item =
-                MenuItem::with_id(app, "caffeine", "Toggle Caffeine", true, None::<&str>)?;
-            let gamemode_item =
-                MenuItem::with_id(app, "gamemode", "Toggle Game Mode", true, None::<&str>)?;
-            let refresh_item =
-                MenuItem::with_id(app, "refresh", "Refresh Devices", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit Aeron Tools", true, None::<&str>)?;
-
-            let menu = Menu::with_items(
-                app,
-                &[
-                    &show_item,
-                    &settings_item,
-                    &caffeine_item,
-                    &gamemode_item,
-                    &refresh_item,
-                    &quit_item,
-                ],
-            )?;
-
-            let mut tray_builder = TrayIconBuilder::new()
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .tooltip("Aeron Tools")
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => toggle_main_window(app, true, None),
-                    "settings" => commands::open_settings(app.clone(), Some("general".into()), None),
-                    "caffeine" => {
-                        let _ = app.state::<AeronCore>().toggle_keep_awake();
-                    }
-                    "gamemode" => {
-                        let _ = app.state::<AeronCore>().toggle_game_mode_forced();
-                    }
-                    "refresh" => {
-                        // Blocks until the watcher's scan finishes; keep it off the event loop.
-                        let core = app.state::<AeronCore>().inner().clone();
-                        std::thread::spawn(move || core.refresh_all());
-                    }
-                    "quit" => {
-                        app.state::<AeronCore>().prepare_for_termination();
-                        app.exit(0);
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        rect,
-                        ..
-                    } = event
-                    {
-                        toggle_main_window(tray.app_handle(), false, Some(rect));
-                    }
-                });
-
-            // Use the dedicated crisp monochrome template glyph in the macOS menu bar
-            // (matching AeronToolsIcon.menuBarImage in StatusBarController.swift)
-            if let Ok(tray_icon) = Image::from_bytes(include_bytes!("../icons/tray-icon.png")) {
-                tray_builder = tray_builder.icon(tray_icon);
-                #[cfg(target_os = "macos")]
-                {
-                    tray_builder = tray_builder.icon_as_template(true);
-                }
-            } else if let Some(icon) = app.default_window_icon() {
-                tray_builder = tray_builder.icon(icon.clone());
-            }
-            tray_builder.build(app)?;
-
-            if let Some(win) = app.get_webview_window("main") {
-                if let Ok(Some(monitor)) = win.current_monitor() {
-                    let scale = monitor.scale_factor();
-                    let mon_pos = monitor.position();
-                    let mon_size = monitor.size();
-                    let win_w = (POPOVER_WIDTH * scale) as i32;
-                    let margin = (16.0 * scale) as i32;
-                    let top_offset = (38.0 * scale) as i32;
-                    let x = (mon_pos.x + mon_size.width as i32 - win_w - margin).max(mon_pos.x);
-                    let y = mon_pos.y + top_offset;
-                    let _ = win.set_position(Position::Physical(PhysicalPosition::new(x, y)));
-                }
-                show_popover_window(&win);
-            }
-
+            setup_desktop_integration(app, &setup_core);
+            serve_local_api(setup_core);
+            register_shortcuts(app);
+            build_tray(app)?;
+            place_popover(app);
             Ok(())
         })
-        .on_window_event(|window, event| match event {
-            WindowEvent::CloseRequested { api, .. } => {
-                // Keep windows alive in tray / instant reopen
-                let _ = window.hide();
-                api.prevent_close();
-            }
-            WindowEvent::Focused(false) => {
-                // Transient popover feel: hide main popover when clicking outside
-                if window.label() == "main" {
-                    if let Ok(mut guard) = LAST_POPOVER_BLUR.lock() {
-                        *guard = Some(Instant::now());
-                    }
-                    let _ = window.hide();
-                }
-            }
-            _ => {}
-        })
+        .on_window_event(handle_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,
             commands::apply_action,
@@ -208,6 +55,185 @@ pub fn run() {
         .expect("error while running Aeron Tools Tauri application");
 }
 
+fn init_logging() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::from_default_env().add_directive("info".parse().unwrap()))
+        .try_init();
+}
+
+/// The global shortcut plugin, with what each shortcut does. `register_shortcuts` binds the keys.
+fn shortcut_plugin(core: AeronCore) -> TauriPlugin<Wry> {
+    tauri_plugin_global_shortcut::Builder::new()
+        .with_handler(move |_app, shortcut, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            info!("Global shortcut pressed: {shortcut}");
+            match shortcut.key {
+                Code::KeyC => {
+                    let _ = core.toggle_keep_awake();
+                }
+                Code::KeyG => {
+                    let _ = core.toggle_game_mode_forced();
+                }
+                Code::F2 => core.step_brightness(0.1),
+                Code::F1 => core.step_brightness(-0.1),
+                _ => {}
+            }
+        })
+        .build()
+}
+
+/// Launch at login, low-battery notifications and, on macOS, the menu bar activation policy.
+fn setup_desktop_integration(app: &mut App, core: &AeronCore) {
+    let prefs = core.preferences();
+    desktop_integration::sync_launch_at_login(app.handle(), prefs.launch_at_login);
+    desktop_integration::watch_battery_levels(app.handle().clone(), core.clone());
+
+    // Run as a macOS menu bar accessory app (LSUIElement / Accessory activation policy)
+    // so the popover can float directly over other windows and native Fullscreen Spaces
+    // without forcing a Space switch back to the desktop.
+    #[cfg(target_os = "macos")]
+    {
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
+}
+
+/// Exposes the local loopback HTTP API so SteamOS Decky Loader or CLI tools can talk directly to
+/// this running instance (silently skipped if aeron-daemon already owns the port).
+fn serve_local_api(core: AeronCore) {
+    let port = core.preferences().daemon_port;
+    tauri::async_runtime::spawn(async move {
+        if let Err(err) = aeron_daemon::serve(core, port).await {
+            warn!("Local API port {port} unavailable (daemon may already be running): {err}");
+        }
+    });
+}
+
+/// Registers the default global shortcuts (best-effort; Wayland may restrict global grabs).
+fn register_shortcuts(app: &App) {
+    for accel in ["Ctrl+Alt+F1", "Ctrl+Alt+F2", "Ctrl+Alt+C", "Ctrl+Alt+G"] {
+        if let Err(err) = app.global_shortcut().register(accel) {
+            warn!("Could not register global shortcut {accel}: {err}");
+        }
+    }
+}
+
+/// Builds the native system tray icon and its menu.
+fn build_tray(app: &App) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "show", "Show Aeron Tools", true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
+    let caffeine_item = MenuItem::with_id(app, "caffeine", "Toggle Caffeine", true, None::<&str>)?;
+    let gamemode_item = MenuItem::with_id(app, "gamemode", "Toggle Game Mode", true, None::<&str>)?;
+    let refresh_item = MenuItem::with_id(app, "refresh", "Refresh Devices", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit Aeron Tools", true, None::<&str>)?;
+
+    let menu = Menu::with_items(
+        app,
+        &[
+            &show_item,
+            &settings_item,
+            &caffeine_item,
+            &gamemode_item,
+            &refresh_item,
+            &quit_item,
+        ],
+    )?;
+
+    let mut tray_builder = TrayIconBuilder::new()
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .tooltip("Aeron Tools")
+        .on_menu_event(|app, event| handle_tray_menu(app, event.id.as_ref()))
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                rect,
+                ..
+            } = event
+            {
+                toggle_main_window(tray.app_handle(), false, Some(rect));
+            }
+        });
+
+    // Use the dedicated crisp monochrome template glyph in the macOS menu bar
+    // (matching AeronToolsIcon.menuBarImage in StatusBarController.swift)
+    if let Ok(tray_icon) = Image::from_bytes(include_bytes!("../icons/tray-icon.png")) {
+        tray_builder = tray_builder.icon(tray_icon);
+        #[cfg(target_os = "macos")]
+        {
+            tray_builder = tray_builder.icon_as_template(true);
+        }
+    } else if let Some(icon) = app.default_window_icon() {
+        tray_builder = tray_builder.icon(icon.clone());
+    }
+    tray_builder.build(app)?;
+    Ok(())
+}
+
+fn handle_tray_menu(app: &AppHandle, item: &str) {
+    match item {
+        "show" => toggle_main_window(app, true, None),
+        "settings" => commands::open_settings(app.clone(), Some("general".into()), None),
+        "caffeine" => {
+            let _ = app.state::<AeronCore>().toggle_keep_awake();
+        }
+        "gamemode" => {
+            let _ = app.state::<AeronCore>().toggle_game_mode_forced();
+        }
+        "refresh" => {
+            // Blocks until the watcher's scan finishes; keep it off the event loop.
+            let core = app.state::<AeronCore>().inner().clone();
+            std::thread::spawn(move || core.refresh_all());
+        }
+        "quit" => {
+            app.state::<AeronCore>().prepare_for_termination();
+            app.exit(0);
+        }
+        _ => {}
+    }
+}
+
+/// Puts the popover in the top right corner of its monitor and shows it.
+fn place_popover(app: &App) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    if let Ok(Some(monitor)) = win.current_monitor() {
+        let scale = monitor.scale_factor();
+        let mon_pos = monitor.position();
+        let mon_size = monitor.size();
+        let win_w = (POPOVER_WIDTH * scale) as i32;
+        let margin = (16.0 * scale) as i32;
+        let top_offset = (38.0 * scale) as i32;
+        let x = (mon_pos.x + mon_size.width as i32 - win_w - margin).max(mon_pos.x);
+        let y = mon_pos.y + top_offset;
+        let _ = win.set_position(Position::Physical(PhysicalPosition::new(x, y)));
+    }
+    show_popover_window(&win);
+}
+
+fn handle_window_event(window: &Window, event: &WindowEvent) {
+    match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            // Keep windows alive in tray / instant reopen
+            let _ = window.hide();
+            api.prevent_close();
+        }
+        WindowEvent::Focused(false) => {
+            // Transient popover feel: hide main popover when clicking outside
+            if window.label() == "main" {
+                if let Ok(mut guard) = LAST_POPOVER_BLUR.lock() {
+                    *guard = Some(Instant::now());
+                }
+                let _ = window.hide();
+            }
+        }
+        _ => {}
+    }
+}
+
 fn show_popover_window(win: &tauri::WebviewWindow) {
     let _ = win.set_always_on_top(true);
     let _ = win.set_visible_on_all_workspaces(true);
@@ -216,7 +242,7 @@ fn show_popover_window(win: &tauri::WebviewWindow) {
     let _ = win.set_focus();
 }
 
-fn toggle_main_window(app: &tauri::AppHandle, force_show: bool, tray_rect: Option<Rect>) {
+fn toggle_main_window(app: &AppHandle, force_show: bool, tray_rect: Option<Rect>) {
     let Some(win) = app.get_webview_window("main") else {
         return;
     };
