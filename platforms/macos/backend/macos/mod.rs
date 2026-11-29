@@ -7,6 +7,7 @@
 //! `game_mode`. `ffi` and `private_fns` bind the system and private frameworks.
 
 mod backend;
+mod builtin_state;
 mod ddc;
 mod displays;
 mod ffi;
@@ -69,8 +70,9 @@ impl MacosBackend {
             av_services_at: None,
             cached_displays: Vec::new(),
             builtin_display_id: None,
-            saved_panel_id: None,
-            saved_builtin_brightness: 0.75,
+            // Left off by an earlier run, which may have crashed or quit with the screen off.
+            saved_panel_id: builtin_state::load_panel_id(),
+            saved_builtin_brightness: builtin_state::load_brightness().unwrap_or(0.75),
             is_builtin_turned_off: false,
             real_external_ids: Vec::new(),
             last_seen_external_ids: Vec::new(),

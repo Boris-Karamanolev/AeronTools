@@ -2,7 +2,7 @@
 //! DDC/CI reads, and the built-in screen.
 
 use aeron_protocols::ddc::{self, VcpValue};
-use aeron_protocols::models::AppSnapshot;
+use aeron_protocols::models::{AppSnapshot, BuiltinDisplayState};
 
 use super::AeronCore;
 use crate::DdcReader;
@@ -144,6 +144,20 @@ impl AeronCore {
     pub fn display_input_sources(&self, display_id: &str) -> Option<Vec<u8>> {
         let capabilities = self.ddc_reader(display_id)?.capabilities()?;
         Some(ddc::input_sources_from_capabilities(&capabilities))
+    }
+
+    /// Turns the built-in screen off (only with an external monitor active) or back on, and returns
+    /// its state. The panel's ID and brightness are kept across launches, so a screen left off by a
+    /// crash still comes back.
+    pub fn switch_builtin_display(&self, enabled: bool) -> Result<BuiltinDisplayState, String> {
+        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        guard.backend.switch_builtin_display(enabled)?;
+        Ok(guard.backend.builtin_display_state())
+    }
+
+    /// The built-in screen's state: whether there is one, whether it's off, and whether it can be.
+    pub fn builtin_display_state(&self) -> BuiltinDisplayState {
+        self.inner.lock().expect("AeronCore mutex poisoned").backend.builtin_display_state()
     }
 
     pub fn set_builtin_display_enabled(&self, enabled: bool) -> Result<AppSnapshot, String> {

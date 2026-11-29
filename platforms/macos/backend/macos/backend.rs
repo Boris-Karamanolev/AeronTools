@@ -111,8 +111,13 @@ impl PlatformBackend for MacosBackend {
     }
 
     fn builtin_display_state(&self) -> BuiltinDisplayState {
-        let present = self.saved_panel_id.is_some() || self.builtin_display_id.is_some();
-        let is_turned_off = if let Some(panel_id) = self.saved_panel_id.or(self.builtin_display_id)
+        // The menu-bar app asks before any display refresh has found the panel, so look for it here.
+        let panel = self
+            .saved_panel_id
+            .or(self.builtin_display_id)
+            .or_else(|| self.find_builtin_display_id());
+        let present = panel.is_some();
+        let is_turned_off = if let Some(panel_id) = panel
         {
             !is_display_active(panel_id)
         } else {
@@ -123,6 +128,14 @@ impl PlatformBackend for MacosBackend {
             present,
             is_turned_off,
             can_turn_off,
+        }
+    }
+
+    fn switch_builtin_display(&mut self, enabled: bool) -> Result<(), String> {
+        if enabled {
+            self.turn_on_builtin_display()
+        } else {
+            self.turn_off_builtin_display()
         }
     }
 

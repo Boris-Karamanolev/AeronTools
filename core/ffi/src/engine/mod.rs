@@ -10,7 +10,7 @@ use std::sync::Arc;
 use aeron_platform::AeronCore;
 
 use crate::{
-    AeronEngineError, CoreAccessoriesSnapshot, CoreAppPreferences, CoreAppSnapshot,
+    AeronEngineError, CoreAccessoriesSnapshot, CoreAppPreferences, CoreAppSnapshot, CoreBuiltinDisplayState,
     CoreCaffeineState, CoreGameModePolicy, CoreGameModeState, CoreLowBatteryAlert, CoreTelemetry,
     CoreVcpValue, EXPORTED_HOST_ACTION, KEEP_HOST_ACTION_EXPORT,
 };
@@ -123,6 +123,20 @@ impl AeronEngine {
             .set_display_input(&display_id, input_code)
             .map(Into::into)
             .map_err(Into::into)
+    }
+
+    /// Turns the built-in screen off (only with an external monitor active) or back on. Quick: it
+    /// doesn't refresh the displays, so it can run on the main thread.
+    pub fn switch_builtin_display(&self, enabled: bool) -> Result<CoreBuiltinDisplayState, AeronEngineError> {
+        self.core
+            .switch_builtin_display(enabled)
+            .map(Into::into)
+            .map_err(Into::into)
+    }
+
+    /// Whether there is a built-in screen, whether it's off, and whether it can be turned off.
+    pub fn builtin_display_state(&self) -> CoreBuiltinDisplayState {
+        self.core.builtin_display_state().into()
     }
 
     pub fn set_builtin_display_enabled(
