@@ -74,24 +74,7 @@ pub fn apply(state: &mut AccessoriesSnapshot) -> Stored {
         saved.g_brightness = None;
     }
     if let Some(mx) = saved.mx {
-        let slot = &mut state.mx_master;
-        slot.standard_vertical_scroll = mx.standard_vertical_scroll;
-        slot.smooth_scrolling = mx.smooth_scrolling;
-        slot.scroll_speed_multiplier = mx.scroll_speed_multiplier;
-        slot.thumbwheel_action = mx.thumbwheel_action;
-        slot.invert_thumbwheel = mx.invert_thumbwheel;
-        slot.middle_button_action = mx.middle_button_action;
-        slot.back_button_action = mx.back_button_action;
-        slot.forward_button_action = mx.forward_button_action;
-        slot.gesture_button_action = mx.gesture_button_action;
-        slot.mode_shift_button_action = mx.mode_shift_button_action;
-        slot.haptic_panel_button_action = mx.haptic_panel_button_action;
-        slot.gestures_enabled = mx.gestures_enabled;
-        slot.gesture_up_action = mx.gesture_up_action;
-        slot.gesture_down_action = mx.gesture_down_action;
-        slot.gesture_left_action = mx.gesture_left_action;
-        slot.gesture_right_action = mx.gesture_right_action;
-        slot.saves_to_mouse = mx.saves_to_mouse;
+        state.mx_master.options = mx;
     }
     if let Some(dpi) = saved.mx_dpi {
         state.mx_master.dpi = dpi;
@@ -160,7 +143,7 @@ pub fn save(state: &AccessoriesSnapshot, stored: &Stored) {
     };
     let file = AccessoryFile {
         version: FILE_VERSION,
-        mx: Some(crate::hid_input::options_from_state(&state.mx_master)),
+        mx: Some(state.mx_master.options.clone()),
         mx_dpi: stored.mx_dpi.then_some(state.mx_master.dpi),
         mx_wheel_mode: stored.mx_smart_shift.then_some(state.mx_master.wheel_mode),
         mx_smart_shift_enabled: stored.mx_smart_shift.then_some(state.mx_master.smart_shift_enabled),
@@ -190,4 +173,49 @@ pub fn save(state: &AccessoriesSnapshot, stored: &Stored) {
         let _ = fs::create_dir_all(parent);
     }
     let _ = fs::write(path, text);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_file_still_loads_its_mx_options() {
+        let saved = r#"{
+            "version": 2,
+            "mx": {
+                "standardVerticalScroll": false,
+                "smoothScrolling": true,
+                "scrollSpeedMultiplier": 1.5,
+                "thumbwheelAction": "zoom",
+                "invertThumbwheel": true,
+                "middleButtonAction": "systemDefault",
+                "backButtonAction": "navigateBack",
+                "forwardButtonAction": "navigateForward",
+                "gestureButtonAction": "missionControl",
+                "modeShiftButtonAction": "toggleWheelMode",
+                "hapticPanelButtonAction": "systemDefault",
+                "gesturesEnabled": true,
+                "gestureUpAction": "missionControl",
+                "gestureDownAction": "appExpose",
+                "gestureLeftAction": "spaceLeft",
+                "gestureRightAction": "spaceRight",
+                "savesToMouse": false
+            },
+            "mx_dpi": 1200,
+            "keyboard_key_actions": [[3, "playPause"]]
+        }"#;
+        let file: AccessoryFile = serde_json::from_str(saved).unwrap();
+        let mx = file.mx.clone().unwrap();
+        assert_eq!(mx.scroll_speed_multiplier, 1.5);
+        assert_eq!(mx.thumbwheel_action, aeron_protocols::models::MxThumbwheelAction::Zoom);
+        assert!(!mx.saves_to_mouse);
+        assert_eq!(file.mx_dpi, Some(1200));
+        assert_eq!(file.g_dpi, None);
+
+        // Written back, the options are the object the file held.
+        let written = serde_json::to_value(&file).unwrap();
+        let original: serde_json::Value = serde_json::from_str(saved).unwrap();
+        assert_eq!(written["mx"], original["mx"]);
+    }
 }

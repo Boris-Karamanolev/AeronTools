@@ -157,28 +157,6 @@ pub struct MxFeatures {
     pub battery_legacy: Option<u8>,
 }
 
-pub fn options_from_state(mx: &MxMasterState) -> MxMasterOptions {
-    MxMasterOptions {
-        standard_vertical_scroll: mx.standard_vertical_scroll,
-        smooth_scrolling: mx.smooth_scrolling,
-        scroll_speed_multiplier: mx.scroll_speed_multiplier,
-        thumbwheel_action: mx.thumbwheel_action,
-        invert_thumbwheel: mx.invert_thumbwheel,
-        middle_button_action: mx.middle_button_action,
-        back_button_action: mx.back_button_action,
-        forward_button_action: mx.forward_button_action,
-        gesture_button_action: mx.gesture_button_action,
-        mode_shift_button_action: mx.mode_shift_button_action,
-        haptic_panel_button_action: mx.haptic_panel_button_action,
-        gestures_enabled: mx.gestures_enabled,
-        gesture_up_action: mx.gesture_up_action,
-        gesture_down_action: mx.gesture_down_action,
-        gesture_left_action: mx.gesture_left_action,
-        gesture_right_action: mx.gesture_right_action,
-        saves_to_mouse: mx.saves_to_mouse,
-    }
-}
-
 pub fn diverts_wheel(options: &MxMasterOptions) -> bool {
     options.standard_vertical_scroll
         || options.smooth_scrolling
@@ -261,7 +239,7 @@ impl MxLive {
     ) -> Self {
         Self {
             device_index,
-            options: options_from_state(mx),
+            options: mx.options.clone(),
             dpi: mx.dpi,
             wheel_mode: mx.wheel_mode,
             smart_shift_enabled: mx.smart_shift_enabled,
@@ -678,7 +656,7 @@ mod tests {
     use super::*;
 
     fn options() -> MxMasterOptions {
-        options_from_state(&crate::hid_devices::default_accessories_snapshot().mx_master)
+        crate::hid_devices::default_accessories_snapshot().mx_master.options
     }
 
     #[test]

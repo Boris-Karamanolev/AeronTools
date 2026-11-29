@@ -291,23 +291,9 @@ pub struct MxMasterState {
     pub wheel_mode: MxWheelMode,
     pub smart_shift_enabled: bool,
     pub smart_shift_threshold: u8,
-    pub standard_vertical_scroll: bool,
-    pub smooth_scrolling: bool,
-    pub scroll_speed_multiplier: f64,
-    pub thumbwheel_action: MxThumbwheelAction,
-    pub invert_thumbwheel: bool,
-    pub middle_button_action: AccessoryButtonAction,
-    pub back_button_action: AccessoryButtonAction,
-    pub forward_button_action: AccessoryButtonAction,
-    pub gesture_button_action: AccessoryButtonAction,
-    pub mode_shift_button_action: AccessoryButtonAction,
-    pub haptic_panel_button_action: AccessoryButtonAction,
-    pub gestures_enabled: bool,
-    pub gesture_up_action: AccessoryButtonAction,
-    pub gesture_down_action: AccessoryButtonAction,
-    pub gesture_left_action: AccessoryButtonAction,
-    pub gesture_right_action: AccessoryButtonAction,
-    pub saves_to_mouse: bool,
+    /// Serialized inline, so the JSON carries the options next to the fields above.
+    #[serde(flatten)]
+    pub options: MxMasterOptions,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -756,6 +742,40 @@ pub fn default_rgb_lighting() -> RgbLighting {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mx_master_state_keeps_its_flat_json_shape() {
+        // What the UI, Decky and the daemon's clients read: every option beside the device
+        // fields, with no nested `options` object.
+        let json = concat!(
+            r#"{"connected":true,"name":"MX Master 3S","connection":"logiBolt","batteryPercent":85,"#,
+            r#""isCharging":false,"dpi":1600,"minDpi":200,"maxDpi":8000,"dpiStep":50,"#,
+            r#""wheelMode":"ratchet","smartShiftEnabled":true,"smartShiftThreshold":25,"#,
+            r#""standardVerticalScroll":true,"smoothScrolling":false,"scrollSpeedMultiplier":1.25,"#,
+            r#""thumbwheelAction":"horizontalScroll","invertThumbwheel":false,"#,
+            r#""middleButtonAction":"systemDefault","backButtonAction":"navigateBack","#,
+            r#""forwardButtonAction":"navigateForward","gestureButtonAction":"missionControl","#,
+            r#""modeShiftButtonAction":"toggleWheelMode","hapticPanelButtonAction":"systemDefault","#,
+            r#""gesturesEnabled":true,"gestureUpAction":"missionControl","#,
+            r#""gestureDownAction":"appExpose","gestureLeftAction":"spaceLeft","#,
+            r#""gestureRightAction":"spaceRight","savesToMouse":true}"#,
+        );
+        let state: MxMasterState = serde_json::from_str(json).unwrap();
+        assert_eq!(state.dpi, 1600);
+        assert_eq!(state.options.scroll_speed_multiplier, 1.25);
+        assert_eq!(state.options.mode_shift_button_action, AccessoryButtonAction::ToggleWheelMode);
+        assert!(state.options.saves_to_mouse);
+        assert_eq!(serde_json::to_string(&state).unwrap(), json);
+
+        // The options alone, as `accessories.json` stores them, are the same keys.
+        let options = serde_json::to_value(&state.options).unwrap();
+        let whole = serde_json::to_value(&state).unwrap();
+        for (key, value) in options.as_object().unwrap() {
+            assert_eq!(whole.get(key), Some(value), "{key}");
+        }
+        assert_eq!(options.as_object().unwrap().len(), 17);
+        assert_eq!(whole.as_object().unwrap().len(), 29);
+    }
 
     #[test]
     fn an_older_preferences_file_loads_with_defaults_for_new_fields() {

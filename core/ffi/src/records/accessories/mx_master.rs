@@ -145,6 +145,7 @@ pub struct CoreMxMasterState {
 
 impl From<MxMasterState> for CoreMxMasterState {
     fn from(v: MxMasterState) -> Self {
+        let options = v.options;
         Self {
             connected: v.connected,
             name: v.name,
@@ -158,23 +159,23 @@ impl From<MxMasterState> for CoreMxMasterState {
             wheel_mode: v.wheel_mode.into(),
             smart_shift_enabled: v.smart_shift_enabled,
             smart_shift_threshold: v.smart_shift_threshold,
-            standard_vertical_scroll: v.standard_vertical_scroll,
-            smooth_scrolling: v.smooth_scrolling,
-            scroll_speed_multiplier: v.scroll_speed_multiplier,
-            thumbwheel_action: v.thumbwheel_action.into(),
-            invert_thumbwheel: v.invert_thumbwheel,
-            middle_button_action: v.middle_button_action.into(),
-            back_button_action: v.back_button_action.into(),
-            forward_button_action: v.forward_button_action.into(),
-            gesture_button_action: v.gesture_button_action.into(),
-            mode_shift_button_action: v.mode_shift_button_action.into(),
-            haptic_panel_button_action: v.haptic_panel_button_action.into(),
-            gestures_enabled: v.gestures_enabled,
-            gesture_up_action: v.gesture_up_action.into(),
-            gesture_down_action: v.gesture_down_action.into(),
-            gesture_left_action: v.gesture_left_action.into(),
-            gesture_right_action: v.gesture_right_action.into(),
-            saves_to_mouse: v.saves_to_mouse,
+            standard_vertical_scroll: options.standard_vertical_scroll,
+            smooth_scrolling: options.smooth_scrolling,
+            scroll_speed_multiplier: options.scroll_speed_multiplier,
+            thumbwheel_action: options.thumbwheel_action.into(),
+            invert_thumbwheel: options.invert_thumbwheel,
+            middle_button_action: options.middle_button_action.into(),
+            back_button_action: options.back_button_action.into(),
+            forward_button_action: options.forward_button_action.into(),
+            gesture_button_action: options.gesture_button_action.into(),
+            mode_shift_button_action: options.mode_shift_button_action.into(),
+            haptic_panel_button_action: options.haptic_panel_button_action.into(),
+            gestures_enabled: options.gestures_enabled,
+            gesture_up_action: options.gesture_up_action.into(),
+            gesture_down_action: options.gesture_down_action.into(),
+            gesture_left_action: options.gesture_left_action.into(),
+            gesture_right_action: options.gesture_right_action.into(),
+            saves_to_mouse: options.saves_to_mouse,
         }
     }
 }
