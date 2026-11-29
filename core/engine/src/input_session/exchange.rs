@@ -15,7 +15,7 @@ pub(super) fn exchange(dev: &dyn HidTransport, packet: &[u8; 20]) -> Option<Vec<
 }
 
 /// For writes the user asked for: a wireless keyboard dozing between keystrokes can take several
-/// hundred milliseconds to answer through its receiver. The old app waited a second.
+/// hundred milliseconds to answer through its receiver, so this waits up to a second.
 pub(super) fn exchange_patient(dev: &dyn HidTransport, packet: &[u8; 20]) -> Option<Vec<u8>> {
     exchange_within(dev, packet, Duration::from_millis(1000))
 }

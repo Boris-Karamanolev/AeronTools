@@ -293,7 +293,7 @@ impl HidManager {
         if self.api.is_none() {
             match HidApi::new() {
                 Ok(api) => {
-                    // hidapi seizes devices on macOS by default; share them like the old IOHIDManager code did.
+                    // hidapi seizes devices on macOS by default; open them shared so the system keeps their input.
                     #[cfg(target_os = "macos")]
                     api.set_open_exclusive(false);
                     self.api = Some(api);

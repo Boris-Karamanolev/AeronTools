@@ -255,7 +255,8 @@ fn release_mx(dev: &dyn HidTransport, mx: &MxLive) {
 pub(super) fn send_control(dev: &dyn HidTransport, device_index: u8, feature: u8, cid: u16, diverted: bool, raw_xy: bool) {
     let packet = hidpp::set_control_reporting_packet(device_index, feature, cid, diverted, raw_xy);
     let reply = exchange(dev, &packet);
-    // `exchange` returns None for an error reply as well as a timeout; fall back on either, like the old app.
+    // `exchange` returns None for an error reply as well as a timeout. Either way the control may not
+    // report raw XY, so fall back to plain diversion.
     if diverted && raw_xy && reply.is_none() {
         let fallback = hidpp::set_control_reporting_packet(device_index, feature, cid, true, false);
         let _ = exchange(dev, &fallback);

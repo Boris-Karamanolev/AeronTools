@@ -1,4 +1,4 @@
-//! OS-agnostic hardware protocols and domain models ported from AeronTools (macOS).
+//! OS-agnostic hardware protocols and domain models for AeronTools, shared by every platform's engine.
 //!
 //! Covers DDC/CI, Logitech HID++ 2.0 (MX Master, MX Keyboard, Logitech G mice & G515 keyboard),
 //! Keychron M3 Mini 4K, Razer Thunderbolt 4 Dock Chroma, USB/Thunderbolt dock port topology,
