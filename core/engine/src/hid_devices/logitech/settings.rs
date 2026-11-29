@@ -299,6 +299,7 @@ impl HidManager {
 
     pub fn set_mx_keyboard_fn_inversion(&mut self, standard_fn: bool) {
         self.state.mx_keyboard.fn_inversion = Some(standard_fn);
+        accessory_store::save(&self.state, &self.stored);
         if let Some((ref path, dev_idx)) = self.mx_keyboard_path.clone() {
             if self.session_interest(path).is_some() {
                 let host = self.state.mx_keyboard.current_host.unwrap_or(0);
@@ -308,7 +309,6 @@ impl HidManager {
                     }
                 });
                 self.enqueue(path, DeviceWrite::KeyboardFn { standard: standard_fn, host });
-                accessory_store::save(&self.state, &self.stored);
                 return;
             }
             if let Some(dev) = self.open_path(path) {
