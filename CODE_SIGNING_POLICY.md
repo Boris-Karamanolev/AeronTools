@@ -16,3 +16,7 @@ Everyone in these roles uses multi-factor authentication for GitHub and SignPath
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
 Its local API listens on `127.0.0.1` only, so other machines can't reach it.
+
+## Maintainers
+
+Setting up and approving signing: [docs/SIGNPATH_SETUP.md](docs/SIGNPATH_SETUP.md).
