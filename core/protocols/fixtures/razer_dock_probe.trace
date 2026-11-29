@@ -1,0 +1,21 @@
+# Razer Thunderbolt 4 Dock Chroma (1532:0F21): the device manager's probe.
+# Each request is a 91-byte feature report (report ID 00, then 90 bytes with an XOR checksum at
+# byte 88); the reply is read back as a feature report, status in byte 0 (01 busy, 02 success).
+# Reconstructed from the Razer Chroma report format, not captured.
+
+# Firmware: 1.10.
+> 00 00 1F 00 00 00 02 00 81 00*80 83 00
+< 00 02 1F 00 00 00 02 00 81 01 0A 00*78 88 00
+
+# Serial number.
+> 00 00 1F 00 00 00 16 00 82 00*80 94 00
+< 00 02 1F 00 00 00 16 00 82 "PM0000T00000000" 00*65 DD 00
+
+# Brightness (variable store, zone 0): 191.
+> 00 00 1F 00 00 00 03 0F 84 01 00*79 89 00
+< 00 02 1F 00 00 00 03 0F 84 01 00 BF 00*77 36 00
+
+# Effect: busy on the first read, then breathing, dual, Razer green and blue.
+> 00 00 1F 00 00 00 0C 0F 82 01 00*79 80 00
+< 00 01 1F 00 00 00 0C 0F 82 01 00*79 80 00
+< 00 02 1F 00 00 00 0C 0F 82 01 00 02 02 00 02 44 D6 2C 00 7A FF 00*68 B9 00

@@ -1,0 +1,9 @@
+# MX Mechanical, device 2: the user picks the breathing effect. Backlight2 is already known
+# at index 14. setBacklightEffect, then the config and effect are read back.
+# Reconstructed from the Backlight2 feature documentation, not captured.
+> 11 02 0E 3A 02 00*15
+< 11 02 0E 3A 02 00*15
+> 11 02 0E 0A 00*16
+< 11 02 0E 0A 01 1C 1C 7D 00 06 3C 00 06 00 3C 00*5
+> 11 02 0E 2A 00*16
+< 11 02 0E 2A 00 00 00 02 00*12   # effect 2: breathing

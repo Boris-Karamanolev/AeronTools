@@ -28,6 +28,7 @@ use hidapi::{BusType, HidApi, HidDevice};
 use tracing::{debug, warn};
 
 use crate::accessory_store;
+use crate::hid_transport::HidTransport;
 #[cfg(target_os = "macos")]
 use crate::hid_input::{GMouseLive, KeyboardLive, MxLive};
 #[cfg(target_os = "macos")]
@@ -120,6 +121,16 @@ impl HidManager {
     pub fn new() -> Self {
         let mut state = default_accessories_snapshot();
         let stored = accessory_store::apply(&mut state);
+        Self::with_state(state, stored)
+    }
+
+    /// A manager that starts from the defaults rather than the user's saved settings.
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Self {
+        Self::with_state(default_accessories_snapshot(), accessory_store::Stored::default())
+    }
+
+    fn with_state(state: AccessoriesSnapshot, stored: accessory_store::Stored) -> Self {
         Self {
             api: None,
             api_thread: None,
@@ -275,11 +286,11 @@ impl HidManager {
             if let Some((path, dev_idx)) = self.logitech_g_mouse_path.clone() {
                 if let Some(dev) = self.open_path(&path) {
                     if let Some(feature) =
-                        self.resolve_feature(&dev, dev_idx, logitech_g::FEATURE_ONBOARD_PROFILES)
+                        Self::resolve_feature(&dev, dev_idx, logitech_g::FEATURE_ONBOARD_PROFILES)
                     {
                         let packet =
                             hidpp::make_long_packet(dev_idx, feature, 1, hidpp::SOFTWARE_ID, &[0x01]);
-                        let _ = self.hidpp_request(&dev, &packet);
+                        let _ = Self::hidpp_request(&dev, &packet);
                     }
                 }
             }

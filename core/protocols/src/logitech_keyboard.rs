@@ -269,3 +269,70 @@ pub fn set_brightness_params(level: u16) -> [u8; 2] {
 pub fn parse_game_mode_state(report: &[u8]) -> Option<bool> {
     report.get(4).map(|&b| b != 0)
 }
+
+/// Packet builders and reply parsers against the recorded traffic in `fixtures/`.
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use crate::hidpp::{self, SOFTWARE_ID};
+    use crate::trace::fixture;
+
+    const BACKLIGHT: u8 = 0x0E;
+
+    fn read_config() -> [u8; 20] {
+        hidpp::make_long_packet(2, BACKLIGHT, 0, SOFTWARE_ID, &[])
+    }
+
+    #[test]
+    fn mx_mechanical_backlight_config_round_trip() {
+        let trace = fixture("mx_mechanical_backlight_config");
+        let feature = trace.reply_to(&hidpp::get_feature_index_packet(2, FEATURE_BACKLIGHT)).unwrap();
+        assert_eq!(hidpp::parse_feature_index_reply(feature), Some(BACKLIGHT));
+
+        let replies = trace.replies_to(&read_config());
+        let before = parse_backlight_config(replies[0]).unwrap();
+        assert!(before.is_enabled);
+        assert!(before.is_automatic_brightness());
+        assert!(!before.is_battery_saving());
+        assert_eq!(before.level, 4);
+        assert_eq!(before.duration_seconds(), 300);
+        assert_eq!((before.duration_typing, before.duration_charging), (6, 60));
+        assert_eq!(
+            before.supported_effects(),
+            [
+                BacklightEffect::StaticLight,
+                BacklightEffect::Contrast,
+                BacklightEffect::Breathing,
+                BacklightEffect::Waves,
+                BacklightEffect::Reaction,
+                BacklightEffect::Random,
+            ]
+        );
+
+        // The write the app sends: only the asked-for fields change, the three timeouts stay.
+        let mut wanted = before;
+        wanted.level = 6;
+        wanted.set_automatic_brightness(false);
+        wanted.set_battery_saving(true);
+        let write = hidpp::make_long_packet(2, BACKLIGHT, 1, SOFTWARE_ID, &set_backlight_config_params(&wanted));
+        assert!(trace.reply_to(&write).is_some(), "the recorded write differs");
+
+        let after = parse_backlight_config(replies[1]).unwrap();
+        assert_eq!(after.level, 6);
+        assert!(!after.is_automatic_brightness());
+        assert!(after.is_battery_saving());
+        assert_eq!(after.duration_seconds(), before.duration_seconds());
+    }
+
+    #[test]
+    fn mx_mechanical_backlight_effect_read_back() {
+        let config = fixture("mx_mechanical_backlight_config");
+        let read_effect = hidpp::make_long_packet(2, BACKLIGHT, 2, SOFTWARE_ID, &[]);
+        assert_eq!(parse_backlight_effect(config.reply_to(&read_effect).unwrap()), Some(BacklightEffect::Contrast));
+
+        let effect = fixture("mx_mechanical_backlight_effect");
+        let write = hidpp::make_long_packet(2, BACKLIGHT, 3, SOFTWARE_ID, &[BacklightEffect::Breathing as u8]);
+        assert!(effect.reply_to(&write).is_some());
+        assert_eq!(parse_backlight_effect(effect.reply_to(&read_effect).unwrap()), Some(BacklightEffect::Breathing));
+    }
+}
