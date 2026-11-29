@@ -32,14 +32,23 @@ async function httpJson<T>(
   return (await res.json()) as T;
 }
 
-/// Slider drags fire faster than the device answers. Keep one call in flight per setting and send
-/// only the newest value after it, so writes can't land out of order on the device.
+/** A change for the engine, as the `Action` enum in core/daemon/src/action.rs decodes it. */
+type Action = { type: string } & Record<string, unknown>;
+
+/** The Tauri app and the daemon take the same action, so each change is spelled once. */
+function send(action: Action): Promise<AppSnapshot> {
+  return isTauriRuntime()
+    ? invoke("apply_action", { action })
+    : httpJson("/api/action", "POST", action);
+}
+
 const inFlight = new Map<string, Promise<AppSnapshot>>();
 const queued = new Map<
   string,
   { run: () => Promise<AppSnapshot>; waiters: Array<[(s: AppSnapshot) => void, (e: unknown) => void]> }
 >();
 
+// Guard: one call in flight per setting, then only the newest value, so writes reach the device in order.
 function latest(key: string, run: () => Promise<AppSnapshot>): Promise<AppSnapshot> {
   if (!inFlight.has(key)) {
     const call = run().finally(() => {
@@ -70,85 +79,49 @@ export const aeronApi = {
   },
 
   refreshAll(): Promise<AppSnapshot> {
-    return isTauriRuntime() ? invoke("refresh_all") : httpJson("/api/refresh", "POST");
+    return send({ type: "refresh" });
   },
 
   setDisplayBrightness(displayId: string, level: number): Promise<AppSnapshot> {
     return latest(`brightness:${displayId}`, () =>
-      isTauriRuntime()
-      ? invoke("set_display_brightness", { displayId, level })
-      : httpJson(`/api/displays/${encodeURIComponent(displayId)}/brightness`, "POST", { level })
+      send({ type: "setDisplayBrightness", displayId, level })
     );
   },
 
   setDisplayVolume(displayId: string, level: number): Promise<AppSnapshot> {
-    return latest(`volume:${displayId}`, () =>
-      isTauriRuntime()
-      ? invoke("set_display_volume", { displayId, level })
-      : httpJson(`/api/displays/${encodeURIComponent(displayId)}/volume`, "POST", { level })
-    );
+    return latest(`volume:${displayId}`, () => send({ type: "setDisplayVolume", displayId, level }));
   },
 
   setDisplayMuted(displayId: string, muted: boolean): Promise<AppSnapshot> {
-    return isTauriRuntime()
-      ? invoke("set_display_muted", { displayId, muted })
-      : httpJson(`/api/displays/${encodeURIComponent(displayId)}/mute`, "POST", { muted });
+    return send({ type: "setDisplayMuted", displayId, muted });
   },
 
-  setDisplayInput(displayId: string, inputCode: number): Promise<AppSnapshot> {
-    return latest(`input:${displayId}`, () =>
-      isTauriRuntime()
-      ? invoke("set_display_input", { displayId, inputCode })
-      : httpJson(`/api/displays/${encodeURIComponent(displayId)}/input`, "POST", {
-          code: inputCode,
-        })
-    );
+  setDisplayInput(displayId: string, code: number): Promise<AppSnapshot> {
+    return latest(`input:${displayId}`, () => send({ type: "setDisplayInput", displayId, code }));
   },
 
   setCaffeine(active: boolean, durationSeconds: number | null): Promise<AppSnapshot> {
-    return isTauriRuntime()
-      ? invoke("set_caffeine", { active, durationSeconds })
-      : httpJson("/api/caffeine", "POST", { active, durationSeconds });
+    return send({ type: "setCaffeine", active, durationSeconds });
   },
 
-  // The daemon's HTTP API has no toggle calls, so outside Tauri a toggle reads the state and
-  // sets the opposite.
   toggleCaffeine(): Promise<AppSnapshot> {
-    return isTauriRuntime()
-      ? invoke("toggle_caffeine")
-      : aeronApi.getSnapshot().then((s) => aeronApi.setCaffeine(!s.caffeine.isActive, null));
+    return send({ type: "toggleCaffeine" });
   },
 
   setGameModePolicy(policy: GameModePolicy): Promise<AppSnapshot> {
-    return isTauriRuntime()
-      ? invoke("set_game_mode_policy", { policy })
-      : httpJson("/api/game-mode", "POST", { policy });
+    return send({ type: "setGameMode", policy });
   },
 
   toggleGameModeForced(): Promise<AppSnapshot> {
-    return isTauriRuntime()
-      ? invoke("toggle_game_mode_forced")
-      : aeronApi
-          .getSnapshot()
-          .then((s) =>
-            aeronApi.setGameModePolicy(s.gameMode.policy === "forcedOn" ? "automatic" : "forcedOn")
-          );
+    return send({ type: "toggleGameModeForced" });
   },
 
   updatePreferences(prefs: AppPreferences): Promise<AppSnapshot> {
-    return latest("preferences", () =>
-      isTauriRuntime()
-      ? invoke("update_preferences", { prefs })
-      : httpJson("/api/preferences", "POST", prefs)
-    );
+    return latest("preferences", () => send({ type: "updatePreferences", ...prefs }));
   },
 
   setMxMasterDpi(dpi: number): Promise<AppSnapshot> {
-    return latest("mx-dpi", () =>
-      isTauriRuntime()
-      ? invoke("set_mx_master_dpi", { dpi })
-      : httpJson("/api/accessories/mx-master/dpi", "POST", { dpi })
-    );
+    return latest("mx-dpi", () => send({ type: "setMxMasterDpi", dpi }));
   },
 
   setMxMasterSmartShift(
@@ -157,38 +130,20 @@ export const aeronApi = {
     threshold: number
   ): Promise<AppSnapshot> {
     return latest("mx-smart-shift", () =>
-      isTauriRuntime()
-      ? invoke("set_mx_master_smart_shift", { wheelMode, smartShiftEnabled, threshold })
-      : httpJson("/api/accessories/mx-master/smart-shift", "POST", {
-          wheelMode,
-          smartShiftEnabled,
-          threshold,
-        })
+      send({ type: "setMxMasterSmartShift", wheelMode, smartShiftEnabled, threshold })
     );
   },
 
   setLogitechGDpi(dpi: number): Promise<AppSnapshot> {
-    return latest("g-dpi", () =>
-      isTauriRuntime()
-      ? invoke("set_logitech_g_dpi", { dpi })
-      : httpJson("/api/accessories/logitech-g/dpi", "POST", { dpi })
-    );
+    return latest("g-dpi", () => send({ type: "setLogitechGDpi", dpi }));
   },
 
   setLogitechGReportRate(hz: number): Promise<AppSnapshot> {
-    return latest("g-rate", () =>
-      isTauriRuntime()
-      ? invoke("set_logitech_g_report_rate", { hz })
-      : httpJson("/api/accessories/logitech-g/report-rate", "POST", { hz })
-    );
+    return latest("g-rate", () => send({ type: "setLogitechGReportRate", hz }));
   },
 
   setLogitechGTriggers(triggers: TriggerSettings): Promise<AppSnapshot> {
-    return latest("g-triggers", () =>
-      isTauriRuntime()
-      ? invoke("set_logitech_g_triggers", { triggers })
-      : httpJson("/api/accessories/logitech-g/triggers", "POST", triggers)
-    );
+    return latest("g-triggers", () => send({ type: "setLogitechGTriggers", ...triggers }));
   },
 
   setMxKeyboardBacklight(params: {
@@ -199,25 +154,15 @@ export const aeronApi = {
     durationSeconds: number;
     effect: BacklightEffect;
   }): Promise<AppSnapshot> {
-    return latest("mx-backlight", () =>
-      isTauriRuntime()
-      ? invoke("set_mx_keyboard_backlight", params)
-      : httpJson("/api/accessories/mx-keyboard/backlight", "POST", params)
-    );
+    return latest("mx-backlight", () => send({ type: "setMxKeyboardBacklight", ...params }));
   },
 
   setMxKeyboardFnInversion(standardFn: boolean): Promise<AppSnapshot> {
-    return isTauriRuntime()
-      ? invoke("set_mx_keyboard_fn_inversion", { standardFn })
-      : httpJson("/api/accessories/mx-keyboard/fn-inversion", "POST", { standardFn });
+    return send({ type: "setMxKeyboardFnInversion", standardFn });
   },
 
   setGKeyboardLighting(brightness: number, lighting: RgbLighting): Promise<AppSnapshot> {
-    return latest("g-lighting", () =>
-      isTauriRuntime()
-      ? invoke("set_g_keyboard_lighting", { brightness, lighting })
-      : httpJson("/api/accessories/g-keyboard/lighting", "POST", { brightness, lighting })
-    );
+    return latest("g-lighting", () => send({ type: "setGKeyboardLighting", brightness, lighting }));
   },
 
   setKeychronSettings(params: {
@@ -228,11 +173,7 @@ export const aeronApi = {
     motionSync: boolean;
     angleSnapping: boolean;
   }): Promise<AppSnapshot> {
-    return latest("keychron", () =>
-      isTauriRuntime()
-      ? invoke("set_keychron_settings", params)
-      : httpJson("/api/accessories/keychron", "POST", params)
-    );
+    return latest("keychron", () => send({ type: "setKeychronSettings", ...params }));
   },
 
   setRazerDockLighting(
@@ -240,9 +181,7 @@ export const aeronApi = {
     lighting: RazerLighting | null
   ): Promise<AppSnapshot> {
     return latest("razer-lighting", () =>
-      isTauriRuntime()
-      ? invoke("set_razer_dock_lighting", { brightness, lighting })
-      : httpJson("/api/accessories/razer-dock", "POST", { brightness, lighting })
+      send({ type: "setRazerDockLighting", brightness, lighting })
     );
   },
 
