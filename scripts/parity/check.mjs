@@ -54,16 +54,26 @@ const FRONTENDS = {
 
 const camel = (snake) => snake.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
 
+/** The `pub` fields of a struct, with `#[serde(flatten)]` fields expanded as the JSON carries them. */
+function structFields(text, file, name) {
+  const start = text.search(new RegExp(`pub struct ${name}\\s*\\{`));
+  if (start < 0) throw new Error(`${file}: struct ${name} not found`);
+  const body = text.slice(text.indexOf("{", start) + 1, text.indexOf("\n}", start));
+  const fields = [];
+  for (const match of body.matchAll(/(#\[serde\(flatten\)\]\s*)?^\s*pub ([a-z0-9_]+)\s*:\s*([A-Za-z0-9_]+)/gm)) {
+    if (match[1]) fields.push(...structFields(text, file, match[3]));
+    else fields.push(match[2]);
+  }
+  return fields;
+}
+
 function modelFields() {
   const fields = [];
   for (const [file, structs] of Object.entries(STRUCTS)) {
     const text = readFileSync(join(root, file), "utf8");
     for (const name of structs) {
-      const start = text.search(new RegExp(`pub struct ${name}\\s*\\{`));
-      if (start < 0) throw new Error(`${file}: struct ${name} not found`);
-      const body = text.slice(text.indexOf("{", start) + 1, text.indexOf("\n}", start));
-      for (const match of body.matchAll(/^\s*pub ([a-z0-9_]+)\s*:/gm)) {
-        fields.push({ key: `${name}.${match[1]}`, name: camel(match[1]) });
+      for (const field of structFields(text, file, name)) {
+        fields.push({ key: `${name}.${field}`, name: camel(field) });
       }
     }
   }
