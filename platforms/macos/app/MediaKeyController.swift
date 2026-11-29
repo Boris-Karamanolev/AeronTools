@@ -76,6 +76,10 @@ final class MediaKeyController {
         if let runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
         }
+        // Releasing the port alone leaves the tap registered with the window server.
+        if let tap {
+            CFMachPortInvalidate(tap)
+        }
         tap = nil
         runLoopSource = nil
         swallowedKeys.removeAll()

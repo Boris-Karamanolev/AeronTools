@@ -164,6 +164,8 @@ final class LastWindowQuitController {
         }
     }
 
+    private static let axMessagingTimeout: Float = 0.25
+
     private func observeIfEligible(_ app: NSRunningApplication) {
         guard shouldManage(app) else { return }
         let pid = app.processIdentifier
@@ -176,6 +178,10 @@ final class LastWindowQuitController {
         }
 
         let appElement = AXUIElementCreateApplication(pid)
+        // These calls are synchronous and run on the main thread; the default timeout is several seconds,
+        // long enough for one hung app to freeze the menu bar. A call that times out reads as "unknown",
+        // which never quits an app.
+        AXUIElementSetMessagingTimeout(appElement, Self.axMessagingTimeout)
         let refcon = UnsafeMutableRawPointer(bitPattern: Int(pid))
 
         AXObserverAddNotification(observer, appElement, kAXWindowCreatedNotification as CFString, refcon)
