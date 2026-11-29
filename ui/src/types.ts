@@ -51,7 +51,6 @@ export interface ExternalDisplayInfo {
   brightness: number;
   volume: number;
   isMuted: boolean;
-  extraDimming: number;
   inputSources: InputSourceOption[];
   currentInput: number | null;
   hasHardwareControl: boolean;
@@ -297,8 +296,6 @@ export interface AppPreferences {
   showThermals: boolean;
   autoTurnOffBuiltin: boolean;
   showInputSwitching: boolean;
-  extraDimmingEnabled: boolean;
-  restoreMonitorSettings: boolean;
   mediaKeysControlPointerDisplay: boolean;
   launchAtLogin: boolean;
   lowBatteryAlertEnabled: boolean;
@@ -329,9 +326,7 @@ export interface PlatformCapabilities {
   /** Mouse button, gesture, scroll and key remapping. macOS only. */
   supportsInputRemapping: boolean;
   supportsLaunchAtLogin: boolean;
-  supportsExtraDimming: boolean;
   supportsMediaKeysFollowPointer: boolean;
-  supportsRestoreMonitorSettings: boolean;
   supportsCaffeineRules: boolean;
   supportsBatteryAlerts: boolean;
 }
@@ -339,9 +334,7 @@ export interface PlatformCapabilities {
 export const NO_CAPABILITIES: PlatformCapabilities = {
   supportsInputRemapping: false,
   supportsLaunchAtLogin: false,
-  supportsExtraDimming: false,
   supportsMediaKeysFollowPointer: false,
-  supportsRestoreMonitorSettings: false,
   supportsCaffeineRules: false,
   supportsBatteryAlerts: false,
 };

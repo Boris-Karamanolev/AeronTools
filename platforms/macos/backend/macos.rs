@@ -1232,7 +1232,6 @@ impl PlatformBackend for MacosBackend {
                 brightness,
                 volume,
                 is_muted: false,
-                extra_dimming: 1.0,
                 input_sources,
                 current_input,
                 has_hardware_control: has_hw,

@@ -59,37 +59,6 @@ struct ExternalDisplayCard: View {
                     .frame(width: 36, alignment: .trailing)
             }
 
-            // Extra Dimming (software, below the hardware minimum)
-            if model.extraDimmingEnabled {
-                HStack(spacing: 8) {
-                    Image(systemName: "moon.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 14)
-
-                    // Reversed so dragging right dims further, like the brightness slider dragging left.
-                    Slider(
-                        value: Binding(
-                            get: { 1 - display.extraDimming },
-                            set: { model.updateExtraDimming(for: display.id, level: 1 - $0) }
-                        ),
-                        in: 0...(1 - DisplayStateModel.minimumExtraDimming)
-                    )
-                    .controlSize(.regular)
-
-                    Image(systemName: "moon.stars.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 14)
-
-                    Text(display.extraDimming >= 0.999 ? "Off" : "\(Int(((1 - display.extraDimming) * 100).rounded()))%")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, alignment: .trailing)
-                }
-                .help("Extra dimming below the monitor's minimum brightness")
-            }
-
             // Volume Control
             HStack(spacing: 8) {
                 Button {

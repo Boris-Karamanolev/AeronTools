@@ -30,11 +30,6 @@
     "desktop": "shown",
     "deck": "shown"
   },
-  "ExternalDisplayInfo.extra_dimming": {
-    "mac": "shown",
-    "desktop": "hidden",
-    "deck": "hidden"
-  },
   "ExternalDisplayInfo.input_sources": {
     "mac": "shown",
     "desktop": "shown",
@@ -790,16 +785,6 @@
     "desktop": "shown",
     "deck": "internal"
   },
-  "AppPreferences.extra_dimming_enabled": {
-    "mac": "shown",
-    "desktop": "gated:supportsExtraDimming",
-    "deck": "internal"
-  },
-  "AppPreferences.restore_monitor_settings": {
-    "mac": "shown",
-    "desktop": "gated:supportsRestoreMonitorSettings",
-    "deck": "internal"
-  },
   "AppPreferences.media_keys_control_pointer_display": {
     "mac": "shown",
     "desktop": "gated:supportsMediaKeysFollowPointer",
@@ -855,17 +840,7 @@
     "desktop": "internal",
     "deck": "internal"
   },
-  "PlatformCapabilities.supports_extra_dimming": {
-    "mac": "internal",
-    "desktop": "internal",
-    "deck": "internal"
-  },
   "PlatformCapabilities.supports_media_keys_follow_pointer": {
-    "mac": "internal",
-    "desktop": "internal",
-    "deck": "internal"
-  },
-  "PlatformCapabilities.supports_restore_monitor_settings": {
     "mac": "internal",
     "desktop": "internal",
     "deck": "internal"

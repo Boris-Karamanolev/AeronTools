@@ -25,8 +25,11 @@ use hidapi::{BusType, HidApi, HidDevice};
 use tracing::{debug, warn};
 
 use crate::accessory_store;
+#[cfg(target_os = "macos")]
 use crate::hid_input::{GMouseLive, KeyboardLive, MxLive};
-use crate::input_session::{DeviceRuntime, DeviceWrite, Interest, PathSession};
+#[cfg(target_os = "macos")]
+use crate::input_session::DeviceRuntime;
+use crate::input_session::{DeviceWrite, Interest, PathSession};
 
 pub struct HidManager {
     api: Option<HidApi>,

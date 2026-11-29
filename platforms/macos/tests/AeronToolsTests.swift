@@ -175,7 +175,6 @@ struct TelemetryAndStoreTests {
             brightness: 0.42,
             volume: 0.8,
             isMuted: true,
-            extraDimming: 0.75,
             inputSources: [0x0F, 0x11]
         )
         let data = try JSONEncoder().encode(original)

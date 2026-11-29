@@ -1214,6 +1214,8 @@ fn read_control_infos(dev: &HidDevice, index: u8, feature: u8) -> HashMap<u16, C
     infos
 }
 
+/// Remapped G-mouse buttons send a key; elsewhere, and for "system default", the stock button.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 fn g_binding(action: AccessoryButtonAction, button: usize) -> [u8; 4] {
     #[cfg(target_os = "macos")]
     if action != AccessoryButtonAction::SystemDefault {
