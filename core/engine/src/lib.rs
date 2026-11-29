@@ -18,7 +18,7 @@ pub mod keep_awake;
 mod input_perform;
 
 #[cfg(target_os = "macos")]
-#[path = "../../../platforms/macos/backend/macos.rs"]
+#[path = "../../../platforms/macos/backend/macos/mod.rs"]
 pub mod macos;
 #[cfg(target_os = "macos")]
 #[path = "../../../platforms/macos/backend/macos_dock.rs"]
