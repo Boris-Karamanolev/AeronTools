@@ -126,13 +126,13 @@ describe("useDaemonState", () => {
       ]);
     });
 
-    it("waits at least 400 ms for Keychron, which saves to flash on every write", async () => {
+    it("waits as long as the control asks, as Keychron does to spare the mouse's flash", async () => {
       const { result } = await mountWithState();
       mockPostAction.mockResolvedValue(makeSnapshot());
 
       act(() => {
-        result.current.sendThrottled("keychron:dpi", "/api/keychron", { dpi: 800 }, (s) => s);
-        result.current.sendThrottled("keychron:dpi", "/api/keychron", { dpi: 3200 }, (s) => s);
+        result.current.sendThrottled("keychron:dpi", "/api/keychron", { dpi: 800 }, (s) => s, 400);
+        result.current.sendThrottled("keychron:dpi", "/api/keychron", { dpi: 3200 }, (s) => s, 400);
       });
       await advance(399);
       expect(mockPostAction).not.toHaveBeenCalled();
@@ -160,9 +160,9 @@ describe("useDaemonState", () => {
       mockPostAction.mockResolvedValue(confirmed);
 
       act(() =>
-        result.current.sendThrottled("keychron:dpi", "/api/keychron", { dpi: 3200 }, withBrightness(90))
+        result.current.sendThrottled("keychron:dpi", "/api/keychron", { dpi: 3200 }, withBrightness(90), 400)
       );
-      // The Keychron send goes out 400 ms after the last interaction, so its reply counts.
+      // Keychron's send goes out 400 ms after the last interaction, so its reply counts.
       await advance(400);
       expect(brightnessOf(result.current.state)).toBe(88);
     });

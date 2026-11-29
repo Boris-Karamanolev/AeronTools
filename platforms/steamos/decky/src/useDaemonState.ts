@@ -42,12 +42,8 @@ export function useDaemonState() {
     };
   }, [fetchState]);
 
-  const sendImmediate = useCallback(
-    (
-      path: string,
-      payload: Record<string, unknown>,
-      optimisticPatch?: (prev: AppSnapshot) => AppSnapshot
-    ) => {
+  const sendImmediate = useCallback<SendImmediate>(
+    (path, payload, optimisticPatch) => {
       lastInteractionRef.current = Date.now();
       if (optimisticPatch) {
         setState((prev) => (prev ? optimisticPatch(prev) : prev));
@@ -64,14 +60,8 @@ export function useDaemonState() {
     []
   );
 
-  const sendThrottled = useCallback(
-    (
-      key: string,
-      path: string,
-      payload: Record<string, unknown>,
-      optimisticPatch: (prev: AppSnapshot) => AppSnapshot,
-      delayMs = 50
-    ) => {
+  const sendThrottled = useCallback<SendThrottled>(
+    (key, path, payload, optimisticPatch, delayMs = 50) => {
       lastInteractionRef.current = Date.now();
       setState((prev) => (prev ? optimisticPatch(prev) : prev));
       latestPayloadsRef.current.set(key, { path, payload });
@@ -92,8 +82,7 @@ export function useDaemonState() {
             }
           })
           .catch(() => {});
-      // Each Keychron change is a write plus a save to the mouse's flash: send far fewer while dragging.
-      }, key.startsWith("keychron") ? Math.max(delayMs, 400) : delayMs);
+      }, delayMs);
 
       throttleTimersRef.current.set(key, timer);
     },
