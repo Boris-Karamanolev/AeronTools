@@ -10,8 +10,7 @@ use std::sync::Arc;
 pub(crate) enum Change {
     /// A device was attached or removed.
     Devices,
-    /// A network interface changed link state. Windows has no dock link state to follow.
-    #[cfg_attr(windows, allow(dead_code))]
+    /// A network interface changed link state.
     Network,
 }
 
@@ -312,6 +311,23 @@ mod imp {
         CM_NOTIFY_FILTER_FLAG_ALL_INTERFACE_CLASSES, CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, CR_SUCCESS,
         HCMNOTIFICATION,
     };
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        NotifyIpInterfaceChange, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE,
+    };
+    use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
+
+    /// IP Helper calls this when an interface's state changes, including a cable plugged or pulled.
+    unsafe extern "system" fn on_interface(
+        context: *const c_void,
+        _row: *const MIB_IPINTERFACE_ROW,
+        _kind: MIB_NOTIFICATION_TYPE,
+    ) {
+        if !context.is_null() {
+            let listener = unsafe { &*(context as *const Listener) };
+            listener(Change::Network);
+        }
+    }
 
     unsafe extern "system" fn on_notify(
         _handle: HCMNOTIFICATION,
@@ -338,11 +354,14 @@ mod imp {
         // Lives as long as the process, like the registration.
         let context = Box::into_raw(Box::new(listener)) as *const c_void;
         let mut handle: HCMNOTIFICATION = std::ptr::null_mut();
-        let result = unsafe { CM_Register_Notification(&filter, context, Some(on_notify), &mut handle) };
+        let devices = unsafe { CM_Register_Notification(&filter, context, Some(on_notify), &mut handle) };
+        let mut network_handle: HANDLE = std::ptr::null_mut();
+        let network = unsafe {
+            NotifyIpInterfaceChange(AF_UNSPEC, Some(on_interface), context, 0, &mut network_handle)
+        };
         Sources {
-            devices: result == CR_SUCCESS,
-            // Dock Ethernet link state isn't read on Windows, so there is nothing to watch.
-            network: true,
+            devices: devices == CR_SUCCESS,
+            network: network == 0,
         }
     }
 }

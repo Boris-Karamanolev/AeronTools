@@ -13,9 +13,18 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/cross-platform.yml"
+      - "scripts/**"
   workflow_dispatch:
 
 jobs:
+  feature-parity:
+    name: Feature parity (Mac, Windows/Linux, Steam Deck)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check every model field is handled on each frontend
+        run: node scripts/parity/check.mjs --report
+
   build-cross-platform:
     name: Build (${{ matrix.target_label }})
     strategy:
@@ -246,7 +255,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build-cross-platform, build-macos-swift]
+    needs: [feature-parity, build-cross-platform, build-macos-swift]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

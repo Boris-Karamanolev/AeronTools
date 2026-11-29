@@ -496,6 +496,47 @@ pub struct AppSnapshot {
     pub caffeine: CaffeineState,
     pub game_mode: GameModeState,
     pub preferences: AppPreferences,
+    /// What this platform supports. A UI hides any setting whose capability is false.
+    #[serde(default)]
+    pub capabilities: PlatformCapabilities,
+}
+
+/// Features that exist on some platforms only. The Mac app has them all. The Windows and Linux
+/// app and the Steam Deck panel hide each one this reports as false. A missing field (an older
+/// daemon) reads as false, so the setting stays hidden.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformCapabilities {
+    /// Mouse button, gesture, scroll-wheel and keyboard key remapping. Stays macOS-only.
+    pub supports_input_remapping: bool,
+    /// Start the app when the user logs in.
+    pub supports_launch_at_login: bool,
+    /// Dim external displays below their hardware minimum.
+    pub supports_extra_dimming: bool,
+    /// Brightness and volume keys act on the display under the pointer.
+    pub supports_media_keys_follow_pointer: bool,
+    /// Reapply each monitor's saved brightness and volume when it reconnects.
+    pub supports_restore_monitor_settings: bool,
+    /// Keep awake automatically while an external display or the power adapter is connected.
+    pub supports_caffeine_rules: bool,
+    /// Notify when an accessory's battery runs low.
+    pub supports_battery_alerts: bool,
+}
+
+impl PlatformCapabilities {
+    /// The capabilities of the platform this was built for.
+    pub fn current() -> Self {
+        let mac = cfg!(target_os = "macos");
+        Self {
+            supports_input_remapping: mac,
+            supports_launch_at_login: mac,
+            supports_extra_dimming: mac,
+            supports_media_keys_follow_pointer: mac,
+            supports_restore_monitor_settings: mac,
+            supports_caffeine_rules: mac,
+            supports_battery_alerts: mac,
+        }
+    }
 }
 
 /// Helper to create a default RGB white color when initializing keyboard state.

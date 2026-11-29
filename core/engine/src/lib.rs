@@ -41,6 +41,7 @@ use aeron_protocols::logitech_keyboard::{BacklightEffect, RgbLighting};
 use aeron_protocols::models::{
     AccessoriesSnapshot, AccessoryButtonAction, AppPreferences, AppSnapshot, BuiltinDisplayState,
     CaffeineState, ExternalDisplayInfo, GameModePolicy, GameModeState, MxMasterOptions,
+    PlatformCapabilities,
     ThermalSnapshot, WattageSnapshot,
 };
 use aeron_protocols::razer_chroma::RazerLighting;
@@ -621,6 +622,7 @@ impl AeronCore {
             caffeine,
             game_mode,
             preferences,
+            capabilities: PlatformCapabilities::current(),
         }
     }
 
