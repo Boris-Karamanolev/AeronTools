@@ -1,11 +1,9 @@
-import { DropdownItem, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
-import { GAME_MODE_OPTIONS } from "../format";
+import { PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
 import type { SectionProps } from "./SectionProps";
 
-/** Keep-awake, Game Mode and a line of live readings. */
+/** Keep-awake and a line of live readings. */
 export function SystemSection({ state, sendImmediate }: SectionProps) {
   const caffeine = state.caffeine;
-  const gameMode = state.gameMode;
   const thermals = state.thermals;
   const wattage = state.wattage;
   const telemetryParts: string[] = [];
@@ -38,27 +36,6 @@ export function SystemSection({ state, sendImmediate }: SectionProps) {
           }
         />
       </PanelSectionRow>
-
-      {gameMode.supported && (
-        <PanelSectionRow>
-          <DropdownItem
-            label="Game Mode"
-            description={
-              gameMode.isActive
-                ? `Active · ${gameMode.backendName}`
-                : gameMode.backendName
-            }
-            rgOptions={GAME_MODE_OPTIONS}
-            selectedOption={gameMode.policy}
-            onChange={(opt) =>
-              sendImmediate("/api/game-mode", { policy: opt.data }, (prev) => ({
-                ...prev,
-                gameMode: { ...prev.gameMode, policy: opt.data },
-              }))
-            }
-          />
-        </PanelSectionRow>
-      )}
 
       {telemetryParts.length > 0 && (
         <PanelSectionRow>

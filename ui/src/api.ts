@@ -3,7 +3,6 @@ import type {
   AppPreferences,
   AppSnapshot,
   BacklightEffect,
-  GameModePolicy,
   MxWheelMode,
   RazerLighting,
   RgbLighting,
@@ -106,14 +105,6 @@ export const aeronApi = {
 
   toggleCaffeine(): Promise<AppSnapshot> {
     return send({ type: "toggleCaffeine" });
-  },
-
-  setGameModePolicy(policy: GameModePolicy): Promise<AppSnapshot> {
-    return send({ type: "setGameMode", policy });
-  },
-
-  toggleGameModeForced(): Promise<AppSnapshot> {
-    return send({ type: "toggleGameModeForced" });
   },
 
   updatePreferences(prefs: AppPreferences): Promise<AppSnapshot> {

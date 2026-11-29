@@ -19,14 +19,14 @@ export function AboutTab({ snapshot }: SettingsPageProps) {
       </p>
       <p className="mt-4 max-w-[340px] text-[12px] leading-relaxed text-white/60">
         Hardware DDC/CI monitor brightness, volume &amp; input switching, Logitech &amp;
-        Keychron HID accessories, Razer &amp; Satechi Thunderbolt docks, Game Mode, Caffeine,
+        Keychron HID accessories, Razer &amp; Satechi Thunderbolt docks, Caffeine,
         and live power &amp; thermal telemetry.
       </p>
       <div className="mt-5 inline-flex items-center gap-2 rounded-full border border-white/[0.1] bg-white/[0.04] px-3 py-1 text-[11px] text-white/60">
         <StatusDot isActive={true} />
         <span>
           {snapshot.platform}
-          {snapshot.isSteamos ? " · SteamOS" : ""} · {snapshot.gameMode.backendName}
+          {snapshot.isSteamos ? " · SteamOS" : ""}
         </span>
       </div>
       <p className="mt-7 text-[10.5px] text-white/30">© 2026 Aeron Labs</p>

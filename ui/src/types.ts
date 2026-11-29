@@ -99,6 +99,7 @@ export interface WattageSnapshot {
   designCycleCount?: number | null;
 }
 
+/** Game Mode is the Mac app's alone. Windows, Linux and the Steam Deck get `supported: false` and show nothing. */
 export interface GameModeState {
   supported: boolean;
   isActive: boolean;
@@ -370,6 +371,8 @@ export interface PlatformCapabilities {
   supportsMediaKeysFollowPointer: boolean;
   supportsCaffeineRules: boolean;
   supportsBatteryAlerts: boolean;
+  /** macOS only, and only the Mac app has the controls. */
+  supportsGameMode: boolean;
 }
 
 export const NO_CAPABILITIES: PlatformCapabilities = {
@@ -378,4 +381,5 @@ export const NO_CAPABILITIES: PlatformCapabilities = {
   supportsMediaKeysFollowPointer: false,
   supportsCaffeineRules: false,
   supportsBatteryAlerts: false,
+  supportsGameMode: false,
 };

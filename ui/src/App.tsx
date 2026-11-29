@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Coffee, Gamepad2 } from "lucide-react";
+import { Coffee } from "lucide-react";
 import { aeronApi, isTauriRuntime } from "./api";
 import { AccessoriesSection, type AccessoryKey } from "./components/AccessoriesSection";
 import { DisplayCard } from "./components/DisplayCard";
@@ -133,7 +133,6 @@ function Shell({ snapshot, error, reload, run }: ReturnType<typeof useSnapshotSt
   const prefs = snapshot.preferences;
   const externalDisplays = snapshot.displays.filter((d) => !d.isBuiltin);
   const hasExternalDisplays = externalDisplays.length > 0;
-  const showActiveStatusFooter = snapshot.gameMode.isActive || snapshot.caffeine.isActive;
 
   return (
     <main
@@ -143,7 +142,6 @@ function Shell({ snapshot, error, reload, run }: ReturnType<typeof useSnapshotSt
       {/* Header Bar */}
       <HeaderBar
         caffeine={snapshot.caffeine}
-        gameMode={snapshot.gameMode}
         hasExternalDisplays={hasExternalDisplays}
         onOpenSettings={() => openSettingsTarget("general")}
       />
@@ -176,29 +174,17 @@ function Shell({ snapshot, error, reload, run }: ReturnType<typeof useSnapshotSt
       {/* Thermals */}
       {prefs.showThermals && <ThermalsCard thermals={snapshot.thermals} />}
 
-      {/* Active Status Footer (only shown when Game Mode or Caffeine is active) */}
-      {showActiveStatusFooter && (
-        <footer className="space-y-[6px] px-[4px] pt-[2px]">
-          {snapshot.gameMode.isActive && (
-            <div className="flex items-center gap-[6px] text-[11px] font-medium text-[#30d158]">
-              <Gamepad2 className="h-[12.5px] w-[12.5px]" strokeWidth={2.2} />
-              <span>
-                Game Mode:{" "}
-                {snapshot.gameMode.policy === "forcedOn" ? "Forced On" : "Active"}
-              </span>
-            </div>
-          )}
-
-          {snapshot.caffeine.isActive && (
-            <div className="flex items-center gap-[6px] text-[11px] font-medium text-[#ff9f0a]">
-              <Coffee className="h-[12.5px] w-[12.5px]" strokeWidth={2.2} />
-              <span>
-                {snapshot.caffeine.endsAtMs !== null
-                  ? `Awake for ${formatCountdown(snapshot.caffeine.endsAtMs, nowMs)}`
-                  : "Awake until turned off"}
-              </span>
-            </div>
-          )}
+      {/* Active Status Footer (only shown while Caffeine is active) */}
+      {snapshot.caffeine.isActive && (
+        <footer className="px-[4px] pt-[2px]">
+          <div className="flex items-center gap-[6px] text-[11px] font-medium text-[#ff9f0a]">
+            <Coffee className="h-[12.5px] w-[12.5px]" strokeWidth={2.2} />
+            <span>
+              {snapshot.caffeine.endsAtMs !== null
+                ? `Awake for ${formatCountdown(snapshot.caffeine.endsAtMs, nowMs)}`
+                : "Awake until turned off"}
+            </span>
+          </div>
         </footer>
       )}
     </main>

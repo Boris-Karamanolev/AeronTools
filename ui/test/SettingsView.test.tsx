@@ -108,7 +108,7 @@ describe("SettingsView", () => {
 
     it("switches tabs from the toolbar", async () => {
       await renderSettings();
-      expect(screen.getByRole("heading", { name: "Game Mode" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Caffeine" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Displays" }));
       expect(screen.getByRole("heading", { name: "Monitor Controls" })).toBeInTheDocument();
       expect(screen.getByText("DELL U2723QE")).toBeInTheDocument();
@@ -200,9 +200,9 @@ describe("SettingsView", () => {
       expect(screen.getByText(new RegExp(`Version ${version.replace(/\./g, "\\.")}$`))).toBeInTheDocument();
     });
 
-    it("shows the platform and Game Mode backend", async () => {
+    it("shows the platform", async () => {
       await renderSettings({ snapshot: makeSnapshot({ isSteamos: true }), tab: "about" });
-      expect(screen.getByText("linux · SteamOS · gamemoded")).toBeInTheDocument();
+      expect(screen.getByText("linux · SteamOS")).toBeInTheDocument();
     });
   });
 
@@ -273,11 +273,12 @@ describe("SettingsView", () => {
       await waitFor(() => expect(switchFor("Keep awake")).toHaveAttribute("aria-checked", "true"));
     });
 
-    it("sets the Game Mode policy", async () => {
-      const { backend } = await renderSettings();
-      fireEvent.click(screen.getByRole("button", { name: "Force On" }));
-      expect(backend.actions).toEqual([{ type: "setGameMode", policy: "forcedOn" }]);
-      expect(await screen.findByText("Forced On")).toBeInTheDocument();
+    it("has no Game Mode, which is the Mac app's alone", async () => {
+      const snapshot = makeSnapshot();
+      snapshot.preferences.hotkeys.push({ action: "toggleGameMode", label: "Toggle Game Mode", accelerator: "Ctrl+Alt+G" });
+      await renderSettings({ snapshot });
+      expect(screen.getByRole("heading", { name: "Global Shortcuts" })).toBeInTheDocument();
+      expect(screen.queryByText(/Game Mode/)).not.toBeInTheDocument();
     });
 
     it("turns off input source switching", async () => {
@@ -357,12 +358,12 @@ describe("SettingsView", () => {
     it("is logged once, leaves the setting as it was and the window usable", async () => {
       const logged = vi.spyOn(console, "error").mockImplementation(() => {});
       const { backend } = await renderSettings();
-      backend.failNext = "gamemoded is not running";
+      backend.failNext = "systemd-inhibit is not running";
 
-      fireEvent.click(screen.getByRole("button", { name: "Force On" }));
+      fireEvent.click(switchFor("Keep awake"));
       await waitFor(() => expect(logged).toHaveBeenCalledTimes(1));
-      expect(String(logged.mock.calls[0][1])).toContain("gamemoded is not running");
-      expect(screen.queryByText("Forced On")).not.toBeInTheDocument();
+      expect(String(logged.mock.calls[0][1])).toContain("systemd-inhibit is not running");
+      expect(switchFor("Keep awake")).toHaveAttribute("aria-checked", "false");
 
       // The next change goes through.
       fireEvent.click(switchFor("Keep awake"));
