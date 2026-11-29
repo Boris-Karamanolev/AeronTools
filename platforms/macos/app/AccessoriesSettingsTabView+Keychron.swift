@@ -56,17 +56,17 @@ extension AccessoriesSettingsTabView {
                 .disabled(overBluetooth)
                 SettingsSection(title: "Side Buttons", footer: "Saved to the mouse so the buttons keep working without Aeron Tools.") {
                     ActionPicker(title: "Back", selection: Binding(
-                        get: { mouse.backButtonAction.swiftAction },
+                        get: { mouse.backButtonAction },
                         set: { action in
-                            Task { await engine.setKeychronSideButtons(backButton: CoreButtonAction(swift: action), forwardButton: mouse.forwardButtonAction) }
+                            Task { await engine.setKeychronSideButtons(backButton: action, forwardButton: mouse.forwardButtonAction) }
                         }
-                    ), actions: AccessoryButtonAction.keychron)
+                    ), actions: CoreButtonAction.keychron)
                     ActionPicker(title: "Forward", selection: Binding(
-                        get: { mouse.forwardButtonAction.swiftAction },
+                        get: { mouse.forwardButtonAction },
                         set: { action in
-                            Task { await engine.setKeychronSideButtons(backButton: mouse.backButtonAction, forwardButton: CoreButtonAction(swift: action)) }
+                            Task { await engine.setKeychronSideButtons(backButton: mouse.backButtonAction, forwardButton: action) }
                         }
-                    ), actions: AccessoryButtonAction.keychron)
+                    ), actions: CoreButtonAction.keychron)
                 }
                 .disabled(overBluetooth)
             }

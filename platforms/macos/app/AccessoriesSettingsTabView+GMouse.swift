@@ -34,15 +34,15 @@ extension AccessoriesSettingsTabView {
                 }
                 SettingsSection(title: "Side Buttons") {
                     ActionPicker(title: "Back", selection: Binding(
-                        get: { mouse.backButtonAction.swiftAction },
+                        get: { mouse.backButtonAction },
                         set: { action in
-                            Task { await engine.setLogitechGOptions(backButton: CoreButtonAction(swift: action), forwardButton: mouse.forwardButtonAction, savesToOnboardProfile: mouse.savesToOnboardProfile) }
+                            Task { await engine.setLogitechGOptions(backButton: action, forwardButton: mouse.forwardButtonAction, savesToOnboardProfile: mouse.savesToOnboardProfile) }
                         }
                     ))
                     ActionPicker(title: "Forward", selection: Binding(
-                        get: { mouse.forwardButtonAction.swiftAction },
+                        get: { mouse.forwardButtonAction },
                         set: { action in
-                            Task { await engine.setLogitechGOptions(backButton: mouse.backButtonAction, forwardButton: CoreButtonAction(swift: action), savesToOnboardProfile: mouse.savesToOnboardProfile) }
+                            Task { await engine.setLogitechGOptions(backButton: mouse.backButtonAction, forwardButton: action, savesToOnboardProfile: mouse.savesToOnboardProfile) }
                         }
                     ))
                 }

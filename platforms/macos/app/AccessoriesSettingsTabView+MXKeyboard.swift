@@ -64,9 +64,9 @@ extension AccessoriesSettingsTabView {
                                 KeyCapInfo(id: Int(key.position), label: "F\(key.position)",
                                            systemImage: Self.keySymbol(taskId: key.taskId), isEnabled: key.divertable)
                             },
-                            action: { (keyboard.keyActions[UInt8($0)] ?? .systemDefault).swiftAction },
+                            action: { keyboard.keyActions[UInt8($0)] ?? .systemDefault },
                             onSelect: { position, action in
-                                Task { await engine.setMxKeyboardKeyAction(position: UInt8(position), action: CoreButtonAction(swift: action)) }
+                                Task { await engine.setMxKeyboardKeyAction(position: UInt8(position), action: action) }
                             }
                         )
                     }
@@ -76,9 +76,9 @@ extension AccessoriesSettingsTabView {
                         ForEach(1...12, id: \.self) { position in
                             let current = keyboard.keyActions[UInt8(position)] ?? .systemDefault
                             ActionPicker(title: "F\(position)", selection: Binding(
-                                get: { current.swiftAction },
+                                get: { current },
                                 set: { action in
-                                    Task { await engine.setMxKeyboardKeyAction(position: UInt8(position), action: CoreButtonAction(swift: action)) }
+                                    Task { await engine.setMxKeyboardKeyAction(position: UInt8(position), action: action) }
                                 }
                             ))
                         }

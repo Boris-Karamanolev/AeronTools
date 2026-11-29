@@ -45,7 +45,7 @@ enum EngineHostActions {
 
     @MainActor
     private static func performWithoutDisplay(_ token: String) {
-        guard let action = AccessoryButtonAction(rawValue: token) else { return }
+        guard let action = CoreButtonAction(hostToken: token) else { return }
         AccessoryActions.perform(action)
     }
 }
