@@ -147,7 +147,7 @@ fn parse_bytes(text: &str) -> Result<Vec<u8>, String> {
             let end = after_quote
                 .find('"')
                 .ok_or_else(|| format!("unterminated string in {text:?}"))?;
-            out.extend_from_slice(after_quote[..end].as_bytes());
+            out.extend_from_slice(&after_quote.as_bytes()[..end]);
             rest = after_quote[end + 1..].trim_start();
             continue;
         }

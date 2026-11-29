@@ -36,7 +36,7 @@ struct SmcKeyInfo {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct SmcParamStruct {
     key: u32,
     vers: SmcVersion,
@@ -47,22 +47,6 @@ struct SmcParamStruct {
     data8: u8,
     data32: u32,
     bytes: [u8; 32],
-}
-
-impl Default for SmcParamStruct {
-    fn default() -> Self {
-        Self {
-            key: 0,
-            vers: SmcVersion::default(),
-            p_limit_data: SmcPLimitData::default(),
-            key_info: SmcKeyInfo::default(),
-            result: 0,
-            status: 0,
-            data8: 0,
-            data32: 0,
-            bytes: [0u8; 32],
-        }
-    }
 }
 
 pub(super) struct SmcClient {
@@ -129,9 +113,11 @@ impl SmcClient {
         if let Some(&cached) = self.key_info_cache.get(&code) {
             return Some(cached);
         }
-        let mut input = SmcParamStruct::default();
-        input.key = code;
-        input.data8 = Self::CMD_GET_KEY_INFO;
+        let input = SmcParamStruct {
+            key: code,
+            data8: Self::CMD_GET_KEY_INFO,
+            ..Default::default()
+        };
         let out = self.call(input)?;
         self.key_info_cache.insert(code, out.key_info);
         Some(out.key_info)
@@ -140,10 +126,12 @@ impl SmcClient {
     pub(super) fn read_value(&mut self, key: &str) -> Option<f64> {
         let code = Self::four_char_code(key);
         let info = self.key_info(code)?;
-        let mut input = SmcParamStruct::default();
-        input.key = code;
+        let mut input = SmcParamStruct {
+            key: code,
+            data8: Self::CMD_READ_KEY,
+            ..Default::default()
+        };
         input.key_info.data_size = info.data_size;
-        input.data8 = Self::CMD_READ_KEY;
         let out = self.call(input)?;
         let size = (info.data_size as usize).min(32);
         let bytes = &out.bytes[..size];
