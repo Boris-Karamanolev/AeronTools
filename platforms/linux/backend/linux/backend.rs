@@ -1,7 +1,7 @@
 //! The `PlatformBackend` impl for Linux and SteamOS. Display writes and keep-awake are handled
 //! here; thermals and wattage come from their own files.
 
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use aeron_protocols::models::{ThermalSnapshot, WattageSnapshot};
 
@@ -49,24 +49,10 @@ impl PlatformBackend for LinuxBackend {
     fn set_caffeine_active(&mut self, active: bool) -> Result<(), String> {
         if active {
             if self.inhibit_child.is_none() {
-                let child = Command::new("systemd-inhibit")
-                    .args([
-                        "--what=idle:sleep",
-                        "--who=AeronTools",
-                        "--why=Caffeine active",
-                        "sleep",
-                        "infinity",
-                    ])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .map_err(|e| format!("Failed to start systemd-inhibit: {e}"))?;
-                self.inhibit_child = Some(child);
+                self.inhibit_child = Some(spawn_inhibitor()?);
             }
-        } else if let Some(mut child) = self.inhibit_child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        } else if let Some(child) = self.inhibit_child.take() {
+            release_inhibitor(child);
         }
         Ok(())
     }
@@ -78,4 +64,32 @@ impl PlatformBackend for LinuxBackend {
     fn read_wattage(&self) -> WattageSnapshot {
         read_power_supply_wattage()
     }
+}
+
+/// Starts `systemd-inhibit`, which holds logind's idle and sleep lock for as long as the command
+/// it runs lives. That command is `cat`, reading a pipe only this process can write to, so it
+/// ends when the pipe closes: on `release_inhibitor`, and also when this process exits, crashes
+/// or is killed, since the kernel closes the pipe then. With `sleep infinity` a crash or SIGKILL
+/// left the lock held for good.
+///
+/// A parent-death signal (`PR_SET_PDEATHSIG`) isn't used: it fires when the *thread* that spawned
+/// the child exits, and keep-awake is turned on from pool threads that are reaped when idle.
+fn spawn_inhibitor() -> Result<Child, String> {
+    Command::new("systemd-inhibit")
+        .args(["--what=idle:sleep", "--who=AeronTools", "--why=Caffeine active", "cat"])
+        // The write end stays in the returned `Child`. It is close-on-exec, so no other child
+        // this process starts inherits it and keeps the lock alive.
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed to start systemd-inhibit: {e}"))
+}
+
+/// Lets go of the lock `spawn_inhibitor` took.
+pub(super) fn release_inhibitor(mut child: Child) {
+    // Ends `cat`, whether or not `systemd-inhibit` passes the kill on to it.
+    drop(child.stdin.take());
+    let _ = child.kill();
+    let _ = child.wait();
 }

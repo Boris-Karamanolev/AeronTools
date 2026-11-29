@@ -2,7 +2,7 @@
 //! - External Monitor DDC/CI via native `/dev/i2c-*` ioctl + `ddcutil` fallback
 //! - Thermals & fans via `/sys/class/hwmon/*` (supports Steam Deck `jupiter`/`steamdeck_hwmon`, AMD `k10temp`/`amdgpu`, Intel `coretemp`)
 //! - Accurate Power & Battery telemetry via `/sys/class/power_supply/*` + USB-C PD (`ucsi`) + `hwmon power1_average`
-//! - Caffeine keep-awake via `systemd-inhibit` child process
+//! - Caffeine keep-awake via a `systemd-inhibit` child process that ends with this one
 //! - USB dock topology via `/sys/bus/usb/devices/*`
 //!
 //! This file holds the backend's state and the sysfs readers the others share. Its
@@ -27,6 +27,8 @@ pub(crate) use docks::scan_sysfs_usb_docks;
 
 pub struct LinuxBackend {
     is_steamos: bool,
+    /// The `systemd-inhibit` holding the sleep lock, while keep-awake is on. It lets go when its
+    /// stdin closes, which happens however this process ends.
     inhibit_child: Option<Child>,
     displays: DisplayList,
     ddc_bus_map: Vec<(String, String)>, // (display_id, i2c bus number)
@@ -57,9 +59,8 @@ impl LinuxBackend {
 
 impl Drop for LinuxBackend {
     fn drop(&mut self) {
-        if let Some(mut child) = self.inhibit_child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(child) = self.inhibit_child.take() {
+            backend::release_inhibitor(child);
         }
     }
 }
