@@ -80,11 +80,25 @@ jobs:
         working-directory: ui
         run: npm install
 
+      - name: Run desktop frontend UI tests
+        if: matrix.os == 'ubuntu-22.04'
+        working-directory: ui
+        run: npm test
+
+      - name: Install Decky plugin dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        working-directory: platforms/steamos/decky
+        run: npm ci
+
+      - name: Run Decky plugin tests
+        if: matrix.os == 'ubuntu-22.04'
+        working-directory: platforms/steamos/decky
+        run: npm test
+
       - name: Build Decky plugin for SteamOS Gaming Mode
         if: matrix.os == 'ubuntu-22.04'
         working-directory: platforms/steamos/decky
         run: |
-          npm ci
           npm run build
           test -f dist/index.js
 
