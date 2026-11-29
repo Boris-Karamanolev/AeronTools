@@ -26,9 +26,7 @@
 > 11 01 06 1A 00*16
 < 11 01 06 1A 55 08 00*14
 
-# SmartShift Enhanced 2111 at index 10, looked up twice (found, then is_enhanced).
-> 11 01 00 0A 21 11 00*14
-< 11 01 00 0A 0A 00*15
+# SmartShift Enhanced 2111 at index 10.
 > 11 01 00 0A 21 11 00*14
 < 11 01 00 0A 0A 00*15
 

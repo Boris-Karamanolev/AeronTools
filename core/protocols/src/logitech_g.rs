@@ -182,18 +182,6 @@ pub fn set_trigger_params(key: u8, settings: TriggerSettings) -> [u8; 4] {
     ]
 }
 
-/// `getInfo` (function 0). Limits are raw units at `[6]`, `[7]` and `[8]`.
-pub fn parse_trigger_limits(reply: &[u8]) -> Option<TriggerSettings> {
-    if reply.len() < 9 || reply[6] == 0 {
-        return None;
-    }
-    Some(TriggerSettings {
-        actuation: (reply[6] / TRIGGER_UNITS_PER_LEVEL).max(1),
-        rapid_trigger: reply[7] / TRIGGER_UNITS_PER_LEVEL,
-        haptics: reply[8] / TRIGGER_UNITS_PER_LEVEL,
-    })
-}
-
 pub fn parse_trigger_settings(reply: &[u8]) -> Option<TriggerSettings> {
     if reply.len() < 8 {
         return None;

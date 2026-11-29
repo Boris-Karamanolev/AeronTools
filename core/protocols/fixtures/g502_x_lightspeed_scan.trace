@@ -45,14 +45,12 @@
 > 11 01 0B 2A 00*16
 < 11 01 0B 2A 03 00*15
 
-# No analog triggers on this mouse.
-> 11 01 00 0A 1B 0C 00*14
-< 11 01 00 0A 00*16
-
 # Priming: OnboardProfiles 8100 at 12, setOnboardMode(host).
 > 11 01 00 0A 81 00*15
 < 11 01 00 0A 0C 00*15
 > 11 01 0C 1A 02 00*15
 < 11 01 0C 1A 00*16
+
+# No analog triggers on this mouse, so none are written.
 > 11 01 00 0A 1B 0C 00*14
 < 11 01 00 0A 00*16
