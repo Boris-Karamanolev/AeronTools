@@ -86,6 +86,10 @@ impl DeviceWrite {
                 pending.retain(|write| !matches!(write, DeviceWrite::MxDpi(_)));
                 pending.push(self);
             }
+            DeviceWrite::MxSmartShift { .. } => {
+                pending.retain(|write| !matches!(write, DeviceWrite::MxSmartShift { .. }));
+                pending.push(self);
+            }
             other => pending.push(other),
         }
     }
