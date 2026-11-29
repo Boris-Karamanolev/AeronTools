@@ -1,7 +1,7 @@
 //! UniFFI bridge exposing `AeronCore` to Swift.
-//! The menu-bar app calls it through `SharedCoreEngine`. That process does not drive
-//! display policy (schedules and auto-off stay in Swift) and it does
-//! own HID input. Windows and Linux use `AeronCore` directly.
+//! The menu-bar app calls it through `SharedCoreEngine`. That process keeps its own display
+//! state (schedules and auto-off stay in Swift) and it does own HID input. Windows and Linux
+//! use `AeronCore` directly.
 //!
 //! This file sets up the scaffolding and the host action export. The records and enums Swift
 //! sees are in `records`, the free functions in `functions`, the error in `error`, and the

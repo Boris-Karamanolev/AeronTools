@@ -1,14 +1,14 @@
-//! `AeronEngine` accessory setters. Each returns the snapshot after the change.
+//! `AeronEngine` accessory setters. Each returns the accessories after the change.
 
 use super::AeronEngine;
 use crate::{
-    CoreAppSnapshot, CoreBacklightEffect, CoreButtonAction, CoreMxMasterOptions, CoreRazerLighting,
-    CoreRgbLighting, CoreTriggerSettings, CoreWheelMode,
+    CoreAccessoriesSnapshot, CoreBacklightEffect, CoreButtonAction, CoreMxMasterOptions,
+    CoreRazerLighting, CoreRgbLighting, CoreTriggerSettings, CoreWheelMode,
 };
 
 #[uniffi::export]
 impl AeronEngine {
-    pub fn set_mx_master_dpi(&self, dpi: u16) -> CoreAppSnapshot {
+    pub fn set_mx_master_dpi(&self, dpi: u16) -> CoreAccessoriesSnapshot {
         self.core.set_mx_master_dpi(dpi).into()
     }
 
@@ -17,25 +17,25 @@ impl AeronEngine {
         wheel_mode: CoreWheelMode,
         smart_shift_enabled: bool,
         threshold: u8,
-    ) -> CoreAppSnapshot {
+    ) -> CoreAccessoriesSnapshot {
         self.core
             .set_mx_master_smart_shift(wheel_mode.into(), smart_shift_enabled, threshold)
             .into()
     }
 
-    pub fn set_mx_master_options(&self, opts: CoreMxMasterOptions) -> CoreAppSnapshot {
+    pub fn set_mx_master_options(&self, opts: CoreMxMasterOptions) -> CoreAccessoriesSnapshot {
         self.core.set_mx_master_options(opts.into()).into()
     }
 
-    pub fn set_logitech_g_dpi(&self, dpi: u16) -> CoreAppSnapshot {
+    pub fn set_logitech_g_dpi(&self, dpi: u16) -> CoreAccessoriesSnapshot {
         self.core.set_logitech_g_dpi(dpi).into()
     }
 
-    pub fn set_logitech_g_report_rate(&self, hz: u16) -> CoreAppSnapshot {
+    pub fn set_logitech_g_report_rate(&self, hz: u16) -> CoreAccessoriesSnapshot {
         self.core.set_logitech_g_report_rate(hz).into()
     }
 
-    pub fn set_logitech_g_triggers(&self, triggers: CoreTriggerSettings) -> CoreAppSnapshot {
+    pub fn set_logitech_g_triggers(&self, triggers: CoreTriggerSettings) -> CoreAccessoriesSnapshot {
         self.core.set_logitech_g_triggers(triggers.into()).into()
     }
 
@@ -44,7 +44,7 @@ impl AeronEngine {
         back_button: CoreButtonAction,
         forward_button: CoreButtonAction,
         saves_to_onboard_profile: bool,
-    ) -> CoreAppSnapshot {
+    ) -> CoreAccessoriesSnapshot {
         self.core
             .set_logitech_g_options(
                 back_button.into(),
@@ -62,7 +62,7 @@ impl AeronEngine {
         level: u8,
         duration_seconds: u16,
         effect: CoreBacklightEffect,
-    ) -> CoreAppSnapshot {
+    ) -> CoreAccessoriesSnapshot {
         self.core
             .set_mx_keyboard_backlight(
                 enabled,
@@ -75,7 +75,7 @@ impl AeronEngine {
             .into()
     }
 
-    pub fn set_mx_keyboard_fn_inversion(&self, standard_fn: bool) -> CoreAppSnapshot {
+    pub fn set_mx_keyboard_fn_inversion(&self, standard_fn: bool) -> CoreAccessoriesSnapshot {
         self.core
             .set_mx_keyboard_fn_inversion(standard_fn)
             .into()
@@ -85,7 +85,7 @@ impl AeronEngine {
         &self,
         position: u8,
         action: CoreButtonAction,
-    ) -> CoreAppSnapshot {
+    ) -> CoreAccessoriesSnapshot {
         self.core
             .set_mx_keyboard_key_action(position, action.into())
             .into()
@@ -95,7 +95,7 @@ impl AeronEngine {
         &self,
         brightness: u16,
         lighting: CoreRgbLighting,
-    ) -> CoreAppSnapshot {
+    ) -> CoreAccessoriesSnapshot {
         self.core
             .set_g_keyboard_lighting(brightness, lighting.into())
             .into()
@@ -109,7 +109,7 @@ impl AeronEngine {
         lift_off_mm: u8,
         motion_sync: bool,
         angle_snapping: bool,
-    ) -> CoreAppSnapshot {
+    ) -> CoreAccessoriesSnapshot {
         self.core
             .set_keychron_settings(
                 active_stage,
@@ -126,7 +126,7 @@ impl AeronEngine {
         &self,
         back_button: CoreButtonAction,
         forward_button: CoreButtonAction,
-    ) -> CoreAppSnapshot {
+    ) -> CoreAccessoriesSnapshot {
         self.core
             .set_keychron_side_buttons(back_button.into(), forward_button.into())
             .into()
@@ -136,7 +136,7 @@ impl AeronEngine {
         &self,
         brightness: Option<u8>,
         lighting: Option<CoreRazerLighting>,
-    ) -> CoreAppSnapshot {
+    ) -> CoreAccessoriesSnapshot {
         self.core
             .set_razer_dock_lighting(brightness, lighting.map(Into::into))
             .into()

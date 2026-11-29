@@ -23,45 +23,36 @@ pub fn get_snapshot(core: State<'_, AeronCore>) -> AppSnapshot {
 #[tauri::command]
 pub async fn refresh_all(core: State<'_, AeronCore>) -> Result<AppSnapshot, String> {
     let core = core.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || core.refresh_all())
-        .await
-        .map_err(|err| err.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        core.refresh_all();
+        core.snapshot()
+    })
+    .await
+    .map_err(|err| err.to_string())
 }
 
 #[tauri::command(async)]
-pub fn set_display_brightness(
-    core: State<'_, AeronCore>,
-    display_id: String,
-    level: f32,
-) -> Result<AppSnapshot, String> {
-    core.set_display_brightness(&display_id, level)
+pub fn set_display_brightness(core: State<'_, AeronCore>, display_id: String, level: f32) -> AppSnapshot {
+    core.set_display_brightness(&display_id, level);
+    core.snapshot()
 }
 
 #[tauri::command(async)]
-pub fn set_display_volume(
-    core: State<'_, AeronCore>,
-    display_id: String,
-    level: f32,
-) -> Result<AppSnapshot, String> {
-    core.set_display_volume(&display_id, level)
+pub fn set_display_volume(core: State<'_, AeronCore>, display_id: String, level: f32) -> AppSnapshot {
+    core.set_display_volume(&display_id, level);
+    core.snapshot()
 }
 
 #[tauri::command(async)]
-pub fn set_display_muted(
-    core: State<'_, AeronCore>,
-    display_id: String,
-    muted: bool,
-) -> Result<AppSnapshot, String> {
-    core.set_display_muted(&display_id, muted)
+pub fn set_display_muted(core: State<'_, AeronCore>, display_id: String, muted: bool) -> AppSnapshot {
+    core.set_display_muted(&display_id, muted);
+    core.snapshot()
 }
 
 #[tauri::command(async)]
-pub fn set_display_input(
-    core: State<'_, AeronCore>,
-    display_id: String,
-    input_code: u8,
-) -> Result<AppSnapshot, String> {
-    core.set_display_input(&display_id, input_code)
+pub fn set_display_input(core: State<'_, AeronCore>, display_id: String, input_code: u8) -> AppSnapshot {
+    core.set_display_input(&display_id, input_code);
+    core.snapshot()
 }
 
 #[tauri::command(async)]
@@ -70,12 +61,14 @@ pub fn set_caffeine(
     active: bool,
     duration_seconds: Option<u64>,
 ) -> Result<AppSnapshot, String> {
-    core.set_caffeine(active, duration_seconds)
+    core.set_keep_awake(active, duration_seconds)?;
+    Ok(core.snapshot())
 }
 
 #[tauri::command(async)]
 pub fn toggle_caffeine(core: State<'_, AeronCore>) -> Result<AppSnapshot, String> {
-    core.toggle_caffeine()
+    core.toggle_keep_awake()?;
+    Ok(core.snapshot())
 }
 
 #[tauri::command(async)]
@@ -83,12 +76,14 @@ pub fn set_game_mode_policy(
     core: State<'_, AeronCore>,
     policy: GameModePolicy,
 ) -> Result<AppSnapshot, String> {
-    core.set_game_mode_policy(policy)
+    core.set_game_mode(policy)?;
+    Ok(core.snapshot())
 }
 
 #[tauri::command(async)]
 pub fn toggle_game_mode_forced(core: State<'_, AeronCore>) -> Result<AppSnapshot, String> {
-    core.toggle_game_mode_forced()
+    core.toggle_game_mode_forced()?;
+    Ok(core.snapshot())
 }
 
 #[tauri::command(async)]
@@ -98,14 +93,15 @@ pub fn update_preferences(
     prefs: AppPreferences,
 ) -> AppSnapshot {
     let launch_at_login = prefs.launch_at_login;
-    let snapshot = core.update_preferences(prefs);
+    core.update_preferences(prefs);
     crate::desktop_integration::sync_launch_at_login(&app, launch_at_login);
-    snapshot
+    core.snapshot()
 }
 
 #[tauri::command(async)]
 pub fn set_mx_master_dpi(core: State<'_, AeronCore>, dpi: u16) -> AppSnapshot {
-    core.set_mx_master_dpi(dpi)
+    core.set_mx_master_dpi(dpi);
+    core.snapshot()
 }
 
 #[tauri::command(async)]
@@ -115,17 +111,20 @@ pub fn set_mx_master_smart_shift(
     smart_shift_enabled: bool,
     threshold: u8,
 ) -> AppSnapshot {
-    core.set_mx_master_smart_shift(wheel_mode, smart_shift_enabled, threshold)
+    core.set_mx_master_smart_shift(wheel_mode, smart_shift_enabled, threshold);
+    core.snapshot()
 }
 
 #[tauri::command(async)]
 pub fn set_logitech_g_dpi(core: State<'_, AeronCore>, dpi: u16) -> AppSnapshot {
-    core.set_logitech_g_dpi(dpi)
+    core.set_logitech_g_dpi(dpi);
+    core.snapshot()
 }
 
 #[tauri::command(async)]
 pub fn set_logitech_g_report_rate(core: State<'_, AeronCore>, hz: u16) -> AppSnapshot {
-    core.set_logitech_g_report_rate(hz)
+    core.set_logitech_g_report_rate(hz);
+    core.snapshot()
 }
 
 #[tauri::command(async)]
@@ -133,7 +132,8 @@ pub fn set_logitech_g_triggers(
     core: State<'_, AeronCore>,
     triggers: TriggerSettings,
 ) -> AppSnapshot {
-    core.set_logitech_g_triggers(triggers)
+    core.set_logitech_g_triggers(triggers);
+    core.snapshot()
 }
 
 #[tauri::command(async)]
@@ -153,12 +153,14 @@ pub fn set_mx_keyboard_backlight(
         level,
         duration_seconds,
         effect,
-    )
+    );
+    core.snapshot()
 }
 
 #[tauri::command(async)]
 pub fn set_mx_keyboard_fn_inversion(core: State<'_, AeronCore>, standard_fn: bool) -> AppSnapshot {
-    core.set_mx_keyboard_fn_inversion(standard_fn)
+    core.set_mx_keyboard_fn_inversion(standard_fn);
+    core.snapshot()
 }
 
 #[tauri::command(async)]
@@ -167,7 +169,8 @@ pub fn set_g_keyboard_lighting(
     brightness: u16,
     lighting: RgbLighting,
 ) -> AppSnapshot {
-    core.set_g_keyboard_lighting(brightness, lighting)
+    core.set_g_keyboard_lighting(brightness, lighting);
+    core.snapshot()
 }
 
 #[tauri::command(async)]
@@ -187,7 +190,8 @@ pub fn set_keychron_settings(
         lift_off_mm,
         motion_sync,
         angle_snapping,
-    )
+    );
+    core.snapshot()
 }
 
 #[tauri::command(async)]
@@ -196,7 +200,8 @@ pub fn set_razer_dock_lighting(
     brightness: Option<u8>,
     lighting: Option<RazerLighting>,
 ) -> AppSnapshot {
-    core.set_razer_dock_lighting(brightness, lighting)
+    core.set_razer_dock_lighting(brightness, lighting);
+    core.snapshot()
 }
 
 #[tauri::command]

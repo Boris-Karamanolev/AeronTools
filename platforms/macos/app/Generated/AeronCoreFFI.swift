@@ -583,6 +583,9 @@ nonisolated fileprivate struct FfiConverterData: FfiConverterRustBuffer {
  */
 nonisolated public protocol AeronEngineProtocol : AnyObject {
     
+    /**
+     * Accessory state: a cheap read of what the hardware watcher last published.
+     */
     func accessoriesSnapshot()  -> CoreAccessoriesSnapshot
     
     /**
@@ -601,7 +604,7 @@ nonisolated public protocol AeronEngineProtocol : AnyObject {
     func displayInputSources(displayId: String)  -> Data?
     
     /**
-     * Game Mode alone, without a full snapshot. `refresh` skips the short cache.
+     * Game Mode state. `refresh` skips the short cache.
      */
     func gameMode(refresh: Bool)  -> CoreGameModeState
     
@@ -610,36 +613,27 @@ nonisolated public protocol AeronEngineProtocol : AnyObject {
      */
     func keepAwakeState()  -> CoreCaffeineState
     
-    func preferences()  -> CoreAppPreferences
-    
     func prepareForTermination() 
     
     /**
-     * Reads one DDC/CI value. Blocks for tens of milliseconds; call off the main thread.
+     * Reads one DDC/CI value. Blocks for tens of milliseconds; call off the main thread. Level
+     * writes are scaled to the maximum read here, so read a level before setting it where possible.
      */
     func readDisplayVcp(displayId: String, vcp: UInt8)  -> CoreVcpValue?
     
     func refreshAccessoriesAndDocks() 
     
-    func refreshAll()  -> CoreAppSnapshot
+    func setDisplayBrightness(displayId: String, level: Float) 
     
-    func setBuiltinDisplayEnabled(enabled: Bool) throws  -> CoreAppSnapshot
+    func setDisplayInput(displayId: String, inputCode: UInt8) 
     
-    func setCaffeine(active: Bool, durationSeconds: UInt64?) throws  -> CoreAppSnapshot
+    func setDisplayMuted(displayId: String, muted: Bool) 
     
-    func setDisplayBrightness(displayId: String, level: Float) throws  -> CoreAppSnapshot
+    func setDisplayVolume(displayId: String, level: Float) 
     
-    func setDisplayInput(displayId: String, inputCode: UInt8) throws  -> CoreAppSnapshot
-    
-    func setDisplayMuted(displayId: String, muted: Bool) throws  -> CoreAppSnapshot
-    
-    func setDisplayVolume(displayId: String, level: Float) throws  -> CoreAppSnapshot
-    
-    func setGKeyboardLighting(brightness: UInt16, lighting: CoreRgbLighting)  -> CoreAppSnapshot
+    func setGKeyboardLighting(brightness: UInt16, lighting: CoreRgbLighting)  -> CoreAccessoriesSnapshot
     
     func setGameMode(policy: CoreGameModePolicy) throws  -> CoreGameModeState
-    
-    func setGameModePolicy(policy: CoreGameModePolicy) throws  -> CoreAppSnapshot
     
     /**
      * Manual keep-awake: on until turned off, or for `duration_seconds`.
@@ -651,29 +645,29 @@ nonisolated public protocol AeronEngineProtocol : AnyObject {
      */
     func setKeepAwakeConditions(externalDisplayConnected: Bool, onPowerAdapter: Bool, wirelessDisplayStreaming: Bool) throws  -> CoreCaffeineState
     
-    func setKeychronSettings(activeStage: UInt8, dpi: UInt16, reportRateHz: UInt16, liftOffMm: UInt8, motionSync: Bool, angleSnapping: Bool)  -> CoreAppSnapshot
+    func setKeychronSettings(activeStage: UInt8, dpi: UInt16, reportRateHz: UInt16, liftOffMm: UInt8, motionSync: Bool, angleSnapping: Bool)  -> CoreAccessoriesSnapshot
     
-    func setKeychronSideButtons(backButton: CoreButtonAction, forwardButton: CoreButtonAction)  -> CoreAppSnapshot
+    func setKeychronSideButtons(backButton: CoreButtonAction, forwardButton: CoreButtonAction)  -> CoreAccessoriesSnapshot
     
-    func setLogitechGDpi(dpi: UInt16)  -> CoreAppSnapshot
+    func setLogitechGDpi(dpi: UInt16)  -> CoreAccessoriesSnapshot
     
-    func setLogitechGOptions(backButton: CoreButtonAction, forwardButton: CoreButtonAction, savesToOnboardProfile: Bool)  -> CoreAppSnapshot
+    func setLogitechGOptions(backButton: CoreButtonAction, forwardButton: CoreButtonAction, savesToOnboardProfile: Bool)  -> CoreAccessoriesSnapshot
     
-    func setLogitechGReportRate(hz: UInt16)  -> CoreAppSnapshot
+    func setLogitechGReportRate(hz: UInt16)  -> CoreAccessoriesSnapshot
     
-    func setLogitechGTriggers(triggers: CoreTriggerSettings)  -> CoreAppSnapshot
+    func setLogitechGTriggers(triggers: CoreTriggerSettings)  -> CoreAccessoriesSnapshot
     
-    func setMxKeyboardBacklight(enabled: Bool, autoBrightness: Bool, batterySaving: Bool, level: UInt8, durationSeconds: UInt16, effect: CoreBacklightEffect)  -> CoreAppSnapshot
+    func setMxKeyboardBacklight(enabled: Bool, autoBrightness: Bool, batterySaving: Bool, level: UInt8, durationSeconds: UInt16, effect: CoreBacklightEffect)  -> CoreAccessoriesSnapshot
     
-    func setMxKeyboardFnInversion(standardFn: Bool)  -> CoreAppSnapshot
+    func setMxKeyboardFnInversion(standardFn: Bool)  -> CoreAccessoriesSnapshot
     
-    func setMxKeyboardKeyAction(position: UInt8, action: CoreButtonAction)  -> CoreAppSnapshot
+    func setMxKeyboardKeyAction(position: UInt8, action: CoreButtonAction)  -> CoreAccessoriesSnapshot
     
-    func setMxMasterDpi(dpi: UInt16)  -> CoreAppSnapshot
+    func setMxMasterDpi(dpi: UInt16)  -> CoreAccessoriesSnapshot
     
-    func setMxMasterOptions(opts: CoreMxMasterOptions)  -> CoreAppSnapshot
+    func setMxMasterOptions(opts: CoreMxMasterOptions)  -> CoreAccessoriesSnapshot
     
-    func setMxMasterSmartShift(wheelMode: CoreWheelMode, smartShiftEnabled: Bool, threshold: UInt8)  -> CoreAppSnapshot
+    func setMxMasterSmartShift(wheelMode: CoreWheelMode, smartShiftEnabled: Bool, threshold: UInt8)  -> CoreAccessoriesSnapshot
     
     /**
      * Replaces the preferences and returns the keep-awake state they lead to. The file is
@@ -681,13 +675,7 @@ nonisolated public protocol AeronEngineProtocol : AnyObject {
      */
     func setPreferences(prefs: CoreAppPreferences)  -> CoreCaffeineState
     
-    func setRazerDockLighting(brightness: UInt8?, lighting: CoreRazerLighting?)  -> CoreAppSnapshot
-    
-    func snapshot()  -> CoreAppSnapshot
-    
-    func snapshotJson() throws  -> String
-    
-    func stepAllBrightness(delta: Float) throws  -> CoreAppSnapshot
+    func setRazerDockLighting(brightness: UInt8?, lighting: CoreRazerLighting?)  -> CoreAccessoriesSnapshot
     
     /**
      * Turns the built-in screen off (only with an external monitor active) or back on. Quick: it
@@ -703,20 +691,9 @@ nonisolated public protocol AeronEngineProtocol : AnyObject {
     func takeLowBatteryAlerts()  -> [CoreLowBatteryAlert]
     
     /**
-     * Accessory state only. `snapshot` also reads displays and sensors.
      * Power and temperatures only, for the sensor cards and menu bar stats.
      */
     func telemetry()  -> CoreTelemetry
-    
-    func toggleBuiltinDisplay() throws  -> CoreAppSnapshot
-    
-    func toggleCaffeine() throws  -> CoreAppSnapshot
-    
-    func toggleGameModeForced() throws  -> CoreAppSnapshot
-    
-    func toggleKeepAwake() throws  -> CoreCaffeineState
-    
-    func updatePreferences(prefs: CoreAppPreferences)  -> CoreAppSnapshot
     
     /**
      * Blocks until accessory state is newer than version `seen` and returns the new version.
@@ -786,6 +763,9 @@ public convenience init() {
     
 
     
+    /**
+     * Accessory state: a cheap read of what the hardware watcher last published.
+     */
 open func accessoriesSnapshot() -> CoreAccessoriesSnapshot {
     return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_accessories_snapshot(self.uniffiClonePointer(),$0
@@ -826,7 +806,7 @@ open func displayInputSources(displayId: String) -> Data? {
 }
     
     /**
-     * Game Mode alone, without a full snapshot. `refresh` skips the short cache.
+     * Game Mode state. `refresh` skips the short cache.
      */
 open func gameMode(refresh: Bool) -> CoreGameModeState {
     return try!  FfiConverterTypeCoreGameModeState.lift(try! rustCall() {
@@ -846,13 +826,6 @@ open func keepAwakeState() -> CoreCaffeineState {
 })
 }
     
-open func preferences() -> CoreAppPreferences {
-    return try!  FfiConverterTypeCoreAppPreferences.lift(try! rustCall() {
-    uniffi_aeron_ffi_fn_method_aeronengine_preferences(self.uniffiClonePointer(),$0
-    )
-})
-}
-    
 open func prepareForTermination() {try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_prepare_for_termination(self.uniffiClonePointer(),$0
     )
@@ -860,7 +833,8 @@ open func prepareForTermination() {try! rustCall() {
 }
     
     /**
-     * Reads one DDC/CI value. Blocks for tens of milliseconds; call off the main thread.
+     * Reads one DDC/CI value. Blocks for tens of milliseconds; call off the main thread. Level
+     * writes are scaled to the maximum read here, so read a level before setting it where possible.
      */
 open func readDisplayVcp(displayId: String, vcp: UInt8) -> CoreVcpValue? {
     return try!  FfiConverterOptionTypeCoreVcpValue.lift(try! rustCall() {
@@ -877,68 +851,40 @@ open func refreshAccessoriesAndDocks() {try! rustCall() {
 }
 }
     
-open func refreshAll() -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
-    uniffi_aeron_ffi_fn_method_aeronengine_refresh_all(self.uniffiClonePointer(),$0
-    )
-})
-}
-    
-open func setBuiltinDisplayEnabled(enabled: Bool)throws  -> CoreAppSnapshot {
-    return try  FfiConverterTypeCoreAppSnapshot.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
-    uniffi_aeron_ffi_fn_method_aeronengine_set_builtin_display_enabled(self.uniffiClonePointer(),
-        FfiConverterBool.lower(enabled),$0
-    )
-})
-}
-    
-open func setCaffeine(active: Bool, durationSeconds: UInt64?)throws  -> CoreAppSnapshot {
-    return try  FfiConverterTypeCoreAppSnapshot.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
-    uniffi_aeron_ffi_fn_method_aeronengine_set_caffeine(self.uniffiClonePointer(),
-        FfiConverterBool.lower(active),
-        FfiConverterOptionUInt64.lower(durationSeconds),$0
-    )
-})
-}
-    
-open func setDisplayBrightness(displayId: String, level: Float)throws  -> CoreAppSnapshot {
-    return try  FfiConverterTypeCoreAppSnapshot.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
+open func setDisplayBrightness(displayId: String, level: Float) {try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_display_brightness(self.uniffiClonePointer(),
         FfiConverterString.lower(displayId),
         FfiConverterFloat.lower(level),$0
     )
-})
+}
 }
     
-open func setDisplayInput(displayId: String, inputCode: UInt8)throws  -> CoreAppSnapshot {
-    return try  FfiConverterTypeCoreAppSnapshot.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
+open func setDisplayInput(displayId: String, inputCode: UInt8) {try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_display_input(self.uniffiClonePointer(),
         FfiConverterString.lower(displayId),
         FfiConverterUInt8.lower(inputCode),$0
     )
-})
+}
 }
     
-open func setDisplayMuted(displayId: String, muted: Bool)throws  -> CoreAppSnapshot {
-    return try  FfiConverterTypeCoreAppSnapshot.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
+open func setDisplayMuted(displayId: String, muted: Bool) {try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_display_muted(self.uniffiClonePointer(),
         FfiConverterString.lower(displayId),
         FfiConverterBool.lower(muted),$0
     )
-})
+}
 }
     
-open func setDisplayVolume(displayId: String, level: Float)throws  -> CoreAppSnapshot {
-    return try  FfiConverterTypeCoreAppSnapshot.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
+open func setDisplayVolume(displayId: String, level: Float) {try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_display_volume(self.uniffiClonePointer(),
         FfiConverterString.lower(displayId),
         FfiConverterFloat.lower(level),$0
     )
-})
+}
 }
     
-open func setGKeyboardLighting(brightness: UInt16, lighting: CoreRgbLighting) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
+open func setGKeyboardLighting(brightness: UInt16, lighting: CoreRgbLighting) -> CoreAccessoriesSnapshot {
+    return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_g_keyboard_lighting(self.uniffiClonePointer(),
         FfiConverterUInt16.lower(brightness),
         FfiConverterTypeCoreRgbLighting.lower(lighting),$0
@@ -949,14 +895,6 @@ open func setGKeyboardLighting(brightness: UInt16, lighting: CoreRgbLighting) ->
 open func setGameMode(policy: CoreGameModePolicy)throws  -> CoreGameModeState {
     return try  FfiConverterTypeCoreGameModeState.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
     uniffi_aeron_ffi_fn_method_aeronengine_set_game_mode(self.uniffiClonePointer(),
-        FfiConverterTypeCoreGameModePolicy.lower(policy),$0
-    )
-})
-}
-    
-open func setGameModePolicy(policy: CoreGameModePolicy)throws  -> CoreAppSnapshot {
-    return try  FfiConverterTypeCoreAppSnapshot.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
-    uniffi_aeron_ffi_fn_method_aeronengine_set_game_mode_policy(self.uniffiClonePointer(),
         FfiConverterTypeCoreGameModePolicy.lower(policy),$0
     )
 })
@@ -987,8 +925,8 @@ open func setKeepAwakeConditions(externalDisplayConnected: Bool, onPowerAdapter:
 })
 }
     
-open func setKeychronSettings(activeStage: UInt8, dpi: UInt16, reportRateHz: UInt16, liftOffMm: UInt8, motionSync: Bool, angleSnapping: Bool) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
+open func setKeychronSettings(activeStage: UInt8, dpi: UInt16, reportRateHz: UInt16, liftOffMm: UInt8, motionSync: Bool, angleSnapping: Bool) -> CoreAccessoriesSnapshot {
+    return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_keychron_settings(self.uniffiClonePointer(),
         FfiConverterUInt8.lower(activeStage),
         FfiConverterUInt16.lower(dpi),
@@ -1000,8 +938,8 @@ open func setKeychronSettings(activeStage: UInt8, dpi: UInt16, reportRateHz: UIn
 })
 }
     
-open func setKeychronSideButtons(backButton: CoreButtonAction, forwardButton: CoreButtonAction) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
+open func setKeychronSideButtons(backButton: CoreButtonAction, forwardButton: CoreButtonAction) -> CoreAccessoriesSnapshot {
+    return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_keychron_side_buttons(self.uniffiClonePointer(),
         FfiConverterTypeCoreButtonAction.lower(backButton),
         FfiConverterTypeCoreButtonAction.lower(forwardButton),$0
@@ -1009,16 +947,16 @@ open func setKeychronSideButtons(backButton: CoreButtonAction, forwardButton: Co
 })
 }
     
-open func setLogitechGDpi(dpi: UInt16) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
+open func setLogitechGDpi(dpi: UInt16) -> CoreAccessoriesSnapshot {
+    return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_logitech_g_dpi(self.uniffiClonePointer(),
         FfiConverterUInt16.lower(dpi),$0
     )
 })
 }
     
-open func setLogitechGOptions(backButton: CoreButtonAction, forwardButton: CoreButtonAction, savesToOnboardProfile: Bool) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
+open func setLogitechGOptions(backButton: CoreButtonAction, forwardButton: CoreButtonAction, savesToOnboardProfile: Bool) -> CoreAccessoriesSnapshot {
+    return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_logitech_g_options(self.uniffiClonePointer(),
         FfiConverterTypeCoreButtonAction.lower(backButton),
         FfiConverterTypeCoreButtonAction.lower(forwardButton),
@@ -1027,24 +965,24 @@ open func setLogitechGOptions(backButton: CoreButtonAction, forwardButton: CoreB
 })
 }
     
-open func setLogitechGReportRate(hz: UInt16) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
+open func setLogitechGReportRate(hz: UInt16) -> CoreAccessoriesSnapshot {
+    return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_logitech_g_report_rate(self.uniffiClonePointer(),
         FfiConverterUInt16.lower(hz),$0
     )
 })
 }
     
-open func setLogitechGTriggers(triggers: CoreTriggerSettings) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
+open func setLogitechGTriggers(triggers: CoreTriggerSettings) -> CoreAccessoriesSnapshot {
+    return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_logitech_g_triggers(self.uniffiClonePointer(),
         FfiConverterTypeCoreTriggerSettings.lower(triggers),$0
     )
 })
 }
     
-open func setMxKeyboardBacklight(enabled: Bool, autoBrightness: Bool, batterySaving: Bool, level: UInt8, durationSeconds: UInt16, effect: CoreBacklightEffect) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
+open func setMxKeyboardBacklight(enabled: Bool, autoBrightness: Bool, batterySaving: Bool, level: UInt8, durationSeconds: UInt16, effect: CoreBacklightEffect) -> CoreAccessoriesSnapshot {
+    return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_mx_keyboard_backlight(self.uniffiClonePointer(),
         FfiConverterBool.lower(enabled),
         FfiConverterBool.lower(autoBrightness),
@@ -1056,16 +994,16 @@ open func setMxKeyboardBacklight(enabled: Bool, autoBrightness: Bool, batterySav
 })
 }
     
-open func setMxKeyboardFnInversion(standardFn: Bool) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
+open func setMxKeyboardFnInversion(standardFn: Bool) -> CoreAccessoriesSnapshot {
+    return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_mx_keyboard_fn_inversion(self.uniffiClonePointer(),
         FfiConverterBool.lower(standardFn),$0
     )
 })
 }
     
-open func setMxKeyboardKeyAction(position: UInt8, action: CoreButtonAction) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
+open func setMxKeyboardKeyAction(position: UInt8, action: CoreButtonAction) -> CoreAccessoriesSnapshot {
+    return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_mx_keyboard_key_action(self.uniffiClonePointer(),
         FfiConverterUInt8.lower(position),
         FfiConverterTypeCoreButtonAction.lower(action),$0
@@ -1073,24 +1011,24 @@ open func setMxKeyboardKeyAction(position: UInt8, action: CoreButtonAction) -> C
 })
 }
     
-open func setMxMasterDpi(dpi: UInt16) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
+open func setMxMasterDpi(dpi: UInt16) -> CoreAccessoriesSnapshot {
+    return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_mx_master_dpi(self.uniffiClonePointer(),
         FfiConverterUInt16.lower(dpi),$0
     )
 })
 }
     
-open func setMxMasterOptions(opts: CoreMxMasterOptions) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
+open func setMxMasterOptions(opts: CoreMxMasterOptions) -> CoreAccessoriesSnapshot {
+    return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_mx_master_options(self.uniffiClonePointer(),
         FfiConverterTypeCoreMxMasterOptions.lower(opts),$0
     )
 })
 }
     
-open func setMxMasterSmartShift(wheelMode: CoreWheelMode, smartShiftEnabled: Bool, threshold: UInt8) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
+open func setMxMasterSmartShift(wheelMode: CoreWheelMode, smartShiftEnabled: Bool, threshold: UInt8) -> CoreAccessoriesSnapshot {
+    return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_mx_master_smart_shift(self.uniffiClonePointer(),
         FfiConverterTypeCoreWheelMode.lower(wheelMode),
         FfiConverterBool.lower(smartShiftEnabled),
@@ -1111,33 +1049,11 @@ open func setPreferences(prefs: CoreAppPreferences) -> CoreCaffeineState {
 })
 }
     
-open func setRazerDockLighting(brightness: UInt8?, lighting: CoreRazerLighting?) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
+open func setRazerDockLighting(brightness: UInt8?, lighting: CoreRazerLighting?) -> CoreAccessoriesSnapshot {
+    return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_set_razer_dock_lighting(self.uniffiClonePointer(),
         FfiConverterOptionUInt8.lower(brightness),
         FfiConverterOptionTypeCoreRazerLighting.lower(lighting),$0
-    )
-})
-}
-    
-open func snapshot() -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
-    uniffi_aeron_ffi_fn_method_aeronengine_snapshot(self.uniffiClonePointer(),$0
-    )
-})
-}
-    
-open func snapshotJson()throws  -> String {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
-    uniffi_aeron_ffi_fn_method_aeronengine_snapshot_json(self.uniffiClonePointer(),$0
-    )
-})
-}
-    
-open func stepAllBrightness(delta: Float)throws  -> CoreAppSnapshot {
-    return try  FfiConverterTypeCoreAppSnapshot.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
-    uniffi_aeron_ffi_fn_method_aeronengine_step_all_brightness(self.uniffiClonePointer(),
-        FfiConverterFloat.lower(delta),$0
     )
 })
 }
@@ -1171,48 +1087,11 @@ open func takeLowBatteryAlerts() -> [CoreLowBatteryAlert] {
 }
     
     /**
-     * Accessory state only. `snapshot` also reads displays and sensors.
      * Power and temperatures only, for the sensor cards and menu bar stats.
      */
 open func telemetry() -> CoreTelemetry {
     return try!  FfiConverterTypeCoreTelemetry.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_telemetry(self.uniffiClonePointer(),$0
-    )
-})
-}
-    
-open func toggleBuiltinDisplay()throws  -> CoreAppSnapshot {
-    return try  FfiConverterTypeCoreAppSnapshot.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
-    uniffi_aeron_ffi_fn_method_aeronengine_toggle_builtin_display(self.uniffiClonePointer(),$0
-    )
-})
-}
-    
-open func toggleCaffeine()throws  -> CoreAppSnapshot {
-    return try  FfiConverterTypeCoreAppSnapshot.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
-    uniffi_aeron_ffi_fn_method_aeronengine_toggle_caffeine(self.uniffiClonePointer(),$0
-    )
-})
-}
-    
-open func toggleGameModeForced()throws  -> CoreAppSnapshot {
-    return try  FfiConverterTypeCoreAppSnapshot.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
-    uniffi_aeron_ffi_fn_method_aeronengine_toggle_game_mode_forced(self.uniffiClonePointer(),$0
-    )
-})
-}
-    
-open func toggleKeepAwake()throws  -> CoreCaffeineState {
-    return try  FfiConverterTypeCoreCaffeineState.lift(try rustCallWithError(FfiConverterTypeAeronEngineError.lift) {
-    uniffi_aeron_ffi_fn_method_aeronengine_toggle_keep_awake(self.uniffiClonePointer(),$0
-    )
-})
-}
-    
-open func updatePreferences(prefs: CoreAppPreferences) -> CoreAppSnapshot {
-    return try!  FfiConverterTypeCoreAppSnapshot.lift(try! rustCall() {
-    uniffi_aeron_ffi_fn_method_aeronengine_update_preferences(self.uniffiClonePointer(),
-        FfiConverterTypeCoreAppPreferences.lower(prefs),$0
     )
 })
 }
@@ -1685,136 +1564,6 @@ nonisolated public func FfiConverterTypeCoreAppPreferences_lift(_ buf: RustBuffe
 #endif
 nonisolated public func FfiConverterTypeCoreAppPreferences_lower(_ value: CoreAppPreferences) -> RustBuffer {
     return FfiConverterTypeCoreAppPreferences.lower(value)
-}
-
-
-nonisolated public struct CoreAppSnapshot {
-    public var platform: String
-    public var isSteamos: Bool
-    public var displays: [CoreExternalDisplayInfo]
-    public var builtinDisplay: CoreBuiltinDisplayState
-    public var accessories: CoreAccessoriesSnapshot
-    public var wattage: CoreWattageSnapshot
-    public var thermals: CoreThermalSnapshot
-    public var caffeine: CoreCaffeineState
-    public var gameMode: CoreGameModeState
-    public var preferences: CoreAppPreferences
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(platform: String, isSteamos: Bool, displays: [CoreExternalDisplayInfo], builtinDisplay: CoreBuiltinDisplayState, accessories: CoreAccessoriesSnapshot, wattage: CoreWattageSnapshot, thermals: CoreThermalSnapshot, caffeine: CoreCaffeineState, gameMode: CoreGameModeState, preferences: CoreAppPreferences) {
-        self.platform = platform
-        self.isSteamos = isSteamos
-        self.displays = displays
-        self.builtinDisplay = builtinDisplay
-        self.accessories = accessories
-        self.wattage = wattage
-        self.thermals = thermals
-        self.caffeine = caffeine
-        self.gameMode = gameMode
-        self.preferences = preferences
-    }
-}
-
-
-
-nonisolated extension CoreAppSnapshot: Equatable, Hashable {
-    public static func ==(lhs: CoreAppSnapshot, rhs: CoreAppSnapshot) -> Bool {
-        if lhs.platform != rhs.platform {
-            return false
-        }
-        if lhs.isSteamos != rhs.isSteamos {
-            return false
-        }
-        if lhs.displays != rhs.displays {
-            return false
-        }
-        if lhs.builtinDisplay != rhs.builtinDisplay {
-            return false
-        }
-        if lhs.accessories != rhs.accessories {
-            return false
-        }
-        if lhs.wattage != rhs.wattage {
-            return false
-        }
-        if lhs.thermals != rhs.thermals {
-            return false
-        }
-        if lhs.caffeine != rhs.caffeine {
-            return false
-        }
-        if lhs.gameMode != rhs.gameMode {
-            return false
-        }
-        if lhs.preferences != rhs.preferences {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(platform)
-        hasher.combine(isSteamos)
-        hasher.combine(displays)
-        hasher.combine(builtinDisplay)
-        hasher.combine(accessories)
-        hasher.combine(wattage)
-        hasher.combine(thermals)
-        hasher.combine(caffeine)
-        hasher.combine(gameMode)
-        hasher.combine(preferences)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public struct FfiConverterTypeCoreAppSnapshot: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreAppSnapshot {
-        return
-            try CoreAppSnapshot(
-                platform: FfiConverterString.read(from: &buf), 
-                isSteamos: FfiConverterBool.read(from: &buf), 
-                displays: FfiConverterSequenceTypeCoreExternalDisplayInfo.read(from: &buf), 
-                builtinDisplay: FfiConverterTypeCoreBuiltinDisplayState.read(from: &buf), 
-                accessories: FfiConverterTypeCoreAccessoriesSnapshot.read(from: &buf), 
-                wattage: FfiConverterTypeCoreWattageSnapshot.read(from: &buf), 
-                thermals: FfiConverterTypeCoreThermalSnapshot.read(from: &buf), 
-                caffeine: FfiConverterTypeCoreCaffeineState.read(from: &buf), 
-                gameMode: FfiConverterTypeCoreGameModeState.read(from: &buf), 
-                preferences: FfiConverterTypeCoreAppPreferences.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: CoreAppSnapshot, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.platform, into: &buf)
-        FfiConverterBool.write(value.isSteamos, into: &buf)
-        FfiConverterSequenceTypeCoreExternalDisplayInfo.write(value.displays, into: &buf)
-        FfiConverterTypeCoreBuiltinDisplayState.write(value.builtinDisplay, into: &buf)
-        FfiConverterTypeCoreAccessoriesSnapshot.write(value.accessories, into: &buf)
-        FfiConverterTypeCoreWattageSnapshot.write(value.wattage, into: &buf)
-        FfiConverterTypeCoreThermalSnapshot.write(value.thermals, into: &buf)
-        FfiConverterTypeCoreCaffeineState.write(value.caffeine, into: &buf)
-        FfiConverterTypeCoreGameModeState.write(value.gameMode, into: &buf)
-        FfiConverterTypeCoreAppPreferences.write(value.preferences, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeCoreAppSnapshot_lift(_ buf: RustBuffer) throws -> CoreAppSnapshot {
-    return try FfiConverterTypeCoreAppSnapshot.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeCoreAppSnapshot_lower(_ value: CoreAppSnapshot) -> RustBuffer {
-    return FfiConverterTypeCoreAppSnapshot.lower(value)
 }
 
 
@@ -2391,144 +2140,6 @@ nonisolated public func FfiConverterTypeCoreDockPort_lower(_ value: CoreDockPort
 }
 
 
-nonisolated public struct CoreExternalDisplayInfo {
-    public var id: String
-    public var settingsKey: String
-    public var name: String
-    public var brightness: Float
-    public var volume: Float
-    public var isMuted: Bool
-    public var inputSources: [CoreInputSourceOption]
-    public var currentInput: UInt8?
-    public var hasHardwareControl: Bool
-    public var isBuiltin: Bool
-    public var isEnabled: Bool
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(id: String, settingsKey: String, name: String, brightness: Float, volume: Float, isMuted: Bool, inputSources: [CoreInputSourceOption], currentInput: UInt8?, hasHardwareControl: Bool, isBuiltin: Bool, isEnabled: Bool) {
-        self.id = id
-        self.settingsKey = settingsKey
-        self.name = name
-        self.brightness = brightness
-        self.volume = volume
-        self.isMuted = isMuted
-        self.inputSources = inputSources
-        self.currentInput = currentInput
-        self.hasHardwareControl = hasHardwareControl
-        self.isBuiltin = isBuiltin
-        self.isEnabled = isEnabled
-    }
-}
-
-
-
-nonisolated extension CoreExternalDisplayInfo: Equatable, Hashable {
-    public static func ==(lhs: CoreExternalDisplayInfo, rhs: CoreExternalDisplayInfo) -> Bool {
-        if lhs.id != rhs.id {
-            return false
-        }
-        if lhs.settingsKey != rhs.settingsKey {
-            return false
-        }
-        if lhs.name != rhs.name {
-            return false
-        }
-        if lhs.brightness != rhs.brightness {
-            return false
-        }
-        if lhs.volume != rhs.volume {
-            return false
-        }
-        if lhs.isMuted != rhs.isMuted {
-            return false
-        }
-        if lhs.inputSources != rhs.inputSources {
-            return false
-        }
-        if lhs.currentInput != rhs.currentInput {
-            return false
-        }
-        if lhs.hasHardwareControl != rhs.hasHardwareControl {
-            return false
-        }
-        if lhs.isBuiltin != rhs.isBuiltin {
-            return false
-        }
-        if lhs.isEnabled != rhs.isEnabled {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(id)
-        hasher.combine(settingsKey)
-        hasher.combine(name)
-        hasher.combine(brightness)
-        hasher.combine(volume)
-        hasher.combine(isMuted)
-        hasher.combine(inputSources)
-        hasher.combine(currentInput)
-        hasher.combine(hasHardwareControl)
-        hasher.combine(isBuiltin)
-        hasher.combine(isEnabled)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public struct FfiConverterTypeCoreExternalDisplayInfo: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreExternalDisplayInfo {
-        return
-            try CoreExternalDisplayInfo(
-                id: FfiConverterString.read(from: &buf), 
-                settingsKey: FfiConverterString.read(from: &buf), 
-                name: FfiConverterString.read(from: &buf), 
-                brightness: FfiConverterFloat.read(from: &buf), 
-                volume: FfiConverterFloat.read(from: &buf), 
-                isMuted: FfiConverterBool.read(from: &buf), 
-                inputSources: FfiConverterSequenceTypeCoreInputSourceOption.read(from: &buf), 
-                currentInput: FfiConverterOptionUInt8.read(from: &buf), 
-                hasHardwareControl: FfiConverterBool.read(from: &buf), 
-                isBuiltin: FfiConverterBool.read(from: &buf), 
-                isEnabled: FfiConverterBool.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: CoreExternalDisplayInfo, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.id, into: &buf)
-        FfiConverterString.write(value.settingsKey, into: &buf)
-        FfiConverterString.write(value.name, into: &buf)
-        FfiConverterFloat.write(value.brightness, into: &buf)
-        FfiConverterFloat.write(value.volume, into: &buf)
-        FfiConverterBool.write(value.isMuted, into: &buf)
-        FfiConverterSequenceTypeCoreInputSourceOption.write(value.inputSources, into: &buf)
-        FfiConverterOptionUInt8.write(value.currentInput, into: &buf)
-        FfiConverterBool.write(value.hasHardwareControl, into: &buf)
-        FfiConverterBool.write(value.isBuiltin, into: &buf)
-        FfiConverterBool.write(value.isEnabled, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeCoreExternalDisplayInfo_lift(_ buf: RustBuffer) throws -> CoreExternalDisplayInfo {
-    return try FfiConverterTypeCoreExternalDisplayInfo.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeCoreExternalDisplayInfo_lower(_ value: CoreExternalDisplayInfo) -> RustBuffer {
-    return FfiConverterTypeCoreExternalDisplayInfo.lower(value)
-}
-
-
 nonisolated public struct CoreFanReading {
     public var index: UInt32
     public var name: String
@@ -2772,72 +2383,6 @@ nonisolated public func FfiConverterTypeCoreHotkeyBinding_lift(_ buf: RustBuffer
 #endif
 nonisolated public func FfiConverterTypeCoreHotkeyBinding_lower(_ value: CoreHotkeyBinding) -> RustBuffer {
     return FfiConverterTypeCoreHotkeyBinding.lower(value)
-}
-
-
-nonisolated public struct CoreInputSourceOption {
-    public var code: UInt8
-    public var name: String
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(code: UInt8, name: String) {
-        self.code = code
-        self.name = name
-    }
-}
-
-
-
-nonisolated extension CoreInputSourceOption: Equatable, Hashable {
-    public static func ==(lhs: CoreInputSourceOption, rhs: CoreInputSourceOption) -> Bool {
-        if lhs.code != rhs.code {
-            return false
-        }
-        if lhs.name != rhs.name {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(code)
-        hasher.combine(name)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public struct FfiConverterTypeCoreInputSourceOption: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreInputSourceOption {
-        return
-            try CoreInputSourceOption(
-                code: FfiConverterUInt8.read(from: &buf), 
-                name: FfiConverterString.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: CoreInputSourceOption, into buf: inout [UInt8]) {
-        FfiConverterUInt8.write(value.code, into: &buf)
-        FfiConverterString.write(value.name, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeCoreInputSourceOption_lift(_ buf: RustBuffer) throws -> CoreInputSourceOption {
-    return try FfiConverterTypeCoreInputSourceOption.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated public func FfiConverterTypeCoreInputSourceOption_lower(_ value: CoreInputSourceOption) -> RustBuffer {
-    return FfiConverterTypeCoreInputSourceOption.lower(value)
 }
 
 
@@ -7566,31 +7111,6 @@ nonisolated fileprivate struct FfiConverterSequenceTypeCoreDockPort: FfiConverte
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-nonisolated fileprivate struct FfiConverterSequenceTypeCoreExternalDisplayInfo: FfiConverterRustBuffer {
-    typealias SwiftType = [CoreExternalDisplayInfo]
-
-    public static func write(_ value: [CoreExternalDisplayInfo], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeCoreExternalDisplayInfo.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CoreExternalDisplayInfo] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [CoreExternalDisplayInfo]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeCoreExternalDisplayInfo.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 nonisolated fileprivate struct FfiConverterSequenceTypeCoreFanReading: FfiConverterRustBuffer {
     typealias SwiftType = [CoreFanReading]
 
@@ -7633,31 +7153,6 @@ nonisolated fileprivate struct FfiConverterSequenceTypeCoreHotkeyBinding: FfiCon
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeCoreHotkeyBinding.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-nonisolated fileprivate struct FfiConverterSequenceTypeCoreInputSourceOption: FfiConverterRustBuffer {
-    typealias SwiftType = [CoreInputSourceOption]
-
-    public static func write(_ value: [CoreInputSourceOption], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeCoreInputSourceOption.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CoreInputSourceOption] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [CoreInputSourceOption]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeCoreInputSourceOption.read(from: &buf))
         }
         return seq
     }
@@ -8001,7 +7496,7 @@ nonisolated private let initializationResult: InitializationResult = {
     if (uniffi_aeron_ffi_checksum_func_display_initial_volume() != 825) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_accessories_snapshot() != 1959) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_accessories_snapshot() != 7332) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_builtin_display_state() != 37902) {
@@ -8013,52 +7508,37 @@ nonisolated private let initializationResult: InitializationResult = {
     if (uniffi_aeron_ffi_checksum_method_aeronengine_display_input_sources() != 12162) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_game_mode() != 6383) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_game_mode() != 24873) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_keep_awake_state() != 46726) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_preferences() != 60039) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_prepare_for_termination() != 31823) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_read_display_vcp() != 10756) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_read_display_vcp() != 15219) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_refresh_accessories_and_docks() != 40513) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_refresh_all() != 1272) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_display_brightness() != 11793) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_builtin_display_enabled() != 63952) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_display_input() != 14400) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_caffeine() != 5199) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_display_muted() != 26117) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_display_brightness() != 58040) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_display_volume() != 3824) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_display_input() != 29002) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_display_muted() != 58914) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_display_volume() != 40222) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_g_keyboard_lighting() != 5861) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_g_keyboard_lighting() != 33885) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_set_game_mode() != 26003) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_game_mode_policy() != 38667) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_set_keep_awake() != 58145) {
@@ -8067,55 +7547,46 @@ nonisolated private let initializationResult: InitializationResult = {
     if (uniffi_aeron_ffi_checksum_method_aeronengine_set_keep_awake_conditions() != 4890) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_keychron_settings() != 16008) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_keychron_settings() != 39970) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_keychron_side_buttons() != 28166) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_keychron_side_buttons() != 59469) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_logitech_g_dpi() != 7175) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_logitech_g_dpi() != 40487) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_logitech_g_options() != 34879) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_logitech_g_options() != 59359) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_logitech_g_report_rate() != 58273) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_logitech_g_report_rate() != 13095) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_logitech_g_triggers() != 39555) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_logitech_g_triggers() != 63964) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_mx_keyboard_backlight() != 31344) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_mx_keyboard_backlight() != 42590) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_mx_keyboard_fn_inversion() != 28714) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_mx_keyboard_fn_inversion() != 18056) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_mx_keyboard_key_action() != 58355) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_mx_keyboard_key_action() != 57392) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_mx_master_dpi() != 32725) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_mx_master_dpi() != 2470) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_mx_master_options() != 30653) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_mx_master_options() != 29885) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_mx_master_smart_shift() != 28055) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_mx_master_smart_shift() != 10802) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_set_preferences() != 16552) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_razer_dock_lighting() != 52536) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_snapshot() != 36787) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_snapshot_json() != 4193) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_step_all_brightness() != 1416) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_razer_dock_lighting() != 61141) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_switch_builtin_display() != 41459) {
@@ -8127,22 +7598,7 @@ nonisolated private let initializationResult: InitializationResult = {
     if (uniffi_aeron_ffi_checksum_method_aeronengine_take_low_battery_alerts() != 7564) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_telemetry() != 5479) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_toggle_builtin_display() != 46834) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_toggle_caffeine() != 60228) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_toggle_game_mode_forced() != 48809) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_toggle_keep_awake() != 62047) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_update_preferences() != 34294) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_telemetry() != 28399) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_wait_for_accessories_change() != 8312) {

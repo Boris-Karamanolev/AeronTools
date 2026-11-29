@@ -3,28 +3,13 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use aeron_protocols::models::{AppSnapshot, CaffeineState, PlatformCapabilities};
+use aeron_protocols::models::{CaffeineState, PlatformCapabilities};
 use tracing::warn;
 
 use super::{AeronCore, InnerState};
 use crate::keep_awake::KeepAwakeConditions;
 
 impl AeronCore {
-    pub fn set_caffeine(
-        &self,
-        active: bool,
-        duration_seconds: Option<u64>,
-    ) -> Result<AppSnapshot, String> {
-        self.set_keep_awake(active, duration_seconds)?;
-        Ok(self.snapshot())
-    }
-
-    /// Turns manual keep-awake on or off; a rule that applies keeps it on.
-    pub fn toggle_caffeine(&self) -> Result<AppSnapshot, String> {
-        self.toggle_keep_awake()?;
-        Ok(self.snapshot())
-    }
-
     /// Keep-awake state, without the cost of a full snapshot. Ends a timer whose time is up.
     pub fn keep_awake_state(&self) -> CaffeineState {
         let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
@@ -49,6 +34,7 @@ impl AeronCore {
         Ok(state)
     }
 
+    /// Turns manual keep-awake on or off; a rule that applies keeps it on.
     pub fn toggle_keep_awake(&self) -> Result<CaffeineState, String> {
         let manual = self.inner.lock().expect("AeronCore mutex poisoned").keep_awake.is_manual();
         self.set_keep_awake(!manual, None)

@@ -5,16 +5,18 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use aeron_protocols::ddc;
-use aeron_protocols::models::{ExternalDisplayInfo, InputSourceOption};
+use aeron_protocols::models::ExternalDisplayInfo;
 use tracing::debug;
 
 use super::ddc::{linux_get_vcp, native_i2c_get_vcp};
 use super::LinuxBackend;
+use crate::display_list::common_input_sources;
 
 impl LinuxBackend {
-    pub(super) fn read_ddc_displays(&mut self) -> Vec<ExternalDisplayInfo> {
+    /// Reads the monitors into `displays`.
+    pub(super) fn read_ddc_displays(&mut self) {
         self.ddc_bus_map.clear();
-        let mut displays = Vec::new();
+        self.displays.clear();
 
         // 1. External DDC/CI monitors via `ddcutil detect --terse` if installed
         let mut found_ddc = false;
@@ -37,7 +39,7 @@ impl LinuxBackend {
                             let name = current_name
                                 .take()
                                 .unwrap_or_else(|| format!("External Display {}", idx + 1));
-                            displays.push(self.build_ddc_display(idx, &bus, name));
+                            self.add_ddc_display(idx, &bus, name);
                             idx += 1;
                             found_ddc = true;
                         }
@@ -68,7 +70,7 @@ impl LinuxBackend {
                     let name = current_name
                         .take()
                         .unwrap_or_else(|| format!("External Display {}", idx + 1));
-                    displays.push(self.build_ddc_display(idx, &bus, name));
+                    self.add_ddc_display(idx, &bus, name);
                     found_ddc = true;
                 }
             }
@@ -78,46 +80,39 @@ impl LinuxBackend {
         if !found_ddc {
             debug!("ddcutil unavailable or returned no monitors; probing /dev/i2c-* directly");
             for (idx, (bus, name)) in probe_native_i2c_displays().into_iter().enumerate() {
-                displays.push(self.build_ddc_display(idx, &bus, name));
+                self.add_ddc_display(idx, &bus, name);
             }
         }
-
-        displays
     }
 
-    fn build_ddc_display(&mut self, index: usize, bus: &str, name: String) -> ExternalDisplayInfo {
+    fn add_ddc_display(&mut self, index: usize, bus: &str, name: String) {
         let id = format!("i2c-{bus}");
         self.ddc_bus_map.push((id.clone(), bus.to_string()));
 
-        let brightness = linux_get_vcp(bus, ddc::vcp::BRIGHTNESS)
-            .map(|(cur, max)| if max > 0 { cur as f32 / max as f32 } else { 0.75 })
-            .unwrap_or(0.75);
-        let volume = linux_get_vcp(bus, ddc::vcp::AUDIO_SPEAKER_VOLUME)
-            .map(|(cur, max)| if max > 0 { cur as f32 / max as f32 } else { 0.5 })
-            .unwrap_or(0.5);
+        let brightness = self.read_level(bus, &id, ddc::vcp::BRIGHTNESS).unwrap_or(0.75);
+        let volume = self.read_level(bus, &id, ddc::vcp::AUDIO_SPEAKER_VOLUME).unwrap_or(0.5);
         let current_input = linux_get_vcp(bus, ddc::vcp::INPUT_SOURCE).map(|(cur, _)| cur as u8);
 
-        let default_inputs = vec![0x0F, 0x10, 0x11, 0x12, 0x1B]
-            .into_iter()
-            .map(|code| InputSourceOption {
-                code,
-                name: ddc::input_source_name(code),
-            })
-            .collect();
-
-        ExternalDisplayInfo {
-            id: id.clone(),
+        self.displays.push(ExternalDisplayInfo {
+            id,
             settings_key: format!("linux-ddc-{index}-{name}"),
             name,
             brightness,
             volume,
             is_muted: false,
-            input_sources: default_inputs,
+            input_sources: common_input_sources(),
             current_input,
             has_hardware_control: true,
             is_builtin: false,
             is_enabled: true,
-        }
+        });
+    }
+
+    /// A 0-1 level read from the monitor. Its maximum is remembered for scaling writes.
+    fn read_level(&mut self, bus: &str, display_id: &str, vcp: u8) -> Option<f32> {
+        let (current, max) = linux_get_vcp(bus, vcp)?;
+        self.displays.record_max(display_id, vcp, max);
+        (max > 0).then(|| f32::from(current) / f32::from(max))
     }
 
     pub(super) fn bus_for_display(&self, display_id: &str) -> Option<String> {

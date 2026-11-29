@@ -1,11 +1,6 @@
-//! The full app snapshot, with the keep-awake and Game Mode state it carries.
+//! Keep-awake and Game Mode state.
 
-use aeron_protocols::models::{AppSnapshot, CaffeineState, GameModePolicy, GameModeState};
-
-use super::{
-    CoreAccessoriesSnapshot, CoreAppPreferences, CoreBuiltinDisplayState, CoreExternalDisplayInfo,
-    CoreThermalSnapshot, CoreWattageSnapshot,
-};
+use aeron_protocols::models::{CaffeineState, GameModePolicy, GameModeState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum CoreGameModePolicy {
@@ -68,37 +63,6 @@ impl From<CaffeineState> for CoreCaffeineState {
             ends_at_ms: v.ends_at_ms,
             is_automatic: v.is_automatic,
             is_manual: v.is_manual,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct CoreAppSnapshot {
-    pub platform: String,
-    pub is_steamos: bool,
-    pub displays: Vec<CoreExternalDisplayInfo>,
-    pub builtin_display: CoreBuiltinDisplayState,
-    pub accessories: CoreAccessoriesSnapshot,
-    pub wattage: CoreWattageSnapshot,
-    pub thermals: CoreThermalSnapshot,
-    pub caffeine: CoreCaffeineState,
-    pub game_mode: CoreGameModeState,
-    pub preferences: CoreAppPreferences,
-}
-
-impl From<AppSnapshot> for CoreAppSnapshot {
-    fn from(v: AppSnapshot) -> Self {
-        Self {
-            platform: v.platform,
-            is_steamos: v.is_steamos,
-            displays: v.displays.into_iter().map(Into::into).collect(),
-            builtin_display: v.builtin_display.into(),
-            accessories: v.accessories.into(),
-            wattage: v.wattage.into(),
-            thermals: v.thermals.into(),
-            caffeine: v.caffeine.into(),
-            game_mode: v.game_mode.into(),
-            preferences: v.preferences.into(),
         }
     }
 }

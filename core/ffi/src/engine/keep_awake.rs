@@ -24,10 +24,6 @@ impl AeronEngine {
             .map_err(Into::into)
     }
 
-    pub fn toggle_keep_awake(&self) -> Result<CoreCaffeineState, AeronEngineError> {
-        self.core.toggle_keep_awake().map(Into::into).map_err(Into::into)
-    }
-
     /// Reports the facts the keep-awake rules need. Call it whenever one changes.
     pub fn set_keep_awake_conditions(
         &self,

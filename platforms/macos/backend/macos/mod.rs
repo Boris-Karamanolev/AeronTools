@@ -1,10 +1,9 @@
-//! Native macOS hardware backend (mirrors Swift AeronTools' SMCConnection, WattageManager,
-//! ThermalManager, DDCController, DisplayHardwareManager, GameModeManager, and DockTopology)
-//! so local testing on macOS uses 100% real hardware readings and controls.
+//! Native macOS hardware backend: power and temperatures from the SMC and IOKit, DDC/CI to
+//! external monitors, the built-in screen switch, Game Mode and the dock topology.
 //!
 //! This file holds the backend's state. Its `PlatformBackend` impl is in `backend`, which hands
-//! each call to the file for its concern: `smc`, `power`, `thermals`, `displays`, `ddc` and
-//! `game_mode`. `ffi` and `private_fns` bind the system and private frameworks.
+//! each call to the file for its concern: `smc`, `power`, `thermals`, `displays`, `builtin_state`,
+//! `ddc`, `docks` and `game_mode`. `ffi` and `private_fns` bind the system and private frameworks.
 
 mod backend;
 mod builtin_state;
@@ -18,13 +17,13 @@ mod private_fns;
 mod smc;
 mod thermals;
 
-use aeron_protocols::models::{ExternalDisplayInfo, GameModePolicy};
+use aeron_protocols::models::GameModePolicy;
 
-use ddc::{AVServiceEntry, DdcWriteQueue};
+use ddc::{AVServiceEntry, MacDdcWriteQueue};
 use ffi::{CGDirectDisplayID, IOPMAssertionRelease};
 use private_fns::PrivateDisplayFns;
 use smc::{SensorKeys, SmcClient};
-use crate::PlatformBackend;
+use crate::{DisplayList, PlatformBackend};
 
 pub use docks::scan_macos_usb_docks;
 
@@ -34,19 +33,17 @@ pub struct MacosBackend {
     smc: std::sync::Mutex<Option<SmcClient>>,
     sensor_keys: SensorKeys,
     fns: PrivateDisplayFns,
-    ddc_queue: DdcWriteQueue,
+    ddc_queue: MacDdcWriteQueue,
     av_services: Vec<AVServiceEntry>,
     /// External displays online when `av_services` was discovered, and when.
     av_services_for: Vec<CGDirectDisplayID>,
     av_services_at: Option<std::time::Instant>,
-    cached_displays: Vec<ExternalDisplayInfo>,
+    displays: DisplayList,
     builtin_display_id: Option<CGDirectDisplayID>,
     saved_panel_id: Option<CGDirectDisplayID>,
     saved_builtin_brightness: f32,
-    is_builtin_turned_off: bool,
-    real_external_ids: Vec<CGDirectDisplayID>,
-    last_seen_external_ids: Vec<CGDirectDisplayID>,
-    previous_external_count: usize,
+    /// This backend turned the built-in screen off and hasn't turned it back on.
+    turned_off_builtin: bool,
     /// The `IOPMAssertion` keeping the Mac awake, while keep-awake is on. The system drops it if
     /// the app quits or crashes.
     keep_awake_assertion: Option<u32>,
@@ -62,7 +59,7 @@ impl Default for MacosBackend {
 impl MacosBackend {
     pub fn new() -> Self {
         let fns = PrivateDisplayFns::load();
-        let ddc_queue = DdcWriteQueue::new(fns.av_write);
+        let ddc_queue = ddc::write_queue(fns.av_write);
         let mut backend = Self {
             smc: std::sync::Mutex::new(SmcClient::open()),
             sensor_keys: SensorKeys::for_current_chip(),
@@ -71,15 +68,12 @@ impl MacosBackend {
             av_services: Vec::new(),
             av_services_for: Vec::new(),
             av_services_at: None,
-            cached_displays: Vec::new(),
+            displays: DisplayList::default(),
             builtin_display_id: None,
             // Left off by an earlier run, which may have crashed or quit with the screen off.
             saved_panel_id: builtin_state::load_panel_id(),
             saved_builtin_brightness: builtin_state::load_brightness().unwrap_or(0.75),
-            is_builtin_turned_off: false,
-            real_external_ids: Vec::new(),
-            last_seen_external_ids: Vec::new(),
-            previous_external_count: 0,
+            turned_off_builtin: false,
             keep_awake_assertion: None,
             game_mode_policy: GameModePolicy::Automatic,
         };
@@ -90,7 +84,9 @@ impl MacosBackend {
 
 impl Drop for MacosBackend {
     fn drop(&mut self) {
-        if self.is_builtin_turned_off {
+        // Only a screen this backend turned off. One that an earlier run left off, or that
+        // something else disabled, isn't this backend's to turn on.
+        if self.turned_off_builtin {
             let _ = self.turn_on_builtin_display();
         }
         if let Some(id) = self.keep_awake_assertion.take() {
@@ -108,7 +104,7 @@ mod tests {
     #[ignore]
     fn live_macos_hardware_probe() {
         let backend = MacosBackend::new();
-        println!("DISPLAYS: {:#?}", backend.displays());
+        println!("DISPLAYS: {:#?}", backend.displays().all());
         println!("WATTAGE:  {:#?}", backend.read_wattage());
         println!("THERMALS: {:#?}", backend.read_thermals());
         println!("GAMEMODE: {:#?}", backend.read_game_mode());

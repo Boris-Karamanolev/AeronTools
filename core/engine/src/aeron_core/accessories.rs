@@ -1,12 +1,11 @@
 //! `AeronCore` accessories: the published snapshot, rescans, and the per-device setters, which run
-//! on the HID lock and never on the display lock.
+//! on the HID lock and never on the display lock. Each setter returns the accessories after the
+//! change.
 
 use aeron_protocols::hidpp::MxWheelMode;
 use aeron_protocols::logitech_g::TriggerSettings;
 use aeron_protocols::logitech_keyboard::{BacklightEffect, RgbLighting};
-use aeron_protocols::models::{
-    AccessoriesSnapshot, AccessoryButtonAction, AppSnapshot, MxMasterOptions,
-};
+use aeron_protocols::models::{AccessoriesSnapshot, AccessoryButtonAction, MxMasterOptions};
 use aeron_protocols::razer_chroma::RazerLighting;
 
 use super::AeronCore;
@@ -32,16 +31,15 @@ impl AeronCore {
 
     // MARK: - Accessory controls
 
-    fn with_hid<F: FnOnce(&mut HidManager)>(&self, f: F) -> AppSnapshot {
-        {
-            let mut h = self.hid.lock().expect("hid mutex poisoned");
-            f(&mut h);
-            self.hid_snapshot.publish(h.snapshot());
-        }
-        self.snapshot()
+    fn with_hid<F: FnOnce(&mut HidManager)>(&self, f: F) -> AccessoriesSnapshot {
+        let mut h = self.hid.lock().expect("hid mutex poisoned");
+        f(&mut h);
+        let accessories = h.snapshot();
+        self.hid_snapshot.publish(accessories.clone());
+        accessories
     }
 
-    pub fn set_mx_master_dpi(&self, dpi: u16) -> AppSnapshot {
+    pub fn set_mx_master_dpi(&self, dpi: u16) -> AccessoriesSnapshot {
         self.with_hid(|h| h.set_mx_master_dpi(dpi))
     }
 
@@ -50,25 +48,25 @@ impl AeronCore {
         wheel_mode: MxWheelMode,
         smart_shift_enabled: bool,
         threshold: u8,
-    ) -> AppSnapshot {
+    ) -> AccessoriesSnapshot {
         self.with_hid(|h| {
             h.set_mx_master_smart_shift(wheel_mode, smart_shift_enabled, threshold);
         })
     }
 
-    pub fn set_mx_master_options(&self, opts: MxMasterOptions) -> AppSnapshot {
+    pub fn set_mx_master_options(&self, opts: MxMasterOptions) -> AccessoriesSnapshot {
         self.with_hid(|h| h.set_mx_master_options(opts))
     }
 
-    pub fn set_logitech_g_dpi(&self, dpi: u16) -> AppSnapshot {
+    pub fn set_logitech_g_dpi(&self, dpi: u16) -> AccessoriesSnapshot {
         self.with_hid(|h| h.set_logitech_g_dpi(dpi))
     }
 
-    pub fn set_logitech_g_report_rate(&self, hz: u16) -> AppSnapshot {
+    pub fn set_logitech_g_report_rate(&self, hz: u16) -> AccessoriesSnapshot {
         self.with_hid(|h| h.set_logitech_g_report_rate(hz))
     }
 
-    pub fn set_logitech_g_triggers(&self, triggers: TriggerSettings) -> AppSnapshot {
+    pub fn set_logitech_g_triggers(&self, triggers: TriggerSettings) -> AccessoriesSnapshot {
         self.with_hid(|h| h.set_logitech_g_triggers(triggers))
     }
 
@@ -77,7 +75,7 @@ impl AeronCore {
         back_button: AccessoryButtonAction,
         forward_button: AccessoryButtonAction,
         saves_to_onboard_profile: bool,
-    ) -> AppSnapshot {
+    ) -> AccessoriesSnapshot {
         self.with_hid(|h| {
             h.set_logitech_g_options(back_button, forward_button, saves_to_onboard_profile);
         })
@@ -91,7 +89,7 @@ impl AeronCore {
         level: u8,
         duration_seconds: u16,
         effect: BacklightEffect,
-    ) -> AppSnapshot {
+    ) -> AccessoriesSnapshot {
         self.with_hid(|h| {
             h.set_mx_keyboard_backlight(
                 enabled,
@@ -104,7 +102,7 @@ impl AeronCore {
         })
     }
 
-    pub fn set_mx_keyboard_fn_inversion(&self, standard_fn: bool) -> AppSnapshot {
+    pub fn set_mx_keyboard_fn_inversion(&self, standard_fn: bool) -> AccessoriesSnapshot {
         self.with_hid(|h| h.set_mx_keyboard_fn_inversion(standard_fn))
     }
 
@@ -112,11 +110,11 @@ impl AeronCore {
         &self,
         position: u8,
         action: AccessoryButtonAction,
-    ) -> AppSnapshot {
+    ) -> AccessoriesSnapshot {
         self.with_hid(|h| h.set_mx_keyboard_key_action(position, action))
     }
 
-    pub fn set_g_keyboard_lighting(&self, brightness: u16, lighting: RgbLighting) -> AppSnapshot {
+    pub fn set_g_keyboard_lighting(&self, brightness: u16, lighting: RgbLighting) -> AccessoriesSnapshot {
         self.with_hid(|h| h.set_g_keyboard_lighting(brightness, lighting))
     }
 
@@ -128,7 +126,7 @@ impl AeronCore {
         lift_off_mm: u8,
         motion_sync: bool,
         angle_snapping: bool,
-    ) -> AppSnapshot {
+    ) -> AccessoriesSnapshot {
         self.with_hid(|h| {
             h.set_keychron_settings(
                 active_stage,
@@ -145,7 +143,7 @@ impl AeronCore {
         &self,
         back_button: AccessoryButtonAction,
         forward_button: AccessoryButtonAction,
-    ) -> AppSnapshot {
+    ) -> AccessoriesSnapshot {
         self.with_hid(|h| h.set_keychron_side_buttons(back_button, forward_button))
     }
 
@@ -153,7 +151,7 @@ impl AeronCore {
         &self,
         brightness: Option<u8>,
         lighting: Option<RazerLighting>,
-    ) -> AppSnapshot {
+    ) -> AccessoriesSnapshot {
         self.with_hid(|h| h.set_razer_dock_lighting(brightness, lighting))
     }
 }

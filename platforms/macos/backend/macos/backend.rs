@@ -2,112 +2,88 @@
 //! Game Mode come from their own files.
 
 use aeron_protocols::ddc;
-use aeron_protocols::dock_topology::DockLayout;
 use aeron_protocols::models::{
-    BuiltinDisplayState, ExternalDisplayInfo, GameModePolicy, GameModeState, InputSourceOption,
-    ThermalSnapshot, WattageSnapshot,
+    BuiltinDisplayState, ExternalDisplayInfo, GameModePolicy, GameModeState, ThermalSnapshot,
+    WattageSnapshot,
 };
-use tracing::info;
 
-use super::displays::{discover_macos_display_names, is_display_active, parse_cg_id};
+use super::ddc::RetainedCF;
+use super::displays::{discover_macos_display_names, is_display_active, monitor_identity, parse_cg_id};
 use super::ffi::*;
 use super::game_mode::{parse_game_mode_status, run_gamepolicyctl};
 use super::MacosBackend;
-use crate::display_policy::{self, BuiltinAction};
-use crate::{DdcReader, PlatformBackend};
+use crate::display_list::common_input_sources;
+use crate::{DdcReader, DisplayList, PlatformBackend};
 
 impl PlatformBackend for MacosBackend {
     fn platform_name(&self) -> &'static str {
         "macos"
     }
 
-    fn is_steamos(&self) -> bool {
-        false
-    }
-
-    fn refresh_displays(&mut self) -> Vec<ExternalDisplayInfo> {
+    fn refresh_displays(&mut self) {
         if let Some(builtin) = self.find_builtin_display_id() {
             self.builtin_display_id = Some(builtin);
         }
 
         self.rediscover_av_services();
-        self.ddc_queue.clear_cache();
+        self.ddc_queue.forget_sent();
+        self.displays.clear();
         let display_names = discover_macos_display_names();
-        let external_ids = self.external_display_ids();
 
-        let mut out = Vec::new();
-        for &id in &external_ids {
-            let identity = ddc::MonitorIdentity {
-                vendor: unsafe { CGDisplayVendorNumber(id) },
-                model: unsafe { CGDisplayModelNumber(id) },
-                serial: unsafe { CGDisplaySerialNumber(id) },
-            };
-
+        for id in self.external_display_ids() {
+            let identity = monitor_identity(id);
+            let monitor_key = identity.key();
             let name = display_names
                 .get(&(identity.vendor, identity.model))
                 .cloned()
                 .unwrap_or_else(|| format!("External Display ({:04X})", identity.model));
 
             let svc = self.av_service_for(id);
-            let has_hw = svc.is_some();
-            let brightness = svc
-                .and_then(|s| self.ddc_read(s, ddc::vcp::BRIGHTNESS))
-                .map(|v| {
-                    if v.max > 0 {
-                        (v.current as f32 / v.max as f32).clamp(0.0, 1.0)
-                    } else {
-                        0.75
-                    }
-                })
-                .unwrap_or(0.75);
-            let volume = svc
-                .and_then(|s| self.ddc_read(s, ddc::vcp::AUDIO_SPEAKER_VOLUME))
-                .map(|v| {
-                    if v.max > 0 {
-                        (v.current as f32 / v.max as f32).clamp(0.0, 1.0)
-                    } else {
-                        0.5
-                    }
-                })
-                .unwrap_or(0.5);
+            let brightness = self.read_level(svc, &monitor_key, ddc::vcp::BRIGHTNESS).unwrap_or(0.75);
+            let volume = self.read_level(svc, &monitor_key, ddc::vcp::AUDIO_SPEAKER_VOLUME).unwrap_or(0.5);
             let current_input = svc
                 .and_then(|s| self.ddc_read(s, ddc::vcp::INPUT_SOURCE))
                 .map(|v| v.current as u8);
 
-            let input_sources = vec![0x0F, 0x10, 0x11, 0x12, 0x1B]
-                .into_iter()
-                .map(|code| InputSourceOption {
-                    code,
-                    name: ddc::input_source_name(code),
-                })
-                .collect();
-
-            out.push(ExternalDisplayInfo {
+            self.displays.push(ExternalDisplayInfo {
                 id: format!("cg-{id}"),
-                settings_key: identity.key(),
+                settings_key: monitor_key,
                 name,
                 brightness,
                 volume,
                 is_muted: false,
-                input_sources,
+                input_sources: common_input_sources(),
                 current_input,
-                has_hardware_control: has_hw,
+                has_hardware_control: svc.is_some(),
                 is_builtin: false,
                 is_enabled: true,
             });
         }
+    }
 
-        if let Some(panel_id) = self.saved_panel_id.or(self.builtin_display_id) {
-            self.is_builtin_turned_off = !is_display_active(panel_id);
-        }
-        if !self.is_builtin_turned_off || self.real_external_ids.is_empty() {
-            self.real_external_ids = external_ids.clone();
-        }
-        self.last_seen_external_ids = external_ids.clone();
-        self.previous_external_count = external_ids.len();
+    fn displays(&self) -> &DisplayList {
+        &self.displays
+    }
 
-        self.cached_displays = out.clone();
-        out
+    fn displays_mut(&mut self) -> &mut DisplayList {
+        &mut self.displays
+    }
+
+    fn write_display_vcp(&mut self, display_id: &str, vcp: u8, value: u16) {
+        let Some(id) = parse_cg_id(display_id) else {
+            return;
+        };
+        if let Some(service) = self.av_service_for_write(id).and_then(RetainedCF::retain) {
+            self.ddc_queue.enqueue(id, service, vcp, value);
+        }
+    }
+
+    /// macOS can give a display ID to a different monitor later, so the range goes by the monitor.
+    fn monitor_key(&self, display_id: &str) -> String {
+        match parse_cg_id(display_id) {
+            Some(id) => monitor_identity(id).key(),
+            None => display_id.to_string(),
+        }
     }
 
     fn builtin_display_state(&self) -> BuiltinDisplayState {
@@ -117,17 +93,10 @@ impl PlatformBackend for MacosBackend {
             .or(self.builtin_display_id)
             .or_else(|| self.find_builtin_display_id());
         let present = panel.is_some();
-        let is_turned_off = if let Some(panel_id) = panel
-        {
-            !is_display_active(panel_id)
-        } else {
-            self.is_builtin_turned_off
-        };
-        let can_turn_off = present && !self.cached_displays.is_empty();
         BuiltinDisplayState {
             present,
-            is_turned_off,
-            can_turn_off,
+            is_turned_off: panel.is_some_and(|id| !is_display_active(id)),
+            can_turn_off: present && !self.displays.all().is_empty(),
         }
     }
 
@@ -137,120 +106,6 @@ impl PlatformBackend for MacosBackend {
         } else {
             self.turn_off_builtin_display()
         }
-    }
-
-    fn set_builtin_display_enabled(&mut self, enabled: bool) -> Result<(), String> {
-        let res = if enabled {
-            self.turn_on_builtin_display()
-        } else {
-            self.turn_off_builtin_display()
-        };
-        self.refresh_displays();
-        res
-    }
-
-    fn apply_auto_turn_off_preference(&mut self, auto_turn_off_builtin: bool) {
-        if auto_turn_off_builtin {
-            let has_externals = !self.external_display_ids().is_empty();
-            if has_externals && !self.builtin_display_state().is_turned_off {
-                let _ = self.turn_off_builtin_display();
-                self.refresh_displays();
-            }
-        } else if self.builtin_display_state().is_turned_off {
-            let _ = self.turn_on_builtin_display();
-            self.refresh_displays();
-        }
-    }
-
-    fn poll_display_topology(&mut self, auto_turn_off_builtin: bool) {
-        if self.builtin_display_id.is_none() {
-            self.builtin_display_id = self.find_builtin_display_id();
-        }
-        let externals = self.external_display_ids();
-        let changed = externals != self.last_seen_external_ids;
-        match display_policy::builtin_action(&self.screen_observation(&externals), auto_turn_off_builtin) {
-            BuiltinAction::TurnOn => {
-                info!("All external displays disconnected; restoring built-in display");
-                let _ = self.turn_on_builtin_display();
-                self.refresh_displays();
-            }
-            BuiltinAction::TurnOff => {
-                info!("External monitor connected; automatically turning off built-in display");
-                self.refresh_displays();
-                let _ = self.turn_off_builtin_display();
-                self.refresh_displays();
-            }
-            BuiltinAction::Keep if changed => {
-                self.refresh_displays();
-            }
-            BuiltinAction::Keep => {}
-        }
-    }
-
-    fn displays(&self) -> Vec<ExternalDisplayInfo> {
-        self.cached_displays.clone()
-    }
-
-    fn set_display_brightness(&mut self, display_id: &str, level: f32) -> Result<(), String> {
-        let clamped = level.clamp(0.0, 1.0);
-        if let Some(cg_id) = parse_cg_id(display_id) {
-            let is_builtin = unsafe { CGDisplayIsBuiltin(cg_id) } != 0;
-            if is_builtin {
-                if let Some(set_fn) = self.fns.ds_set_brightness {
-                    unsafe {
-                        let _ = set_fn(cg_id, clamped);
-                    }
-                }
-            } else if let Some(svc) = self.av_service_for_write(cg_id) {
-                let val = (clamped * 100.0).round() as u16;
-                self.ddc_queue.enqueue(cg_id, svc, ddc::vcp::BRIGHTNESS, val);
-            }
-        }
-        if let Some(d) = self.cached_displays.iter_mut().find(|d| d.id == display_id) {
-            d.brightness = clamped;
-        }
-        Ok(())
-    }
-
-    fn set_display_volume(&mut self, display_id: &str, level: f32) -> Result<(), String> {
-        let clamped = level.clamp(0.0, 1.0);
-        if let Some(cg_id) = parse_cg_id(display_id) {
-            if let Some(svc) = self.av_service_for_write(cg_id) {
-                let val = (clamped * 100.0).round() as u16;
-                self.ddc_queue
-                    .enqueue(cg_id, svc, ddc::vcp::AUDIO_SPEAKER_VOLUME, val);
-            }
-        }
-        if let Some(d) = self.cached_displays.iter_mut().find(|d| d.id == display_id) {
-            d.volume = clamped;
-        }
-        Ok(())
-    }
-
-    fn set_display_muted(&mut self, display_id: &str, muted: bool) -> Result<(), String> {
-        if let Some(cg_id) = parse_cg_id(display_id) {
-            if let Some(svc) = self.av_service_for_write(cg_id) {
-                self.ddc_queue
-                    .enqueue(cg_id, svc, ddc::vcp::AUDIO_MUTE, if muted { 1 } else { 2 });
-            }
-        }
-        if let Some(d) = self.cached_displays.iter_mut().find(|d| d.id == display_id) {
-            d.is_muted = muted;
-        }
-        Ok(())
-    }
-
-    fn set_display_input(&mut self, display_id: &str, input_code: u8) -> Result<(), String> {
-        if let Some(cg_id) = parse_cg_id(display_id) {
-            if let Some(svc) = self.av_service_for_write(cg_id) {
-                self.ddc_queue
-                    .enqueue(cg_id, svc, ddc::vcp::INPUT_SOURCE, input_code as u16);
-            }
-        }
-        if let Some(d) = self.cached_displays.iter_mut().find(|d| d.id == display_id) {
-            d.current_input = Some(input_code);
-        }
-        Ok(())
     }
 
     fn set_caffeine_active(&mut self, active: bool) -> Result<(), String> {
@@ -318,10 +173,6 @@ impl PlatformBackend for MacosBackend {
             }
             _ => Err("Unable to set Game Mode".into()),
         }
-    }
-
-    fn read_dock_layouts(&self) -> (DockLayout, DockLayout) {
-        super::docks::scan_macos_usb_docks()
     }
 
     fn ddc_reader(&mut self, display_id: &str) -> Option<Box<dyn DdcReader>> {
