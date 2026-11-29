@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MediaKeyController.shared.setEnabled(DisplayStateModel.shared.mediaKeysControlPointerDisplay)
         LastWindowQuitController.shared.setEnabled(DisplayStateModel.shared.quitAppOnLastWindowClosed)
         EngineHostActions.install()
+        AccessoryBatteryAlerts.shared.prepareAtLaunch()
         Task { await SharedCoreEngine.shared.startWatching() }
         // Wake is posted on the workspace center only. Accessories often lose their settings across sleep, so the
         // engine re-probes them here; `DisplayStateModel` observes wake separately to re-check the displays.
