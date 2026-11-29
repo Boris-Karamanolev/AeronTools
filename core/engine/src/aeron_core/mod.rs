@@ -23,7 +23,8 @@ use crate::accessories_cell::AccessoriesCell;
 use crate::battery_alerts;
 use crate::hid_devices::HidManager;
 use crate::keep_awake::KeepAwake;
-use crate::preferences::{self, PrefsSaveState};
+use crate::preferences;
+use crate::saver::DebouncedSaver;
 use crate::sync::lock;
 use crate::watcher::{self, WatchWake};
 use crate::PlatformBackend;
@@ -76,7 +77,9 @@ pub struct AeronCore {
     pub(crate) inner: Arc<Mutex<InnerState>>,
     pub(crate) hid: Arc<Mutex<HidManager>>,
     pub(crate) hid_snapshot: Arc<AccessoriesCell>,
-    pub(crate) prefs_saver: Arc<(Mutex<PrefsSaveState>, Condvar)>,
+    /// Writes the preferences file. It reads them from `inner`, so it's never called with `inner`
+    /// held.
+    pub(crate) prefs_saver: Arc<DebouncedSaver>,
     /// Wakes the hardware watcher so HID probes stay on the thread that created the IOHIDManager.
     pub(crate) watch: Arc<(Mutex<WatchWake>, Condvar)>,
     /// Which accessories were already warned about this discharge.
@@ -143,7 +146,10 @@ impl AeronCore {
         let hid = Arc::new(Mutex::new(hid_mgr));
         let hid_snapshot = Arc::new(AccessoriesCell::new(initial_hid_snapshot));
 
-        let prefs_saver = preferences::start_saver(preferences_file);
+        let prefs_saver = {
+            let inner = Arc::clone(&inner);
+            Arc::new(preferences::start_saver(preferences_file, move || lock(&inner).preferences.clone()))
+        };
         let watch = watcher::start(&inner, &hid, &hid_snapshot, live_hardware);
 
         Self {
@@ -159,15 +165,6 @@ impl AeronCore {
     /// Same watcher refresh as a manual rescan. Called when the Mac wakes.
     pub fn system_did_wake(&self) {
         self.request_hid_refresh(true);
-    }
-
-    fn schedule_preferences_save(&self, prefs: AppPreferences) {
-        let (saver, cvar) = &*self.prefs_saver;
-        if let Ok(mut guard) = saver.lock() {
-            guard.pending = Some(prefs);
-            guard.last_change = Instant::now();
-            cvar.notify_one();
-        }
     }
 
     pub fn snapshot(&self) -> AppSnapshot {
@@ -217,19 +214,18 @@ impl AeronCore {
         lock(&self.inner).preferences.clone()
     }
 
-    /// Replaces the preferences and saves them at once.
+    /// Replaces the preferences and saves them at once. A save still waiting from an earlier
+    /// change is settled by this one, so it can't write older preferences over these.
     pub fn update_preferences(&self, prefs: AppPreferences) {
-        self.apply_preferences(prefs.clone());
-        if let Ok(saver) = self.prefs_saver.0.lock() {
-            saver.save(&prefs);
-        }
+        self.apply_preferences(prefs);
+        self.prefs_saver.save_now();
     }
 
     /// Replaces the preferences. The file is written shortly after, so a slider dragged through
     /// many values writes once.
     pub fn set_preferences(&self, prefs: AppPreferences) {
-        self.apply_preferences(prefs.clone());
-        self.schedule_preferences_save(prefs);
+        self.apply_preferences(prefs);
+        self.prefs_saver.mark_dirty();
     }
 
     fn apply_preferences(&self, prefs: AppPreferences) {
@@ -246,15 +242,8 @@ impl AeronCore {
             cvar.notify_all();
         }
         self.hid_snapshot.bump();
-        // Flush any pending debounced preferences to disk immediately
-        let (saver, cvar) = &*self.prefs_saver;
-        if let Ok(mut guard) = saver.lock() {
-            if let Some(prefs) = guard.pending.take() {
-                guard.save(&prefs);
-            }
-            guard.shutdown = true;
-            cvar.notify_all();
-        }
+        // Preferences still waiting for the debounce are written now.
+        self.prefs_saver.shut_down();
         lock(&self.hid).shutdown();
         let mut guard = lock(&self.inner);
         guard.keep_awake = KeepAwake::default();

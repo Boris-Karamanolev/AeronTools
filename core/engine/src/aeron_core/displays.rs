@@ -27,7 +27,7 @@ impl AeronCore {
     }
 
     fn change_display(&self, display_id: &str, change: DisplayChange) {
-        let prefs_to_save = {
+        let remembered = {
             let mut guard = lock(&self.inner);
             let inner = &mut *guard;
             display_list::apply_change(inner.backend.as_mut(), display_id, change);
@@ -41,18 +41,20 @@ impl AeronCore {
                 (Some(key), DisplayChange::Brightness(level)) => {
                     inner.preferences.monitor_settings.entry(key).or_default().brightness =
                         Some(level.clamp(0.0, 1.0));
-                    Some(inner.preferences.clone())
+                    true
                 }
                 (Some(key), DisplayChange::Volume(level)) => {
                     inner.preferences.monitor_settings.entry(key).or_default().volume =
                         Some(level.clamp(0.0, 1.0));
-                    Some(inner.preferences.clone())
+                    true
                 }
-                _ => None,
+                _ => false,
             }
         };
-        if let Some(prefs) = prefs_to_save {
-            self.schedule_preferences_save(prefs);
+        // The saver reads the preferences when it writes, so two threads changing levels can't
+        // queue their copies out of order.
+        if remembered {
+            self.prefs_saver.mark_dirty();
         }
     }
 
