@@ -33,7 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LastWindowQuitController.shared.setEnabled(DisplayStateModel.shared.quitAppOnLastWindowClosed)
         EngineHostActions.install()
         Task { await SharedCoreEngine.shared.startWatching() }
-        // Wake is posted on the workspace center only. Accessories often lose their settings across sleep.
+        // Wake is posted on the workspace center only. Accessories often lose their settings across sleep, so the
+        // engine re-probes them here; `DisplayStateModel` observes wake separately to re-check the displays.
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
