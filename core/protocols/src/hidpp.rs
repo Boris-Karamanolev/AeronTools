@@ -349,12 +349,21 @@ pub struct ControlInfo {
 }
 
 impl ControlInfo {
+    /// Whether this control can be remapped to `target`: it's the same control, or this one is
+    /// remappable and its group mask has the bit of `target`'s group. Groups are 1 to 8, one per
+    /// bit of the mask. The group comes from the device, so any other value matches no bit
+    /// instead of overflowing the shift.
     pub fn can_remap_to(self, target: Self) -> bool {
         if target.cid == self.cid {
             return true;
         }
         let remappable = self.flags & 0x10 != 0;
-        remappable && target.group != 0 && self.group_mask & (1 << (target.group - 1)) != 0
+        let group_bit = target
+            .group
+            .checked_sub(1)
+            .and_then(|bit| 1u8.checked_shl(bit.into()))
+            .unwrap_or(0);
+        remappable && self.group_mask & group_bit != 0
     }
 }
 
@@ -673,6 +682,40 @@ pub fn parse_raw_xy_event(report: &[u8], expected_feature_index: u8) -> Option<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_control_remaps_only_into_a_group_its_mask_has() {
+        let control = |cid: u16, flags: u8, group: u8, group_mask: u8| ControlInfo { cid, flags, group, group_mask };
+        let remappable = control(0x00C3, 0x10, 1, 0b1000_0101);
+
+        // Groups 1, 3 and 8 are bits 0, 2 and 7 of the mask.
+        for (group, allowed) in [(1, true), (2, false), (3, true), (7, false), (8, true)] {
+            assert_eq!(remappable.can_remap_to(control(0x0050, 0, group, 0)), allowed, "group {group}");
+        }
+        // No group, and groups a mask has no bit for: a device can send any byte.
+        for group in [0, 9, 16, 64, 255] {
+            assert!(!remappable.can_remap_to(control(0x0050, 0, group, 0)), "group {group}");
+            assert!(!control(0x00C3, 0x10, 1, 0xFF).can_remap_to(control(0x0050, 0, group, 0)), "group {group}");
+        }
+        // A control always maps to itself, and one that isn't remappable to nothing else.
+        assert!(remappable.can_remap_to(control(0x00C3, 0, 200, 0)));
+        assert!(!control(0x00C3, 0x00, 1, 0xFF).can_remap_to(control(0x0050, 0, 1, 0)));
+    }
+
+    #[test]
+    fn control_info_from_a_device_with_an_out_of_range_group_does_not_panic() {
+        let mut reply = [0u8; LONG_REPORT_LENGTH];
+        reply[0] = LONG_REPORT_ID;
+        reply[1] = 1;
+        reply[2] = 0x08;
+        reply[3] = 0x10 | SOFTWARE_ID;
+        reply[5] = 0x50;
+        reply[10] = 0xFF;
+        let target = parse_control_info(&reply).unwrap();
+        assert_eq!(target.group, 0xFF);
+        let source = ControlInfo { cid: 0x00C3, flags: 0x10, group: 1, group_mask: 0xFF };
+        assert!(!source.can_remap_to(target));
+    }
 
     #[test]
     fn classifies_reports_against_the_request() {
