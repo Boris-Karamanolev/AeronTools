@@ -1,4 +1,5 @@
 import { DropdownItem, PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
+import { readKeychron, type KeychronSettings } from "../../../../../ui/src/compositeSettings";
 import type { KeychronM3MiniState } from "../../../../../ui/src/types";
 import { formatBatterySubtitle, formatRateHz } from "../format";
 import type { Patch } from "../useDaemonState";
@@ -6,11 +7,8 @@ import type { SectionProps } from "./SectionProps";
 
 const KEYCHRON_PATH = "/api/accessories/keychron";
 
-/** The settings sent as they are; DPI is sent for the active stage. */
-type KeychronSettings = Pick<
-  KeychronM3MiniState,
-  "activeStage" | "reportRateHz" | "liftOffMm" | "motionSync" | "angleSnapping"
->;
+/** The settings the state names as the write does, so one change serves as both. */
+type SensorSettings = Pick<KeychronSettings, "reportRateHz" | "liftOffMm" | "motionSync" | "angleSnapping">;
 
 const patchMouse =
   (changes: Partial<KeychronM3MiniState>): Patch =>
@@ -23,24 +21,22 @@ const patchMouse =
   });
 
 /** Keychron M3 Mini 4K: DPI stage, report rate and sensor. */
-export function KeychronSection({ state, sendImmediate, sendThrottled }: SectionProps) {
+export function KeychronSection({ state, compose, sendImmediate, sendThrottled }: SectionProps) {
   const mouse = state.accessories.keychronM3Mini;
   const keychronActiveDpi = mouse.stageDpis[mouse.activeStage] ?? 1600;
 
-  // The mouse takes all of its settings in one write, so every change sends the full set.
-  const settings = (patch: Partial<KeychronSettings>, dpi?: number) => {
-    const next = { ...mouse, ...patch };
-    return {
-      activeStage: next.activeStage,
-      dpi: dpi ?? mouse.stageDpis[next.activeStage] ?? 1600,
-      reportRateHz: next.reportRateHz,
-      liftOffMm: next.liftOffMm,
-      motionSync: next.motionSync,
-      angleSnapping: next.angleSnapping,
-    };
-  };
-  const update = (patch: Partial<KeychronSettings>) =>
+  // The mouse takes all of its settings in one write, so every change sends the full set, merged
+  // with the changes still on their way.
+  const settings = (patch: Partial<KeychronSettings>) => compose(KEYCHRON_PATH, readKeychron, patch);
+  const update = (patch: Partial<SensorSettings>) =>
     sendImmediate(KEYCHRON_PATH, settings(patch), patchMouse(patch));
+  // DPI is sent for the active stage, so a new stage goes with its own DPI.
+  const selectStage = (activeStage: number) =>
+    sendImmediate(
+      KEYCHRON_PATH,
+      settings({ activeStage, dpi: mouse.stageDpis[activeStage] ?? 1600 }),
+      patchMouse({ activeStage })
+    );
 
   return (
     <PanelSection title={mouse.name}>
@@ -56,7 +52,7 @@ export function KeychronSection({ state, sendImmediate, sendThrottled }: Section
             label: `Stage ${idx + 1} (${dpi} DPI)`,
           }))}
           selectedOption={mouse.activeStage}
-          onChange={(opt) => update({ activeStage: opt.data })}
+          onChange={(opt) => selectStage(opt.data)}
         />
       </PanelSectionRow>
       <PanelSectionRow>
@@ -71,7 +67,7 @@ export function KeychronSection({ state, sendImmediate, sendThrottled }: Section
             sendThrottled(
               "keychron-dpi",
               KEYCHRON_PATH,
-              settings({}, dpi),
+              settings({ dpi }),
               (prev) => {
                 const nextDpis = [...prev.accessories.keychronM3Mini.stageDpis];
                 nextDpis[prev.accessories.keychronM3Mini.activeStage] = dpi;

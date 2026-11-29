@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Coffee } from "lucide-react";
 import { aeronApi, isTauriRuntime } from "./api";
-import { AccessoriesSection, type AccessoryKey } from "./components/AccessoriesSection";
+import { AccessoriesSection, isAccessoryKey, type AccessoryKey } from "./components/AccessoriesSection";
 import { DisplayCard } from "./components/DisplayCard";
 import { HeaderBar } from "./components/HeaderBar";
 import { SettingsView, type SettingsTab } from "./components/SettingsView";
-import { RunProvider, useSnapshotStore } from "./snapshotStore";
+import { StatusBanner } from "./components/StatusBanner";
+import { StoreProvider, useSnapshotStore } from "./snapshotStore";
 import { ThermalsCard } from "./components/ThermalsCard";
 import { WattageCard } from "./components/WattageCard";
 
@@ -24,14 +25,21 @@ function formatCountdown(endsAtMs: number, nowMs: number): string {
 export default function App() {
   const store = useSnapshotStore();
   return (
-    <RunProvider value={store.run}>
+    <StoreProvider value={store.actions}>
       <Shell {...store} />
-    </RunProvider>
+    </StoreProvider>
   );
 }
 
 /** The popover, or the settings window when the URL asks for it. */
-function Shell({ snapshot, error, reload, run }: ReturnType<typeof useSnapshotStore>) {
+function Shell({
+  snapshot,
+  error,
+  notice,
+  dismissNotice,
+  reload,
+  run,
+}: ReturnType<typeof useSnapshotStore>) {
   const isSettingsWindow =
     typeof window !== "undefined" &&
     new URLSearchParams(window.location.search).get("window") === "settings";
@@ -56,19 +64,24 @@ function Shell({ snapshot, error, reload, run }: ReturnType<typeof useSnapshotSt
   useEffect(() => {
     if (!isSettingsWindow || !isTauriRuntime()) return;
     let unlisten: (() => void) | null = null;
+    let cancelled = false;
     void listen<{ tab?: string; accessory?: string | null }>("navigate-settings", (ev) => {
       const t = ev.payload.tab;
       if (t === "general" || t === "displays" || t === "accessories" || t === "about") {
         setSettingsTab(t);
       }
-      if (ev.payload.accessory) {
-        setSelectedAccessory(ev.payload.accessory as AccessoryKey);
+      // The payload comes from outside the app's types, so an unknown key is ignored.
+      if (isAccessoryKey(ev.payload.accessory)) {
+        setSelectedAccessory(ev.payload.accessory);
       }
       void reload();
     }).then((fn) => {
-      unlisten = fn;
+      // Guard: the effect may have been cleaned up before the listener was registered.
+      if (cancelled) fn();
+      else unlisten = fn;
     });
     return () => {
+      cancelled = true;
       unlisten?.();
     };
   }, [isSettingsWindow, reload]);
@@ -126,6 +139,7 @@ function Shell({ snapshot, error, reload, run }: ReturnType<typeof useSnapshotSt
         snapshot={snapshot}
         initialTab={settingsTab}
         initialAccessory={selectedAccessory}
+        banner={notice && <StatusBanner notice={notice} onDismiss={dismissNotice} />}
       />
     );
   }
@@ -139,6 +153,8 @@ function Shell({ snapshot, error, reload, run }: ReturnType<typeof useSnapshotSt
       ref={popoverRootRef}
       className="aeron-popover-surface w-[340px] space-y-[13px] p-[18px]"
     >
+      <StatusBanner notice={notice} onDismiss={dismissNotice} />
+
       {/* Header Bar */}
       <HeaderBar
         caffeine={snapshot.caffeine}

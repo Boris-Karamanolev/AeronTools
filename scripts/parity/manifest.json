@@ -348,7 +348,7 @@
   "MxMasterState.smart_shift_threshold": {
     "mac": "shown",
     "desktop": "shown",
-    "deck": "shown"
+    "deck": "internal"
   },
   "MxMasterState.standard_vertical_scroll": {
     "mac": "shown",
@@ -473,7 +473,7 @@
   "MxKeyboardState.battery_saving": {
     "mac": "shown",
     "desktop": "shown",
-    "deck": "shown"
+    "deck": "internal"
   },
   "MxKeyboardState.backlight_level": {
     "mac": "shown",
@@ -483,7 +483,7 @@
   "MxKeyboardState.backlight_effect": {
     "mac": "shown",
     "desktop": "shown",
-    "deck": "shown"
+    "deck": "internal"
   },
   "MxKeyboardState.supported_effects": {
     "mac": "shown",

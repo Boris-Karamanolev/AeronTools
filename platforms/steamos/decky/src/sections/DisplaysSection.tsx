@@ -1,4 +1,5 @@
 import { DropdownItem, PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
+import { displayPath } from "../routes";
 import type { SectionProps } from "./SectionProps";
 
 /** External displays: brightness, volume, mute and input over DDC/CI. */
@@ -28,7 +29,7 @@ export function DisplaysSection({ state, sendImmediate, sendThrottled }: Section
                 onChange={(val) =>
                   sendThrottled(
                     `disp-br-${d.id}`,
-                    `/api/displays/${encodeURIComponent(d.id)}/brightness`,
+                    displayPath(d.id, "brightness"),
                     { level: val / 100 },
                     (prev) => ({
                       ...prev,
@@ -52,7 +53,7 @@ export function DisplaysSection({ state, sendImmediate, sendThrottled }: Section
                 onChange={(val) =>
                   sendThrottled(
                     `disp-vol-${d.id}`,
-                    `/api/displays/${encodeURIComponent(d.id)}/volume`,
+                    displayPath(d.id, "volume"),
                     { level: val / 100 },
                     (prev) => ({
                       ...prev,
@@ -70,7 +71,7 @@ export function DisplaysSection({ state, sendImmediate, sendThrottled }: Section
                 checked={d.isMuted}
                 onChange={(muted) =>
                   sendImmediate(
-                    `/api/displays/${encodeURIComponent(d.id)}/mute`,
+                    displayPath(d.id, "mute"),
                     { muted },
                     (prev) => ({
                       ...prev,
@@ -93,7 +94,7 @@ export function DisplaysSection({ state, sendImmediate, sendThrottled }: Section
                   selectedOption={d.currentInput ?? d.inputSources[0].code}
                   onChange={(opt) =>
                     sendImmediate(
-                      `/api/displays/${encodeURIComponent(d.id)}/input`,
+                      displayPath(d.id, "input"),
                       { code: opt.data },
                       (prev) => ({
                         ...prev,

@@ -1,5 +1,6 @@
 import { aeronApi } from "../../../api";
-import { useRun } from "../../../snapshotStore";
+import { SMART_SHIFT_KEY, readSmartShift, type SmartShift } from "../../../compositeSettings";
+import { useRun, useWrite } from "../../../snapshotStore";
 import type { MxWheelMode } from "../../../types";
 import { DPIControlRow, LabeledRow, LevelSliderRow, MacSegmented, MacToggle, SettingsSection } from "../../SettingsPrimitives";
 import { MX_MASTER_DPI_PRESETS } from "../format";
@@ -8,8 +9,10 @@ import type { SettingsPageProps } from "../pageProps";
 /** MX Master: DPI and SmartShift. */
 export function MxMasterPage({ acc }: SettingsPageProps) {
   const run = useRun();
-  const setSmartShift = (mode: MxWheelMode, enabled: boolean, threshold: number) =>
-    run(aeronApi.setMxMasterSmartShift(mode, enabled, threshold));
+  const write = useWrite();
+  // The wheel mode, SmartShift and its sensitivity go to the mouse in one write.
+  const setSmartShift = (patch: Partial<SmartShift>) =>
+    write(SMART_SHIFT_KEY, readSmartShift, patch, aeronApi.setMxMasterSmartShift);
 
   return (
     <>
@@ -31,25 +34,13 @@ export function MxMasterPage({ acc }: SettingsPageProps) {
               { value: "ratchet", label: "Ratchet" },
               { value: "freeSpin", label: "Free-Spin" },
             ]}
-            onChange={(mode) =>
-              setSmartShift(
-                mode,
-                acc.mxMaster.smartShiftEnabled,
-                acc.mxMaster.smartShiftThreshold
-              )
-            }
+            onChange={(wheelMode) => void setSmartShift({ wheelMode })}
           />
         </LabeledRow>
         <LabeledRow title="SmartShift">
           <MacToggle
             checked={acc.mxMaster.smartShiftEnabled}
-            onChange={(enabled) =>
-              setSmartShift(
-                acc.mxMaster.wheelMode,
-                enabled,
-                acc.mxMaster.smartShiftThreshold
-              )
-            }
+            onChange={(smartShiftEnabled) => void setSmartShift({ smartShiftEnabled })}
           />
         </LabeledRow>
         {acc.mxMaster.smartShiftEnabled && acc.mxMaster.wheelMode === "ratchet" && (
@@ -59,13 +50,7 @@ export function MxMasterPage({ acc }: SettingsPageProps) {
             min={1}
             max={50}
             step={1}
-            onChange={(v) =>
-              setSmartShift(
-                acc.mxMaster.wheelMode,
-                acc.mxMaster.smartShiftEnabled,
-                Math.round(v)
-              )
-            }
+            onChange={(v) => setSmartShift({ threshold: Math.round(v) })}
           />
         )}
       </SettingsSection>

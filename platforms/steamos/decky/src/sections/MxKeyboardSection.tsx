@@ -1,9 +1,14 @@
 import { PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
+import { readMxBacklight } from "../../../../../ui/src/compositeSettings";
 import { formatBatterySubtitle } from "../format";
 import type { SectionProps } from "./SectionProps";
 
+// The keyboard takes its backlight settings in one write, so every change sends the full set,
+// merged with the changes still on their way.
+const BACKLIGHT_PATH = "/api/accessories/mx-keyboard/backlight";
+
 /** MX keyboard: backlight and function keys. */
-export function MxKeyboardSection({ state, sendImmediate, sendThrottled }: SectionProps) {
+export function MxKeyboardSection({ state, compose, sendImmediate, sendThrottled }: SectionProps) {
   const acc = state.accessories;
 
   return (
@@ -24,15 +29,8 @@ export function MxKeyboardSection({ state, sendImmediate, sendThrottled }: Secti
               checked={acc.mxKeyboard.backlightEnabled}
               onChange={(enabled) =>
                 sendImmediate(
-                  "/api/accessories/mx-keyboard/backlight",
-                  {
-                    enabled,
-                    autoBrightness: acc.mxKeyboard.automaticBrightness,
-                    batterySaving: acc.mxKeyboard.batterySaving,
-                    level: acc.mxKeyboard.backlightLevel,
-                    durationSeconds: acc.mxKeyboard.durationSeconds,
-                    effect: acc.mxKeyboard.backlightEffect,
-                  },
+                  BACKLIGHT_PATH,
+                  compose(BACKLIGHT_PATH, readMxBacklight, { enabled }),
                   (prev) => ({
                     ...prev,
                     accessories: {
@@ -55,15 +53,12 @@ export function MxKeyboardSection({ state, sendImmediate, sendThrottled }: Secti
               onChange={(level) =>
                 sendThrottled(
                   "mx-kb-level",
-                  "/api/accessories/mx-keyboard/backlight",
-                  {
+                  BACKLIGHT_PATH,
+                  compose(BACKLIGHT_PATH, readMxBacklight, {
                     enabled: level > 0,
                     autoBrightness: false,
-                    batterySaving: acc.mxKeyboard.batterySaving,
                     level,
-                    durationSeconds: acc.mxKeyboard.durationSeconds,
-                    effect: acc.mxKeyboard.backlightEffect,
-                  },
+                  }),
                   (prev) => ({
                     ...prev,
                     accessories: {

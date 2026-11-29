@@ -55,7 +55,7 @@ export function makeSnapshot(overrides: Partial<AppSnapshot> = {}): AppSnapshot 
         id: "builtin",
         settingsKey: "builtin",
         name: "Built-in Display",
-        brightness: 70,
+        brightness: 0.7,
         volume: 0,
         isMuted: false,
         inputSources: [],
@@ -68,8 +68,8 @@ export function makeSnapshot(overrides: Partial<AppSnapshot> = {}): AppSnapshot 
         id: "dell-u2723qe",
         settingsKey: "DEL-41a3-12345",
         name: "DELL U2723QE",
-        brightness: 55,
-        volume: 30,
+        brightness: 0.55,
+        volume: 0.3,
         isMuted: false,
         inputSources: [
           { code: 15, name: "DisplayPort 1" },
@@ -85,7 +85,7 @@ export function makeSnapshot(overrides: Partial<AppSnapshot> = {}): AppSnapshot 
         id: "lg-27gp850",
         settingsKey: "GSM-5b7f-67890",
         name: "LG 27GP850",
-        brightness: 80,
+        brightness: 0.8,
         volume: 0,
         isMuted: true,
         inputSources: [

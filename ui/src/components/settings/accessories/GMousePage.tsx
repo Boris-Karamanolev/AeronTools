@@ -1,20 +1,20 @@
 import { aeronApi } from "../../../api";
-import { useRun } from "../../../snapshotStore";
+import { G_TRIGGERS_KEY, readGTriggers } from "../../../compositeSettings";
+import { useRun, useWrite } from "../../../snapshotStore";
 import type { TriggerSettings } from "../../../types";
 import { DPIControlRow, LabeledRow, LevelSliderRow, MacSelect, SettingsSection } from "../../SettingsPrimitives";
 import { GAMING_MOUSE_DPI_PRESETS, formatRateHz } from "../format";
 import type { SettingsPageProps } from "../pageProps";
 
 /** Logitech G mouse: DPI, report rate and triggers. */
-export function GMousePage({ acc }: SettingsPageProps) {
+export function GMousePage({ snapshot, acc }: SettingsPageProps) {
   const run = useRun();
-  const gTriggers: TriggerSettings = acc.logitechGMouse.triggers ?? {
-    actuation: 5,
-    rapidTrigger: 0,
-    haptics: 2,
-  };
+  const write = useWrite();
+  const gTriggers = readGTriggers(snapshot);
 
-  const setTriggers = (triggers: TriggerSettings) => run(aeronApi.setLogitechGTriggers(triggers));
+  // The three trigger settings go to the mouse in one write.
+  const setTriggers = (patch: Partial<TriggerSettings>) =>
+    write(G_TRIGGERS_KEY, readGTriggers, patch, aeronApi.setLogitechGTriggers);
 
   return (
     <>
@@ -51,9 +51,7 @@ export function GMousePage({ acc }: SettingsPageProps) {
           min={1}
           max={10}
           step={1}
-          onChange={(v) =>
-            setTriggers({ ...gTriggers, actuation: Math.round(v) })
-          }
+          onChange={(v) => setTriggers({ actuation: Math.round(v) })}
         />
         <LevelSliderRow
           title="Rapid Trigger"
@@ -62,9 +60,7 @@ export function GMousePage({ acc }: SettingsPageProps) {
           max={5}
           step={1}
           lowestLabel="Off"
-          onChange={(v) =>
-            setTriggers({ ...gTriggers, rapidTrigger: Math.round(v) })
-          }
+          onChange={(v) => setTriggers({ rapidTrigger: Math.round(v) })}
         />
         <LevelSliderRow
           title="Haptic Feedback"
@@ -73,9 +69,7 @@ export function GMousePage({ acc }: SettingsPageProps) {
           max={5}
           step={1}
           lowestLabel="Off"
-          onChange={(v) =>
-            setTriggers({ ...gTriggers, haptics: Math.round(v) })
-          }
+          onChange={(v) => setTriggers({ haptics: Math.round(v) })}
         />
       </SettingsSection>
 

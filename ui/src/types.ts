@@ -383,3 +383,47 @@ export const NO_CAPABILITIES: PlatformCapabilities = {
   supportsBatteryAlerts: false,
   supportsGameMode: false,
 };
+
+/**
+ * A change for the engine, as the `Action` enum in core/daemon/src/action.rs decodes it: the
+ * variant's name in `type`, and its fields next to it. scripts/parity/check-types.mjs fails CI
+ * when the two drift. A `?` field is one the engine fills in when it is left out.
+ */
+export type Action =
+  | { type: "refresh" }
+  | { type: "setDisplayBrightness"; displayId: string; level: number }
+  | { type: "setDisplayVolume"; displayId: string; level: number }
+  | { type: "setDisplayMuted"; displayId: string; muted: boolean }
+  | { type: "setDisplayInput"; displayId: string; code: number }
+  | { type: "setCaffeine"; active: boolean; durationSeconds: number | null }
+  | { type: "toggleCaffeine" }
+  | ({ type: "updatePreferences" } & AppPreferences)
+  | { type: "setMxMasterDpi"; dpi: number }
+  | { type: "setMxMasterSmartShift"; wheelMode: MxWheelMode; smartShiftEnabled: boolean; threshold: number }
+  | { type: "setLogitechGDpi"; dpi: number }
+  | { type: "setLogitechGReportRate"; hz: number }
+  | ({ type: "setLogitechGTriggers" } & TriggerSettings)
+  | {
+      type: "setMxKeyboardBacklight";
+      enabled: boolean;
+      autoBrightness: boolean;
+      batterySaving?: boolean;
+      level: number;
+      durationSeconds?: number;
+      effect: BacklightEffect;
+    }
+  | { type: "setMxKeyboardFnInversion"; standardFn: boolean }
+  | { type: "setGKeyboardLighting"; brightness: number; lighting: RgbLighting }
+  | {
+      type: "setKeychronSettings";
+      activeStage: number;
+      dpi: number;
+      reportRateHz: number;
+      liftOffMm: number;
+      motionSync: boolean;
+      angleSnapping: boolean;
+    }
+  | { type: "setRazerDockLighting"; brightness: number | null; lighting: RazerLighting | null };
+
+/** The fields of the action named `K`, without its `type`. */
+export type ActionFields<K extends Action["type"]> = Omit<Extract<Action, { type: K }>, "type">;

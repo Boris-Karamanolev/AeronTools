@@ -1,6 +1,6 @@
 // Stands in for aeron-daemon behind `fetch`, so tests drive the real api.ts and snapshot store.
 import { vi } from "vitest";
-import type { AppSnapshot } from "../src/types";
+import type { Action, AppSnapshot } from "../src/types";
 
 export type SentAction = { type: string } & Record<string, unknown>;
 
@@ -14,23 +14,56 @@ export interface HeldRequest {
 }
 
 /** What the engine does with the actions the tests send; any other leaves the state alone. */
-function reduce(state: AppSnapshot, action: SentAction): AppSnapshot {
-  const { type, ...fields } = action;
-  const display = (patch: Partial<AppSnapshot["displays"][number]>) => ({
+function reduce(state: AppSnapshot, sent: SentAction): AppSnapshot {
+  // The app can only send what `Action` allows, so the body is read back as one.
+  const action = sent as Action;
+  const display = (displayId: string, patch: Partial<AppSnapshot["displays"][number]>) => ({
     ...state,
-    displays: state.displays.map((d) => (d.id === fields.displayId ? { ...d, ...patch } : d)),
+    displays: state.displays.map((d) => (d.id === displayId ? { ...d, ...patch } : d)),
   });
-  switch (type) {
-    case "updatePreferences":
-      return { ...state, preferences: fields as unknown as AppSnapshot["preferences"] };
+  const accessory = <K extends keyof AppSnapshot["accessories"]>(
+    key: K,
+    patch: Partial<AppSnapshot["accessories"][K]>
+  ) => ({
+    ...state,
+    accessories: { ...state.accessories, [key]: { ...state.accessories[key], ...patch } },
+  });
+  switch (action.type) {
+    case "updatePreferences": {
+      const { type: _type, ...preferences } = action;
+      return { ...state, preferences };
+    }
     case "setCaffeine":
-      return { ...state, caffeine: { ...state.caffeine, isActive: fields.active as boolean } };
+      return { ...state, caffeine: { ...state.caffeine, isActive: action.active } };
     case "setDisplayBrightness":
-      return display({ brightness: fields.level as number });
+      return display(action.displayId, { brightness: action.level });
     case "setDisplayVolume":
-      return display({ volume: fields.level as number });
+      return display(action.displayId, { volume: action.level });
     case "setDisplayMuted":
-      return display({ isMuted: fields.muted as boolean });
+      return display(action.displayId, { isMuted: action.muted });
+    case "setKeychronSettings":
+      return accessory("keychronM3Mini", {
+        activeStage: action.activeStage,
+        reportRateHz: action.reportRateHz,
+        liftOffMm: action.liftOffMm,
+        motionSync: action.motionSync,
+        angleSnapping: action.angleSnapping,
+      });
+    case "setMxKeyboardBacklight":
+      return accessory("mxKeyboard", {
+        backlightEnabled: action.enabled,
+        automaticBrightness: action.autoBrightness,
+        batterySaving: action.batterySaving,
+        backlightLevel: action.level,
+        durationSeconds: action.durationSeconds,
+        backlightEffect: action.effect,
+      });
+    case "setMxMasterSmartShift":
+      return accessory("mxMaster", {
+        wheelMode: action.wheelMode,
+        smartShiftEnabled: action.smartShiftEnabled,
+        smartShiftThreshold: action.threshold,
+      });
     default:
       return state;
   }

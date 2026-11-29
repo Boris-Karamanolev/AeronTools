@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { version } from "../package.json";
 import type { AccessoryKey } from "../src/components/AccessoriesSection";
 import { SettingsView, type SettingsTab } from "../src/components/SettingsView";
-import { RunProvider, useSnapshotStore } from "../src/snapshotStore";
+import { StatusBanner } from "../src/components/StatusBanner";
+import { StoreProvider, useSnapshotStore } from "../src/snapshotStore";
 import type { AppSnapshot, MxKeyboardState, PlatformCapabilities } from "../src/types";
 import { installFakeBackend } from "./fakeBackend";
 import { ALL_CAPABILITIES, makeSnapshot } from "./fixtures";
@@ -24,9 +25,14 @@ function Settings({ tab, accessory }: { tab: SettingsTab; accessory: AccessoryKe
   const store = useSnapshotStore();
   if (!store.snapshot) return null;
   return (
-    <RunProvider value={store.run}>
-      <SettingsView snapshot={store.snapshot} initialTab={tab} initialAccessory={accessory} />
-    </RunProvider>
+    <StoreProvider value={store.actions}>
+      <SettingsView
+        snapshot={store.snapshot}
+        initialTab={tab}
+        initialAccessory={accessory}
+        banner={store.notice && <StatusBanner notice={store.notice} onDismiss={store.dismissNotice} />}
+      />
+    </StoreProvider>
   );
 }
 
@@ -369,6 +375,157 @@ describe("SettingsView", () => {
       fireEvent.click(switchFor("Keep awake"));
       await waitFor(() => expect(switchFor("Keep awake")).toHaveAttribute("aria-checked", "true"));
       expect(logged).toHaveBeenCalledTimes(1);
+    });
+
+    it("says so in a banner, which goes when dismissed", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { backend } = await renderSettings();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      backend.failNext = "systemd-inhibit is not running";
+
+      fireEvent.click(switchFor("Keep awake"));
+      const banner = await screen.findByRole("alert");
+      expect(banner).toHaveTextContent("That change didn't go through.");
+      expect(banner).toHaveTextContent("systemd-inhibit is not running");
+
+      fireEvent.click(within(banner).getByRole("button", { name: "Dismiss" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("clears the banner once a later change goes through", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { backend } = await renderSettings();
+      backend.failNext = "refused";
+      fireEvent.click(switchFor("Keep awake"));
+      await screen.findByRole("alert");
+
+      fireEvent.click(switchFor("Keep awake"));
+      await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    });
+  });
+
+  // Each of these settings reaches the device as one write of all its fields. The second change is
+  // made before the first is answered, while the window still shows the state from before both.
+  describe("two quick changes to one setting", () => {
+    /** Answers the held writes one at a time, as the backend would. */
+    async function answerAll(backend: Awaited<ReturnType<typeof renderSettings>>["backend"], writes: number) {
+      for (let answered = 0; answered < writes; answered++) {
+        await waitFor(() => expect(backend.held.length).toBeGreaterThan(answered));
+        backend.held[answered].reply();
+      }
+      await waitFor(() => expect(backend.actions).toHaveLength(writes));
+    }
+
+    it("keeps both preferences", async () => {
+      const { backend, snapshot } = await renderSettings({ tab: "general" });
+      backend.hold = true;
+
+      fireEvent.click(switchFor("Accessories cards"));
+      fireEvent.click(switchFor("Thermals card"));
+      await answerAll(backend, 2);
+
+      expect(backend.actions[1]).toEqual({
+        type: "updatePreferences",
+        ...snapshot.preferences,
+        showAccessoriesCard: false,
+        showThermals: false,
+      });
+      expect(backend.state.preferences).toMatchObject({ showAccessoriesCard: false, showThermals: false });
+      await waitFor(() => expect(switchFor("Accessories cards")).toHaveAttribute("aria-checked", "false"));
+      expect(switchFor("Thermals card")).toHaveAttribute("aria-checked", "false");
+    });
+
+    it("keeps all three preferences when the middle write never goes out", async () => {
+      const { backend } = await renderSettings({ tab: "general" });
+      backend.hold = true;
+
+      // The second waits behind the first and is replaced by the third.
+      fireEvent.click(switchFor("Accessories cards"));
+      fireEvent.click(switchFor("Thermals card"));
+      fireEvent.click(switchFor("Power & Battery card"));
+      await answerAll(backend, 2);
+
+      expect(backend.state.preferences).toMatchObject({
+        showAccessoriesCard: false,
+        showThermals: false,
+        showWattageMeter: false,
+      });
+    });
+
+    it("keeps the second preference when the first write is refused", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { backend } = await renderSettings({ tab: "general" });
+      backend.hold = true;
+
+      fireEvent.click(switchFor("Accessories cards"));
+      fireEvent.click(switchFor("Thermals card"));
+      await waitFor(() => expect(backend.held).toHaveLength(1));
+      backend.held[0].fail("disk full");
+      await waitFor(() => expect(backend.held).toHaveLength(2));
+      backend.held[1].reply();
+
+      await waitFor(() => expect(switchFor("Thermals card")).toHaveAttribute("aria-checked", "false"));
+      // A change made after the failure no longer carries the refused one.
+      backend.hold = false;
+      fireEvent.click(switchFor("Power & Battery card"));
+      await waitFor(() => expect(backend.actions).toHaveLength(3));
+      expect(backend.actions[2]).toMatchObject({ showThermals: false, showWattageMeter: false });
+    });
+
+    it("keeps both Keychron sensor settings", async () => {
+      const { backend } = await renderSettings({ tab: "accessories", accessory: "keychronM3Mini" });
+      backend.hold = true;
+
+      fireEvent.click(switchFor("Motion sync"));
+      fireEvent.click(switchFor("Angle snapping"));
+      await answerAll(backend, 2);
+
+      expect(backend.actions[1]).toEqual({
+        type: "setKeychronSettings",
+        activeStage: 1,
+        dpi: 1600,
+        reportRateHz: 1000,
+        liftOffMm: 1,
+        motionSync: false,
+        angleSnapping: true,
+      });
+      expect(backend.state.accessories.keychronM3Mini).toMatchObject({ motionSync: false, angleSnapping: true });
+    });
+
+    it("keeps both MX keyboard backlight settings", async () => {
+      const { backend } = await renderSettings({ tab: "accessories", accessory: "mxKeyboard" });
+      backend.hold = true;
+
+      fireEvent.click(switchFor("Automatic brightness"));
+      fireEvent.click(switchFor("Battery saving"));
+      await answerAll(backend, 2);
+
+      expect(backend.actions[1]).toMatchObject({
+        type: "setMxKeyboardBacklight",
+        enabled: true,
+        autoBrightness: true,
+        batterySaving: false,
+      });
+      expect(backend.state.accessories.mxKeyboard).toMatchObject({
+        automaticBrightness: true,
+        batterySaving: false,
+      });
+    });
+
+    it("keeps both MX Master wheel settings", async () => {
+      const { backend } = await renderSettings({ tab: "accessories", accessory: "mxMaster" });
+      backend.hold = true;
+
+      fireEvent.click(switchFor("SmartShift"));
+      fireEvent.click(screen.getByRole("button", { name: "Free-Spin" }));
+      await answerAll(backend, 2);
+
+      expect(backend.actions[1]).toEqual({
+        type: "setMxMasterSmartShift",
+        wheelMode: "freeSpin",
+        smartShiftEnabled: false,
+        threshold: 12,
+      });
     });
   });
 });
