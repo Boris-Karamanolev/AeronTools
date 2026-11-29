@@ -1,115 +1,33 @@
-import { Cable, HardDrive, Keyboard, Mouse, RefreshCw } from "lucide-react";
-import type { AccessoryKey } from "../AccessoriesSection";
+import { RefreshCw } from "lucide-react";
 import { formatConnectionLabel } from "../AccessoriesSection";
 import { LabeledRow, MacStepper, MacToggle, SettingsSection, StatusDot } from "../SettingsPrimitives";
-import { MxMasterPage } from "./accessories/MxMasterPage";
-import { GMousePage } from "./accessories/GMousePage";
-import { MxKeyboardPage } from "./accessories/MxKeyboardPage";
-import { GKeyboardPage } from "./accessories/GKeyboardPage";
-import { KeychronPage } from "./accessories/KeychronPage";
-import { RazerDockPage } from "./accessories/RazerDockPage";
-import { SatechiHubPage } from "./accessories/SatechiHubPage";
+import { ACCESSORIES } from "./accessoryCatalog";
 import type { SettingsPageProps } from "./pageProps";
 
 /** The accessory picker, the selected accessory's status and settings, and battery alerts. */
 export function AccessoriesTab(page: SettingsPageProps) {
   const { prefs, caps, acc, setPref, onRefresh, selectedAcc, setSelectedAcc, setUserPickedAcc } = page;
-  const accessoryCatalog: Array<{
-    key: AccessoryKey;
-    shortName: string;
-    fullName: string;
-    connected: boolean;
-    connection: string | null;
-    batteryPercent: number | null;
-    isCharging: boolean;
-    hasBattery: boolean;
-    icon: React.ReactNode;
-  }> = [
-    {
-      key: "mxMaster",
-      shortName: "MX Master",
-      fullName: acc.mxMaster.name,
-      connected: acc.mxMaster.connected,
-      connection: acc.mxMaster.connection,
-      batteryPercent: acc.mxMaster.batteryPercent,
-      isCharging: acc.mxMaster.isCharging,
-      hasBattery: true,
-      icon: <Mouse className="h-[19px] w-[19px]" strokeWidth={1.65} />,
-    },
-    {
-      key: "logitechGMouse",
-      shortName: "G2 Superstrike",
-      fullName: acc.logitechGMouse.name,
-      connected: acc.logitechGMouse.connected,
-      connection: acc.logitechGMouse.connection,
-      batteryPercent: acc.logitechGMouse.batteryPercent,
-      isCharging: acc.logitechGMouse.isCharging,
-      hasBattery: true,
-      icon: <Mouse className="h-[19px] w-[19px]" strokeWidth={1.65} />,
-    },
-    {
-      key: "mxKeyboard",
-      shortName: "MX Keyboard",
-      fullName: acc.mxKeyboard.name,
-      connected: acc.mxKeyboard.connected,
-      connection: acc.mxKeyboard.connection,
-      batteryPercent: acc.mxKeyboard.batteryPercent,
-      isCharging: acc.mxKeyboard.isCharging,
-      hasBattery: true,
-      icon: <Keyboard className="h-[19px] w-[19px]" strokeWidth={1.65} />,
-    },
-    {
-      key: "logitechGKeyboard",
-      shortName: "G515 TKL",
-      fullName: acc.logitechGKeyboard.name,
-      connected: acc.logitechGKeyboard.connected,
-      connection: acc.logitechGKeyboard.connection,
-      batteryPercent: acc.logitechGKeyboard.batteryPercent,
-      isCharging: acc.logitechGKeyboard.isCharging,
-      hasBattery: true,
-      icon: <Keyboard className="h-[19px] w-[19px]" strokeWidth={1.65} />,
-    },
-    {
-      key: "keychronM3Mini",
-      shortName: "M3 Mini 4K",
-      fullName: acc.keychronM3Mini.name,
-      connected: acc.keychronM3Mini.connected,
-      connection: acc.keychronM3Mini.connection,
-      batteryPercent: acc.keychronM3Mini.batteryPercent,
-      isCharging: acc.keychronM3Mini.isCharging,
-      hasBattery: true,
-      icon: <Mouse className="h-[19px] w-[19px]" strokeWidth={1.65} />,
-    },
-    {
-      key: "razerDock",
-      shortName: "Razer Dock",
-      fullName: acc.razerDock.name,
-      connected: acc.razerDock.connected,
-      connection: acc.razerDock.connected ? "thunderbolt" : null,
-      batteryPercent: null,
-      isCharging: false,
-      hasBattery: false,
-      icon: <HardDrive className="h-[19px] w-[19px]" strokeWidth={1.65} />,
-    },
-    {
-      key: "satechiHub",
-      shortName: "Satechi Hub",
-      fullName: acc.satechiHub.name,
-      connected: acc.satechiHub.connected,
-      connection: acc.satechiHub.connected ? "thunderbolt" : null,
-      batteryPercent: null,
-      isCharging: false,
-      hasBattery: false,
-      icon: <Cable className="h-[19px] w-[19px]" strokeWidth={1.65} />,
-    },
-  ];
+  const accessoryCatalog = ACCESSORIES.map((entry) => {
+    const state = acc[entry.key];
+    const wireless = "batteryPercent" in state ? state : null;
+    return {
+      ...entry,
+      fullName: state.name,
+      connected: state.connected,
+      // Docks don't report a link; they only connect over Thunderbolt.
+      connection: wireless ? wireless.connection : state.connected ? "thunderbolt" : null,
+      batteryPercent: wireless ? wireless.batteryPercent : null,
+      isCharging: wireless ? wireless.isCharging : false,
+    };
+  });
 
-  const activeCatalogItem =
-    accessoryCatalog.find((c) => c.key === selectedAcc) ?? accessoryCatalog[0];
+  const selectedItem = accessoryCatalog.find((c) => c.key === selectedAcc);
+  const activeCatalogItem = selectedItem ?? accessoryCatalog[0];
+  const SelectedPage = selectedItem?.page;
 
   return (
     <div className="mx-auto max-w-[544px] space-y-6">
-      {/* Native macOS Accessory Tile Strip (exact port of AccessorySelector / AccessoryTile) */}
+      {/* Accessory Tile Strip */}
       <div className="flex items-center gap-2">
         <div className="no-scrollbar flex flex-1 items-start gap-[6px] overflow-x-auto py-1">
           {accessoryCatalog.map((item) => {
@@ -139,7 +57,7 @@ export function AccessoriesTab(page: SettingsPageProps) {
                       : "border-white/[0.1] bg-white/[0.05] text-white/85 group-hover:border-white/[0.18] group-hover:bg-white/[0.08]"
                   }`}
                 >
-                  {item.icon}
+                  <item.icon className="h-[19px] w-[19px]" strokeWidth={1.65} />
                 </div>
                 <div className="flex max-w-[72px] items-center gap-[4px]">
                   <StatusDot isActive={item.connected} />
@@ -166,7 +84,7 @@ export function AccessoriesTab(page: SettingsPageProps) {
         </button>
       </div>
 
-      {/* Shared Device Status Section (exact port of AccessoriesSettingsTabView.deviceSection) */}
+      {/* Shared Device Status Section */}
       <SettingsSection
         title="Device"
         footer={
@@ -222,23 +140,10 @@ export function AccessoriesTab(page: SettingsPageProps) {
             : "pointer-events-none m-0 min-w-0 select-none space-y-6 border-0 p-0 opacity-35 grayscale saturate-0 transition-opacity"
         }
       >
-      {selectedAcc === "mxMaster" && <MxMasterPage {...page} />}
-
-      {selectedAcc === "logitechGMouse" && <GMousePage {...page} />}
-
-      {selectedAcc === "mxKeyboard" && <MxKeyboardPage {...page} />}
-
-      {selectedAcc === "logitechGKeyboard" && <GKeyboardPage {...page} />}
-
-      {selectedAcc === "keychronM3Mini" && <KeychronPage {...page} />}
-
-      {selectedAcc === "razerDock" && <RazerDockPage {...page} />}
-
-      {selectedAcc === "satechiHub" && <SatechiHubPage {...page} />}
-
+        {SelectedPage && <SelectedPage {...page} />}
       </fieldset>
 
-      {/* Shared Battery Alerts Section (matches AccessoryBatteryAlerts in AccessoryConnector.swift) */}
+      {/* Shared Battery Alerts Section */}
       {activeCatalogItem.hasBattery && caps.supportsBatteryAlerts && (
         <SettingsSection
           title="Battery"

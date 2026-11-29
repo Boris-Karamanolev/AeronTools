@@ -57,65 +57,53 @@ export default function App() {
     }
   }, []);
 
-  const handleDisplayBrightness = useCallback((id: string, level: number) => {
-    lastSliderEditAtRef.current = performance.now();
-    const key = `br:${id}`;
-    const seq = (displaySeqRef.current[key] ?? 0) + 1;
-    displaySeqRef.current[key] = seq;
+  // A brightness or volume slider drag: shown at once, then sent. A reply only lands if no
+  // newer edit of the same slider has started since.
+  const handleDisplayLevel = useCallback(
+    (field: "brightness" | "volume", id: string, level: number) => {
+      lastSliderEditAtRef.current = performance.now();
+      const key = `${field}:${id}`;
+      const seq = (displaySeqRef.current[key] ?? 0) + 1;
+      displaySeqRef.current[key] = seq;
 
-    // Optimistically update the display level without waiting on IPC
-    setSnapshot((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        displays: prev.displays.map((d) => (d.id === id ? { ...d, brightness: level } : d)),
-      };
-    });
+      // Optimistically update the display level without waiting on IPC
+      setSnapshot((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          displays: prev.displays.map((d) => (d.id === id ? { ...d, [field]: level } : d)),
+        };
+      });
 
-    void aeronApi.setDisplayBrightness(id, level).then((next) => {
-      if (displaySeqRef.current[key] === seq) {
-        setSnapshot((prev) => {
-          if (!prev) return next;
-          // Preserve any other slider currently being dragged
-          return {
-            ...next,
-            displays: next.displays.map((d) =>
-              d.id === id ? { ...d, brightness: level } : prev.displays.find((p) => p.id === d.id) ?? d
-            ),
-          };
-        });
-      }
-    });
-  }, []);
-
-  const handleDisplayVolume = useCallback((id: string, level: number) => {
-    lastSliderEditAtRef.current = performance.now();
-    const key = `vol:${id}`;
-    const seq = (displaySeqRef.current[key] ?? 0) + 1;
-    displaySeqRef.current[key] = seq;
-
-    setSnapshot((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        displays: prev.displays.map((d) => (d.id === id ? { ...d, volume: level } : d)),
-      };
-    });
-
-    void aeronApi.setDisplayVolume(id, level).then((next) => {
-      if (displaySeqRef.current[key] === seq) {
-        setSnapshot((prev) => {
-          if (!prev) return next;
-          return {
-            ...next,
-            displays: next.displays.map((d) =>
-              d.id === id ? { ...d, volume: level } : prev.displays.find((p) => p.id === d.id) ?? d
-            ),
-          };
-        });
-      }
-    });
-  }, []);
+      const sent =
+        field === "brightness"
+          ? aeronApi.setDisplayBrightness(id, level)
+          : aeronApi.setDisplayVolume(id, level);
+      void sent.then((next) => {
+        if (displaySeqRef.current[key] === seq) {
+          setSnapshot((prev) => {
+            if (!prev) return next;
+            // Preserve any other slider currently being dragged
+            return {
+              ...next,
+              displays: next.displays.map((d) =>
+                d.id === id ? { ...d, [field]: level } : prev.displays.find((p) => p.id === d.id) ?? d
+              ),
+            };
+          });
+        }
+      });
+    },
+    []
+  );
+  const handleDisplayBrightness = useCallback(
+    (id: string, level: number) => handleDisplayLevel("brightness", id, level),
+    [handleDisplayLevel]
+  );
+  const handleDisplayVolume = useCallback(
+    (id: string, level: number) => handleDisplayLevel("volume", id, level),
+    [handleDisplayLevel]
+  );
 
   useEffect(() => {
     void load();

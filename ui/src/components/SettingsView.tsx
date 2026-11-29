@@ -4,6 +4,7 @@ import type { AppPreferences, AppSnapshot } from "../types";
 import { NO_CAPABILITIES } from "../types";
 import type { AccessoryKey } from "./AccessoriesSection";
 import { AboutTab } from "./settings/AboutTab";
+import { firstConnectedAccessory } from "./settings/accessoryCatalog";
 import { AccessoriesTab } from "./settings/AccessoriesTab";
 import { DisplaysTab } from "./settings/DisplaysTab";
 import { GeneralTab } from "./settings/GeneralTab";
@@ -24,17 +25,6 @@ export function SettingsView({
   initialAccessory = null,
   ...actions
 }: SettingsViewProps) {
-  const firstConnectedAccessory = (a: AppSnapshot["accessories"]): AccessoryKey | null => {
-    if (a.mxMaster.connected) return "mxMaster";
-    if (a.logitechGMouse.connected) return "logitechGMouse";
-    if (a.mxKeyboard.connected) return "mxKeyboard";
-    if (a.logitechGKeyboard.connected) return "logitechGKeyboard";
-    if (a.keychronM3Mini.connected) return "keychronM3Mini";
-    if (a.razerDock.connected) return "razerDock";
-    if (a.satechiHub.connected) return "satechiHub";
-    return null;
-  };
-
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [userPickedAcc, setUserPickedAcc] = useState<boolean>(initialAccessory !== null);
   const [selectedAcc, setSelectedAcc] = useState<AccessoryKey>(
@@ -52,23 +42,13 @@ export function SettingsView({
     }
   }, [initialAccessory]);
 
+  // Until the user picks one, follow the first connected accessory.
+  const connectedKey = firstConnectedAccessory(snapshot.accessories);
   useEffect(() => {
-    if (!userPickedAcc) {
-      const connectedKey = firstConnectedAccessory(snapshot.accessories);
-      if (connectedKey) {
-        setSelectedAcc(connectedKey);
-      }
+    if (!userPickedAcc && connectedKey) {
+      setSelectedAcc(connectedKey);
     }
-  }, [
-    userPickedAcc,
-    snapshot.accessories.mxMaster.connected,
-    snapshot.accessories.logitechGMouse.connected,
-    snapshot.accessories.mxKeyboard.connected,
-    snapshot.accessories.logitechGKeyboard.connected,
-    snapshot.accessories.keychronM3Mini.connected,
-    snapshot.accessories.razerDock.connected,
-    snapshot.accessories.satechiHub.connected,
-  ]);
+  }, [userPickedAcc, connectedKey]);
 
   const prefs = snapshot.preferences;
   const caps = snapshot.capabilities ?? NO_CAPABILITIES;
@@ -99,9 +79,9 @@ export function SettingsView({
 
   return (
     <div className="aeron-settings-surface flex h-screen flex-col text-white/92">
-      {/* Native macOS Unified Preferences Toolbar (leaves room for Overlay traffic lights) */}
+      {/* Tab toolbar */}
       <nav
-        className="aeron-toolbar flex items-center justify-center gap-2 px-[84px] pb-[10px] pt-[12px]"
+        className="aeron-toolbar flex items-center justify-center gap-2 pb-[10px] pt-[12px]"
         data-tauri-drag-region
       >
         {tabs.map((item) => {
