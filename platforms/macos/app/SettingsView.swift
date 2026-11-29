@@ -4,6 +4,7 @@ import ServiceManagement
 
 public struct SettingsView: View {
     @Bindable var model = DisplayStateModel.shared
+    var prefs: AppPreferencesStore { .shared }
     @Bindable var wireless = WirelessDisplayManager.shared
     @Bindable var gameMode = GameModeManager.shared
     @State var launchAtLogin = SMAppService.mainApp.status == .enabled

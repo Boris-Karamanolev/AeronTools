@@ -131,6 +131,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     private var model: DisplayStateModel {
         DisplayStateModel.shared
     }
+    private var prefs: AppPreferencesStore { .shared }
 
     private override init() {
         super.init()
@@ -170,7 +171,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         withObservationTracking {
             updateIcon()
             _ = model.showMenuBarIcon
-            _ = model.showAccessoriesCard
+            _ = prefs.values.showAccessoriesCard
             _ = WirelessDisplayManager.shared.isStreaming
             _ = GameModeManager.shared.isGameModeActive
             updateTelemetry()
@@ -231,7 +232,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         icon.accessibilityDescription = description
         button.image = icon
 
-        let stat = model.menuBarStat
+        let stat = prefs.values.menuBarStat
         let text = CoreMenuBarStat.text(
             watts: TelemetryManager.shared.wattage?.systemLoadWatts,
             cpuCelsius: TelemetryManager.shared.thermals?.cpuCelsius,
@@ -272,11 +273,11 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     /// stat in the menu bar. One poll reads power and temperatures together.
     private func updateTelemetry() {
         let popoverShown = popover?.isShown == true
-        let stat = model.menuBarStat
+        let stat = prefs.values.menuBarStat
         let menuBarVisible = statusItem != nil
 
-        let wantsWattage = (popoverShown && model.showWattageMeter) || (menuBarVisible && stat.showsWatts)
-        let wantsThermals = (popoverShown && model.showThermals) || (menuBarVisible && stat.showsTemperature)
+        let wantsWattage = (popoverShown && prefs.values.showWattageMeter) || (menuBarVisible && stat.showsWatts)
+        let wantsThermals = (popoverShown && prefs.values.showThermals) || (menuBarVisible && stat.showsTemperature)
 
         TelemetryManager.shared.setMonitoring(wantsWattage || wantsThermals)
     }

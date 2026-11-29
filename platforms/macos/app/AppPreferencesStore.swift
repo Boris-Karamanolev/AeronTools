@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 /// The app's settings. The shared engine stores them, in the same `preferences.json` that Windows
 /// and Linux use. This keeps the copy the UI reads and sends every change to the engine.
@@ -36,6 +37,15 @@ final class AppPreferencesStore {
         values = next
         guard !AppDelegate.isRunningTests else { return }
         SharedCoreEngine.shared.setPreferences(next)
+    }
+
+    /// A binding to one setting, for views whose control only stores it. Settings that must also do
+    /// something when they change are set through their owner instead (see `DisplayStateModel`).
+    func binding<Value>(_ keyPath: WritableKeyPath<CoreAppPreferences, Value>) -> Binding<Value> {
+        Binding(
+            get: { self.values[keyPath: keyPath] },
+            set: { newValue in self.update { $0[keyPath: keyPath] = newValue } }
+        )
     }
 }
 

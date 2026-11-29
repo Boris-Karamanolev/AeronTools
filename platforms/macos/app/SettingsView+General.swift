@@ -29,7 +29,7 @@ extension SettingsView {
                     }
                 ))
                 if model.showMenuBarIcon {
-                    Picker("Show next to menu bar icon", selection: $model.menuBarStat) {
+                    Picker("Show next to menu bar icon", selection: prefs.binding(\.menuBarStat)) {
                         ForEach(CoreMenuBarStat.allCases) { stat in
                             Text(stat.title).tag(stat)
                         }
@@ -98,18 +98,18 @@ extension SettingsView {
 
             SettingsSection(title: "Caffeine", footer: "Prevents display sleep and idle system sleep. Use the cup in the menu bar popover for a timer.") {
                 Toggle("Keep Mac awake", isOn: $model.isCaffeinated)
-                Toggle("Keep awake while an external display is connected", isOn: $model.caffeineWithExternalDisplay)
-                Toggle("Keep awake while Wireless Display is streaming", isOn: $model.caffeineWhileStreaming)
-                Toggle("Keep awake while on power adapter", isOn: $model.caffeineOnPowerAdapter)
+                Toggle("Keep awake while an external display is connected", isOn: prefs.binding(\.caffeineWithExternalDisplay))
+                Toggle("Keep awake while Wireless Display is streaming", isOn: prefs.binding(\.caffeineWhileStreaming))
+                Toggle("Keep awake while on power adapter", isOn: prefs.binding(\.caffeineOnPowerAdapter))
             }
 
             SettingsSection(title: "Menu Bar Popover", footer: "Choose which cards the popover shows. Power and thermal readings only refresh while they're visible.") {
-                Toggle("Wireless Display", isOn: $model.showWirelessDisplayCard)
-                Toggle("Power & battery", isOn: $model.showWattageMeter)
-                Toggle("Battery health and cycle count", isOn: $model.showBatteryHealth)
-                    .disabled(!model.showWattageMeter)
-                Toggle("Thermals", isOn: $model.showThermals)
-                Toggle("Accessories", isOn: $model.showAccessoriesCard)
+                Toggle("Wireless Display", isOn: prefs.binding(\.showWirelessDisplayCard))
+                Toggle("Power & battery", isOn: prefs.binding(\.showWattageMeter))
+                Toggle("Battery health and cycle count", isOn: prefs.binding(\.showBatteryHealth))
+                    .disabled(!prefs.values.showWattageMeter)
+                Toggle("Thermals", isOn: prefs.binding(\.showThermals))
+                Toggle("Accessories", isOn: prefs.binding(\.showAccessoriesCard))
             }
 
             SettingsSection(title: "Keyboard Shortcuts", footer: "Shortcuts work everywhere, even with the MacBook screen off. Use ⌘, ⌃ or ⌥ in each shortcut.") {

@@ -226,7 +226,7 @@ extension DisplayStateModel {
         if SharedCoreEngine.shared.switchBuiltinDisplay(false) {
             isBuiltinTurnedOff = true
             keyboardRestoreTask?.cancel()
-            if turnOffKeyboardWithScreen {
+            if prefs.values.turnOffKeyboardWithScreen {
                 DisplayHardwareManager.shared.turnOffKeyboardBacklight()
             }
         }
