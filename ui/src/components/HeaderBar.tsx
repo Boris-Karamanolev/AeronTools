@@ -23,7 +23,7 @@ const CAFFEINE_DURATIONS: Array<{ label: string; seconds: number | null }> = [
   { label: "Indefinitely", seconds: null },
 ];
 
-/** Exact vector port of `AeronToolsIcon.menuBarImage` (Studio Display with 2 precision sliders). */
+/** The app glyph: a Studio Display with 2 precision sliders. */
 function AeronToolsGlyph({ hasExternal }: { hasExternal: boolean }) {
   return (
     <svg

@@ -3,7 +3,7 @@ import { ChevronsUpDown, Minus, Plus } from "lucide-react";
 import type { RazerLighting } from "../types";
 import { MacSlider } from "./MacSlider";
 
-// MARK: - Native macOS Grouped Form Primitives (matches SettingsComponents.swift)
+// MARK: - Native macOS Grouped Form Primitives
 
 export function SettingsSection({
   title,
@@ -211,7 +211,7 @@ export function MacStepper({
   );
 }
 
-/** Exact port of Swift `LevelSlider` / `ValueSlider` inside grouped Form rows. */
+/** A labelled slider inside grouped Form rows. */
 export function LevelSliderRow({
   title,
   value,
@@ -266,7 +266,7 @@ export function LevelSliderRow({
   );
 }
 
-/** Exact port of Swift `DPIControl`: preset buttons + aligned numeric field. */
+/** DPI control: preset buttons + aligned numeric field. */
 export function DPIControlRow({
   dpi,
   presets,
@@ -362,7 +362,7 @@ export function ColorPickerRow({
   );
 }
 
-// MARK: - Animated Razer Chroma Glow Bar (exact port of Swift ChromaGlowBar)
+// MARK: - Animated Razer Chroma Glow Bar
 
 export function ChromaGlowBar({
   lighting,

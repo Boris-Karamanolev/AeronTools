@@ -88,7 +88,7 @@ interface CompactAccessoryRowProps {
   onClick: () => void;
 }
 
-/** Exact port of Swift `AccessoryCardHeader` inside the 320px popover. */
+/** One connected accessory in the 340px popover; a click opens its settings. */
 function CompactAccessoryCard({
   title,
   subtitle,

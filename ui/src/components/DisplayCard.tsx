@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   Check,
   CircleEllipsis,
-  Laptop,
   Monitor,
   Sun,
   SunDim,
@@ -22,6 +21,7 @@ interface DisplayCardProps {
   onSelectInput: (code: number) => void;
 }
 
+/** A card for one external display; callers leave the built-in screen out. */
 export function DisplayCard({
   display,
   showInputSwitching,
@@ -48,7 +48,6 @@ export function DisplayCard({
 
   const canShowInputMenu =
     showInputSwitching &&
-    !display.isBuiltin &&
     display.hasHardwareControl &&
     display.inputSources.length > 0;
 
@@ -56,11 +55,7 @@ export function DisplayCard({
     <section className="aeron-card space-y-[10px]">
       {/* Monitor Title Row */}
       <div className="flex items-center gap-[7px]">
-        {display.isBuiltin ? (
-          <Laptop className="h-[13.5px] w-[13.5px] shrink-0 text-white/55" strokeWidth={1.8} />
-        ) : (
-          <Monitor className="h-[13.5px] w-[13.5px] shrink-0 text-white/55" strokeWidth={1.8} />
-        )}
+        <Monitor className="h-[13.5px] w-[13.5px] shrink-0 text-white/55" strokeWidth={1.8} />
         <h2 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-white/92">
           {display.name}
         </h2>
@@ -102,7 +97,7 @@ export function DisplayCard({
         )}
       </div>
 
-      {!display.hasHardwareControl && !display.isBuiltin && (
+      {!display.hasHardwareControl && (
         <p className="text-[10px] leading-snug text-white/38">
           This monitor doesn&apos;t support DDC/CI, so brightness is dimmed in software.
         </p>
@@ -126,39 +121,37 @@ export function DisplayCard({
         </span>
       </div>
 
-      {/* Volume Slider Row (External Monitors Only) */}
-      {!display.isBuiltin && (
-        <div className="flex items-center gap-[8px]">
-          <button
-            type="button"
-            onClick={onToggleMute}
-            title={display.isMuted ? "Unmute Monitor" : "Mute Monitor"}
-            className={`flex h-[14px] w-[14px] shrink-0 items-center justify-center transition-colors ${
-              display.isMuted ? "text-[#ff453a]" : "text-white/55 hover:text-white/85"
-            }`}
-          >
-            {display.isMuted ? (
-              <VolumeX className="h-[13px] w-[13px]" strokeWidth={2} />
-            ) : (
-              <Volume1 className="h-[13px] w-[13px]" strokeWidth={2} />
-            )}
-          </button>
-          <MacSlider
-            value={display.volume}
-            min={0}
-            max={1}
-            step={0.01}
-            disabled={display.isMuted}
-            ariaLabel={`${display.name} volume`}
-            onDisplayValueChange={setLiveVolume}
-            onChange={onVolumeChange}
-          />
-          <Volume2 className="h-[12.5px] w-[14px] shrink-0 text-white/55" strokeWidth={2} />
-          <span className="font-mono-tabular w-[36px] shrink-0 text-right text-[11px] font-medium text-white/55">
-            {display.isMuted ? "Mute" : `${Math.round(liveVolume * 100)}%`}
-          </span>
-        </div>
-      )}
+      {/* Volume Slider Row */}
+      <div className="flex items-center gap-[8px]">
+        <button
+          type="button"
+          onClick={onToggleMute}
+          title={display.isMuted ? "Unmute Monitor" : "Mute Monitor"}
+          className={`flex h-[14px] w-[14px] shrink-0 items-center justify-center transition-colors ${
+            display.isMuted ? "text-[#ff453a]" : "text-white/55 hover:text-white/85"
+          }`}
+        >
+          {display.isMuted ? (
+            <VolumeX className="h-[13px] w-[13px]" strokeWidth={2} />
+          ) : (
+            <Volume1 className="h-[13px] w-[13px]" strokeWidth={2} />
+          )}
+        </button>
+        <MacSlider
+          value={display.volume}
+          min={0}
+          max={1}
+          step={0.01}
+          disabled={display.isMuted}
+          ariaLabel={`${display.name} volume`}
+          onDisplayValueChange={setLiveVolume}
+          onChange={onVolumeChange}
+        />
+        <Volume2 className="h-[12.5px] w-[14px] shrink-0 text-white/55" strokeWidth={2} />
+        <span className="font-mono-tabular w-[36px] shrink-0 text-right text-[11px] font-medium text-white/55">
+          {display.isMuted ? "Mute" : `${Math.round(liveVolume * 100)}%`}
+        </span>
+      </div>
     </section>
   );
 }

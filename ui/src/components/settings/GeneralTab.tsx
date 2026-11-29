@@ -18,8 +18,8 @@ export function GeneralTab({ snapshot, prefs, caps, setPref, onSetGameMode, onSe
       )}
 
       <SettingsSection
-        title="Menu Bar Popover"
-        footer="Choose which live hardware modules appear in the menu bar popover."
+        title="Tray Popover"
+        footer="Choose which live hardware modules appear in the tray popover."
       >
         <LabeledRow title="Accessories cards" subtitle="Connected mice, keyboards, and Thunderbolt docks">
           <MacToggle
