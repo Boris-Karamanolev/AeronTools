@@ -16,17 +16,15 @@ import {
   Volume2,
   Zap,
 } from "lucide-react";
-import type { DockLayout, DockPort, RazerLighting } from "../types";
+import type { DockLayout, DockPort } from "../types";
 
 interface DockPortsViewProps {
   layout: DockLayout;
   hasEthernet?: boolean;
-  accent?: string;
-  razerLighting?: RazerLighting | null;
-  razerBrightness?: number | null;
 }
 
 const ETHERNET_PORT_ID = "ethernet";
+const PORT_ACCENT = "#0a84ff";
 
 function DeviceIcon({ icon }: { icon: string }) {
   const cls = "h-3.5 w-3.5 shrink-0 text-white/55";
@@ -64,7 +62,7 @@ function DeviceIcon({ icon }: { icon: string }) {
   }
 }
 
-/** USB-C capsule glyph matching `DockPortsView.swift`. */
+/** USB-C capsule glyph. */
 function UsbCGlyph({
   occupied,
   selected,
@@ -99,7 +97,7 @@ function UsbCGlyph({
   );
 }
 
-/** USB-A rectangular slot with top tongue bar matching `DockPortsView.swift`. */
+/** USB-A rectangular slot with top tongue bar. */
 function UsbAGlyph({
   occupied,
   selected,
@@ -135,7 +133,7 @@ function UsbAGlyph({
   );
 }
 
-/** RJ45 Ethernet jack with bottom latch notch matching `DockPortsView.swift`. */
+/** RJ45 Ethernet jack with bottom latch notch. */
 function EthernetGlyph({
   occupied,
   selected,
@@ -163,13 +161,7 @@ function EthernetGlyph({
   );
 }
 
-export function DockPortsView({
-  layout,
-  hasEthernet = false,
-  accent = "#0a84ff",
-  razerLighting,
-  razerBrightness,
-}: DockPortsViewProps) {
+export function DockPortsView({ layout, hasEthernet = false }: DockPortsViewProps) {
   const [selectedPortId, setSelectedPortId] = useState<string | null>(null);
 
   const allPorts: DockPort[] = [...layout.thunderbolt, ...layout.usbA];
@@ -184,26 +176,6 @@ export function DockPortsView({
   const showEthernetRow =
     ethernetLinked && (selectedPortId === null || selectedPortId === ETHERNET_PORT_ID);
 
-  const underglowStyle = (() => {
-    if (!razerLighting || razerLighting.mode === "off" || (razerBrightness ?? 0) === 0) {
-      return null;
-    }
-    const opacity = Math.max(0.25, (razerBrightness ?? 255) / 255);
-    if (razerLighting.mode === "spectrum" || razerLighting.mode === "wave") {
-      return {
-        background:
-          "linear-gradient(90deg, #ff3b30, #ff9f0a, #30d158, #0a84ff, #bf5af2, #ff3b30)",
-        opacity,
-      };
-    }
-    const { red, green, blue } = razerLighting.primary;
-    return {
-      backgroundColor: `rgb(${red}, ${green}, ${blue})`,
-      boxShadow: `0 0 12px rgba(${red}, ${green}, ${blue}, ${opacity * 0.7})`,
-      opacity,
-    };
-  })();
-
   const togglePort = (id: string) =>
     setSelectedPortId((cur) => (cur === id ? null : id));
 
@@ -213,7 +185,7 @@ export function DockPortsView({
 
   return (
     <div className="space-y-3">
-      {/* Vector Dock Port Chassis (matches DockPortsView.swift) */}
+      {/* Vector Dock Port Chassis */}
       <div className="overflow-hidden rounded-[10px] border border-white/[0.1] bg-black/30">
         <div className="flex flex-wrap items-start justify-center gap-5 px-4 py-3.5">
           {/* Thunderbolt 4 Group (includes host Mac uplink glyph) */}
@@ -224,7 +196,7 @@ export function DockPortsView({
                   title={layout.isPresent ? "Connected to this computer" : "Host uplink (disconnected)"}
                   className="flex flex-col items-center gap-1 rounded-[5px] px-1 py-1"
                 >
-                  <UsbCGlyph occupied={layout.isPresent} selected={false} accent={accent} />
+                  <UsbCGlyph occupied={layout.isPresent} selected={false} accent={PORT_ACCENT} />
                   <span className="text-[8.5px] font-medium text-white/50">Host</span>
                 </div>
                 {layout.thunderbolt.map((port) => {
@@ -241,7 +213,7 @@ export function DockPortsView({
                         selected ? "bg-[#0a84ff]/[0.18]" : "hover:bg-white/[0.06]"
                       }`}
                     >
-                      <UsbCGlyph occupied={occupied} selected={selected} accent={accent} />
+                      <UsbCGlyph occupied={occupied} selected={selected} accent={PORT_ACCENT} />
                       <span className="text-[8.5px] font-medium text-white/55">{port.number}</span>
                     </button>
                   );
@@ -269,7 +241,7 @@ export function DockPortsView({
                         selected ? "bg-[#0a84ff]/[0.18]" : "hover:bg-white/[0.06]"
                       }`}
                     >
-                      <UsbAGlyph occupied={occupied} selected={selected} accent={accent} />
+                      <UsbAGlyph occupied={occupied} selected={selected} accent={PORT_ACCENT} />
                       <span className="text-[8.5px] font-medium text-white/55">{port.number}</span>
                     </button>
                   );
@@ -311,9 +283,6 @@ export function DockPortsView({
             </div>
           )}
         </div>
-
-        {/* Razer Chroma Underglow Strip */}
-        {underglowStyle && <div className="h-[3px] w-full transition-all" style={underglowStyle} />}
       </div>
 
       {/* Connected Devices List */}

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 
+/** The least time between two onChange calls while dragging. */
+const THROTTLE_MS = 25;
+
 interface MacSliderProps {
   value: number;
   min?: number;
   max?: number;
   step?: number;
   disabled?: boolean;
-  throttleMs?: number;
-  accentColor?: string;
   onChange: (value: number) => void;
   onDisplayValueChange?: (value: number) => void;
   ariaLabel?: string;
@@ -26,8 +27,6 @@ export function MacSlider({
   max = 1,
   step = 0.01,
   disabled = false,
-  throttleMs = 25,
-  accentColor = "#0a84ff",
   onChange,
   onDisplayValueChange,
   ariaLabel,
@@ -103,7 +102,7 @@ export function MacSlider({
     }
     if (next === lastEmittedValRef.current) return;
     const elapsed = now - lastEmitTimeRef.current;
-    if (elapsed >= throttleMs) {
+    if (elapsed >= THROTTLE_MS) {
       lastEmitTimeRef.current = now;
       lastEmittedValRef.current = next;
       onChange(next);
@@ -115,7 +114,7 @@ export function MacSlider({
           lastEmittedValRef.current = latestValRef.current;
           onChange(latestValRef.current);
         }
-      }, throttleMs - elapsed);
+      }, THROTTLE_MS - elapsed);
     }
   };
 
@@ -220,7 +219,7 @@ export function MacSlider({
           className="h-full w-full origin-left rounded-full will-change-transform"
           style={{
             transform: `scaleX(${visualRatio})`,
-            backgroundColor: disabled ? "rgba(255,255,255,0.28)" : accentColor,
+            backgroundColor: disabled ? "rgba(255,255,255,0.28)" : "#0a84ff",
           }}
         />
       </div>

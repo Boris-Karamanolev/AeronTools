@@ -8,7 +8,7 @@ export function SatechiHubPage({ acc }: SettingsPageProps) {
     <>
       <SettingsSection
         title="Ports"
-        footer="Click a port to see what's plugged into it. Thunderbolt devices take the first free Thunderbolt port, since macOS doesn't tell which one they're in."
+        footer="Click a port to see what's plugged into it. Thunderbolt devices take the first free Thunderbolt port, since the system doesn't tell which one they're in."
       >
         <div className="p-3.5">
           <DockPortsView layout={acc.satechiHub.ports} />
