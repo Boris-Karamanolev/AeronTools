@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use aeron_protocols::hidpp;
+use aeron_protocols::hidpp::{self, Reply};
 
 use crate::hid_transport::HidTransport;
 
@@ -38,19 +38,11 @@ fn exchange_within(dev: &dyn HidTransport, packet: &[u8; 20], wait: Duration) ->
         if n == 0 {
             return None;
         }
-        let Some(norm) = hidpp::normalize_report(&buf[..n]) else {
+        match hidpp::classify_reply(packet, &buf[..n]) {
+            Reply::Answer(reply) => return Some(reply),
+            Reply::Error => return None,
             // Not this reply; the report handle has its own copy.
-            continue;
-        };
-        if norm.len() < 5 || norm[1] != packet[1] {
-            // Not this reply; the report handle has its own copy.
-            continue;
-        }
-        if (norm[2] == 0xFF || norm[2] == 0x8F) && norm[3] == packet[2] && norm[4] == packet[3] {
-            return None;
-        }
-        if norm[2] == packet[2] && norm[3] == packet[3] {
-            return Some(norm);
+            Reply::Unrelated => {}
         }
     }
 }

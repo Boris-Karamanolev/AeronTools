@@ -6,60 +6,27 @@ use crate::hid_devices::*;
 impl HidManager {
     /// Sends a 7-byte HID++ 1.0 receiver register packet and waits for the matching reply.
     pub(super) fn hidpp_short_request(dev: &dyn HidTransport, packet: &[u8; 7]) -> Option<Vec<u8>> {
-        dev.write(packet).ok()?;
-        let mut buf = [0u8; 64];
-        for _ in 0..8 {
-            let n = dev.read_timeout(&mut buf, 120).ok()?;
-            if n == 0 {
-                return None;
-            }
-            let Some(norm) = hidpp::normalize_report(&buf[..n]) else {
-                continue;
-            };
-            if norm.len() < 5 || norm[1] != packet[1] {
-                continue;
-            }
-            // HID++ 1.0 error (0x8F) or HID++ 2.0 error (0xFF)
-            if (norm[2] == 0x8F || norm[2] == 0xFF)
-                && norm[3] == packet[2]
-                && norm[4] == packet[3]
-            {
-                return None;
-            }
-            let is_long_reg = packet[2] == hidpp::READ_LONG_REGISTER;
-            if norm[2] == packet[2]
-                && norm[3] == packet[3]
-                && (!is_long_reg || norm[4] == packet[4])
-            {
-                return Some(norm);
-            }
-        }
-        None
+        Self::hidpp_exchange(dev, packet, 120)
     }
 
     /// Sends a 20-byte HID++ 2.0 long packet and matches the reply strictly on index, feature, and function|swID.
     pub(in crate::hid_devices) fn hidpp_request(dev: &dyn HidTransport, packet: &[u8; 20]) -> Option<Vec<u8>> {
+        Self::hidpp_exchange(dev, packet, 180)
+    }
+
+    /// Writes `packet` and reads until its answer, an error, silence, or eight unrelated reports.
+    fn hidpp_exchange(dev: &dyn HidTransport, packet: &[u8], timeout_ms: i32) -> Option<Vec<u8>> {
         dev.write(packet).ok()?;
         let mut buf = [0u8; 64];
         for _ in 0..8 {
-            let n = dev.read_timeout(&mut buf, 180).ok()?;
+            let n = dev.read_timeout(&mut buf, timeout_ms).ok()?;
             if n == 0 {
                 return None;
             }
-            let Some(norm) = hidpp::normalize_report(&buf[..n]) else {
-                continue;
-            };
-            if norm.len() < 5 || norm[1] != packet[1] {
-                continue;
-            }
-            if (norm[2] == 0xFF || norm[2] == 0x8F)
-                && norm[3] == packet[2]
-                && norm[4] == packet[3]
-            {
-                return None;
-            }
-            if norm[2] == packet[2] && norm[3] == packet[3] {
-                return Some(norm);
+            match hidpp::classify_reply(packet, &buf[..n]) {
+                Reply::Answer(reply) => return Some(reply),
+                Reply::Error => return None,
+                Reply::Unrelated => {}
             }
         }
         None
@@ -105,9 +72,7 @@ impl HidManager {
     }
 
     pub(in crate::hid_devices) fn resolve_feature(dev: &dyn HidTransport, device_idx: u8, feature_id: u16) -> Option<u8> {
-        let req = hidpp::get_feature_index_packet(device_idx, feature_id);
-        let reply = Self::hidpp_request(dev, &req)?;
-        hidpp::parse_feature_index_reply(&reply)
+        hidpp::resolve_feature(device_idx, feature_id, |packet| Self::hidpp_request(dev, packet))
     }
 
     /// Queries the marketing name and `DeviceKind` of an awake HID++ 2.0 device via feature `0x0005`.
