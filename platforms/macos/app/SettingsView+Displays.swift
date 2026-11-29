@@ -73,58 +73,7 @@ extension SettingsView {
                             Text(display.name)
                                 .font(.body.weight(.medium))
 
-                            // Brightness
-                            HStack(spacing: 8) {
-                                Image(systemName: "sun.min.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Slider(
-                                    value: Binding(
-                                        get: { display.brightness },
-                                        set: { model.updateBrightness(for: display.id, level: $0) }
-                                    ),
-                                    in: 0...1
-                                )
-                                .controlSize(.small)
-                                Image(systemName: "sun.max.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text("\(Int(display.brightness * 100))%")
-                                    .font(.system(.caption, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 38, alignment: .trailing)
-                            }
-
-                            // Volume
-                            HStack(spacing: 8) {
-                                Button {
-                                    model.toggleMonitorMuted(for: display.id)
-                                } label: {
-                                    Image(systemName: display.isMuted ? "speaker.slash.fill" : "speaker.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(display.isMuted ? .red : .secondary)
-                                }
-                                .buttonStyle(.plain)
-
-                                Slider(
-                                    value: Binding(
-                                        get: { display.volume },
-                                        set: { model.updateVolume(for: display.id, level: $0) }
-                                    ),
-                                    in: 0...1
-                                )
-                                .controlSize(.small)
-                                .disabled(display.isMuted)
-
-                                Image(systemName: "speaker.wave.3.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-
-                                Text(display.isMuted ? "Muted" : "\(Int(display.volume * 100))%")
-                                    .font(.system(.caption, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 38, alignment: .trailing)
-                            }
+                            MonitorLevelControls(display: display, model: model, style: .settings)
 
                             if display.hasHardwareControl {
                                 Picker("Input", selection: Binding(
@@ -184,32 +133,21 @@ extension SettingsView {
 struct DisplayModePicker: View {
     let displayID: CGDirectDisplayID
     let model: DisplayStateModel
-    @State private var modes: [DisplayModeOption] = []
-    @State private var currentModeID: Int32?
 
     var body: some View {
-        Group {
-            if !modes.isEmpty {
-                Picker("Resolution", selection: Binding(
-                    get: { currentModeID ?? 0 },
-                    set: { id in
-                        model.setDisplayMode(id, for: displayID)
-                        reloadModes()
-                    }
-                )) {
-                    ForEach(modes) { mode in
-                        Text(mode.title).tag(mode.id)
+        DisplayModeLoader(displayID: displayID, model: model) { modes, currentModeID, selectMode in
+            Group {
+                if !modes.isEmpty {
+                    Picker("Resolution", selection: Binding(
+                        get: { currentModeID ?? 0 },
+                        set: { selectMode($0) }
+                    )) {
+                        ForEach(modes) { mode in
+                            Text(mode.title).tag(mode.id)
+                        }
                     }
                 }
             }
         }
-        .onAppear(perform: reloadModes)
-        .onChange(of: displayID) { reloadModes() }
-    }
-
-    private func reloadModes() {
-        let result = model.displayModes(for: displayID)
-        modes = result.options
-        currentModeID = result.currentID
     }
 }
