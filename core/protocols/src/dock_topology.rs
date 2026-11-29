@@ -705,4 +705,142 @@ mod tests {
         assert_eq!(layout.usb_a[0].devices.len(), 1);
         assert_eq!(layout.usb_a[0].devices[0].name, "Logitech USB Receiver");
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn usb(
+        id: u64,
+        parent: Option<u64>,
+        location: u32,
+        vendor: u16,
+        product: u16,
+        name: &str,
+        vendor_name: Option<&str>,
+        device_class: u8,
+        speed: u8,
+        interface: Option<&str>,
+        serial: Option<&str>,
+    ) -> UsbNode {
+        UsbNode {
+            id,
+            parent_id: parent,
+            location_id: location,
+            vendor_id: vendor,
+            product_id: product,
+            name: name.into(),
+            vendor_name: vendor_name.map(Into::into),
+            device_class,
+            speed: Some(speed),
+            network_interface: interface.map(Into::into),
+            serial_number: serial.map(Into::into),
+        }
+    }
+
+    /// A Razer Thunderbolt 4 Dock Chroma: the controller's hubs, Razer's hubs on their port 4, an LG
+    /// monitor hub on USB-A 2, a controller on USB-A 3, the built-in Ethernet adapter and lighting
+    /// controller, and a USB-C display cable's billboard in Thunderbolt 2.
+    fn razer_tree() -> Vec<UsbNode> {
+        vec![
+            usb(1, None, 0x0210_0000, 0x1D5C, 1, "USB2.0 Hub", None, 9, 2, None, None),
+            usb(2, Some(1), 0x0214_0000, 0x1532, 0x0F2F, "USB2.0 Hub", None, 9, 2, None, None),
+            usb(3, Some(2), 0x0214_2000, 0x0BDA, 1, "USB2.1 Hub", None, 9, 2, None, None),
+            usb(4, Some(3), 0x0214_2200, 0x046D, 1, "USB Receiver", Some("Logitech"), 0, 2, None, None),
+            usb(5, Some(3), 0x0214_2300, 0x0BDA, 1, "LG Monitor Headset MIC", Some("LG Electronics Inc."), 0, 2, None, None),
+            usb(6, Some(2), 0x0214_3000, 0x045E, 1, "XBOX 360 For Windows", Some("ShanWan"), 255, 1, None, None),
+            usb(7, Some(2), 0x0214_6000, 0x1532, 0x0F21, "RAZER THUNDERBOLT 4 DOCK CHROMA", None, 0, 2, None, None),
+            usb(8, Some(1), 0x0212_0000, 0x2109, 1, "USB 2.0 BILLBOARD", Some("VIA Technologies Inc."), 0x11, 2, None, None),
+            usb(10, None, 0x0220_0000, 0x8087, 1, "USB3.0 Hub", None, 9, 2, None, None),
+            usb(11, Some(10), 0x0224_0000, 0x1532, 0x0F30, "USB3.0 Hub", None, 9, 2, None, None),
+            usb(12, Some(11), 0x0224_5000, 0x0BDA, 1, "USB 10/100/1000 LAN", None, 0, 3, Some("en7"), None),
+            usb(13, Some(11), 0x0224_2000, 0x0BDA, 1, "USB3.2 Hub", None, 9, 2, None, None),
+        ]
+    }
+
+    /// A Satechi Slim Hub Pro, plus a hub on another bus that must be left out.
+    fn satechi_tree() -> Vec<UsbNode> {
+        vec![
+            usb(1, None, 0x0010_0000, 0x1D5C, 1, "USB2.0 Hub", None, 9, 2, None, None),
+            usb(2, Some(1), 0x0012_0000, 0x05F6, 1, "USB2.0 Hub", None, 9, 2, None, None),
+            usb(3, Some(2), 0x0012_5000, 0x2109, 1, "USB Billboard Device", None, 254, 2, None, None),
+            usb(4, Some(2), 0x0012_3000, 0x3434, 1, "Keychron 4K Link", Some("Keychron"), 0, 2, None, None),
+            usb(5, Some(1), 0x0013_0000, 0x0639, 1, "Billboard", Some("Chrontel"), 0x11, 1, None, None),
+            usb(6, Some(1), 0x0014_0000, 0x046D, 1, "USB Receiver", Some("Logitech"), 0, 1, None, None),
+            usb(7, Some(1), 0x0015_0000, 0x310E, 0x0952, "ST-HT4SHM-US", Some("Sariana LLC dba Satechi"), 0, 1, None, Some("11AD1D0AB7B17E08371B0B00")),
+            usb(10, None, 0x0020_0000, 0x8087, 1, "USB3.0 Hub", None, 9, 2, None, None),
+            usb(11, Some(10), 0x0022_0000, 0x05F6, 1, "USB3.0 Hub", None, 9, 3, None, None),
+            usb(20, None, 0x0110_0000, 0x05E3, 1, "USB2.0 Hub", None, 9, 2, None, None),
+            usb(21, Some(20), 0x0111_0000, 0x1234, 1, "Flash Drive", None, 0, 2, None, None),
+        ]
+    }
+
+    fn names(port: &DockPort) -> Vec<&str> {
+        port.devices.iter().map(|d| d.name.as_str()).collect()
+    }
+
+    #[test]
+    fn port_number_is_the_first_location_digit_the_hub_leaves_empty() {
+        assert_eq!(port_number(0x0214_2000, 0x0214_0000), 2);
+        assert_eq!(port_number(0x0214_2300, 0x0214_2000), 3);
+        assert_eq!(port_number(0x0224_5000, 0x0224_0000), 5);
+    }
+
+    #[test]
+    fn razer_usb_a_ports_list_devices_behind_hubs_once_and_skip_internal_ones() {
+        let layout = build_layout(&DockModel::razer_thunderbolt_4(), &razer_tree(), &[]);
+        assert!(layout.is_present);
+        assert_eq!(layout.ethernet_interface.as_deref(), Some("en7"));
+        assert_eq!(layout.usb_a.len(), 4);
+        assert!(layout.usb_a[0].devices.is_empty());
+        assert_eq!(names(&layout.usb_a[1]), ["Logitech USB Receiver", "LG Monitor Headset MIC"]);
+        assert_eq!(names(&layout.usb_a[2]), ["ShanWan XBOX 360 For Windows"]);
+        assert!(layout.usb_a[3].devices.is_empty());
+        let thunderbolt: Vec<Vec<&str>> = layout.thunderbolt.iter().map(names).collect();
+        assert_eq!(thunderbolt, [vec![], vec!["USB-C Display Adapter"], vec![]]);
+    }
+
+    #[test]
+    fn thunderbolt_devices_behind_the_dock_take_the_free_ports() {
+        let mut tree = razer_tree();
+        tree.push(usb(20, Some(10), 0x0221_0000, 0x0781, 1, "Extreme SSD", Some("SanDisk"), 0, 4, None, None));
+        let switch = |id, parent, vendor, model, vendor_name: &str, model_name: &str| ThunderboltNode {
+            id,
+            parent_switch_id: parent,
+            vendor_id: Some(vendor),
+            model_id: model,
+            vendor_name: Some(vendor_name.into()),
+            model_name: Some(model_name.into()),
+        };
+        let thunderbolt = [
+            switch(100, None, 0x05AC, None, "Apple Inc.", "iOS"),
+            switch(101, Some(100), 0x1532, Some(0x122E), "Razer", "Thunderbolt 4 Dock"),
+            switch(102, Some(101), 0x05AC, Some(1), "Apple Inc.", "Studio Display"),
+            switch(103, Some(102), 0x1234, Some(1), "Other", "Daisy-chained Drive"),
+        ];
+        let layout = build_layout(&DockModel::razer_thunderbolt_4(), &tree, &thunderbolt);
+        assert_eq!(names(&layout.thunderbolt[0]), ["SanDisk Extreme SSD"]);
+        assert_eq!(names(&layout.thunderbolt[1]), ["USB-C Display Adapter"]);
+        assert_eq!(names(&layout.thunderbolt[2]), ["Apple Inc. Studio Display"]);
+    }
+
+    #[test]
+    fn satechi_ports_and_serial_come_from_its_own_bus() {
+        let layout = build_layout(&DockModel::satechi_slim_hub_pro(), &satechi_tree(), &[]);
+        assert!(layout.is_present);
+        assert_eq!(layout.serial_number.as_deref(), Some("11AD1D0AB7B17E08371B0B00"));
+        assert_eq!(layout.ethernet_interface, None);
+        let thunderbolt: Vec<Vec<&str>> = layout.thunderbolt.iter().map(names).collect();
+        assert_eq!(thunderbolt, [vec![], vec!["Keychron 4K Link"], vec!["USB-C Display Adapter"]]);
+        assert_eq!(layout.thunderbolt[2].devices[0].detail, "Alternate mode · Chrontel");
+        let usb_a: Vec<Vec<&str>> = layout.usb_a.iter().map(names).collect();
+        assert_eq!(usb_a, [vec!["Logitech USB Receiver"]]);
+    }
+
+    #[test]
+    fn each_model_only_finds_its_own_dock() {
+        assert!(!build_layout(&DockModel::satechi_slim_hub_pro(), &razer_tree(), &[]).is_present);
+        assert!(!build_layout(&DockModel::razer_thunderbolt_4(), &satechi_tree(), &[]).is_present);
+        let keyboard = [usb(1, None, 0x0100_0000, 0x1234, 1, "Keyboard", None, 0, 2, None, None)];
+        let empty = build_layout(&DockModel::razer_thunderbolt_4(), &keyboard, &[]);
+        assert!(!empty.is_present);
+        assert!(empty.usb_a.iter().all(|port| port.devices.is_empty()));
+    }
 }
