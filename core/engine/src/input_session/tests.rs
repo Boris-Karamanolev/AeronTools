@@ -1,6 +1,6 @@
 //! Unit tests: telling this app's own replies from device events, and coalescing queued writes.
 
-use aeron_protocols::hidpp::SOFTWARE_ID;
+use aeron_protocols::hidpp::{MxWheelMode, SOFTWARE_ID};
 use aeron_protocols::logitech_keyboard::BacklightEffect;
 
 use super::session::is_own_reply;
@@ -44,6 +44,23 @@ fn slider_burst_keeps_only_the_newest_level_and_any_duration_change() {
         DeviceWrite::KeyboardBacklightConfig { level: 5, duration_seconds: Some(30), .. }
     ));
     assert!(matches!(pending[1], DeviceWrite::KeyboardBacklightEffect(BacklightEffect::Waves)));
+}
+
+#[test]
+fn mx_slider_bursts_keep_only_the_newest_dpi_and_smart_shift() {
+    let smart_shift = |threshold| DeviceWrite::MxSmartShift {
+        mode: MxWheelMode::Ratchet,
+        enabled: true,
+        threshold,
+    };
+    let mut pending = Vec::new();
+    DeviceWrite::MxDpi(800).queue_into(&mut pending);
+    smart_shift(10).queue_into(&mut pending);
+    DeviceWrite::MxDpi(1600).queue_into(&mut pending);
+    smart_shift(30).queue_into(&mut pending);
+    assert_eq!(pending.len(), 2);
+    assert!(matches!(pending[0], DeviceWrite::MxDpi(1600)));
+    assert!(matches!(pending[1], DeviceWrite::MxSmartShift { threshold: 30, .. }));
 }
 
 #[test]

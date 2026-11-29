@@ -13,20 +13,16 @@ impl HidManager {
         );
         self.state.mx_master.dpi = clamped;
         self.stored.mx_dpi = true;
+        accessory_store::save(&self.state, &self.stored);
         if let Some((ref path, dev_idx)) = self.mx_master_path.clone() {
             if self.session_interest(path).is_some() {
-                let path = path.clone();
-                if let Some(session) = self.sessions.iter().find(|session| session.path == path) {
-                    if let Ok(mut live) = session.runtime.lock() {
-                        if let Some(mx) = live.mx.as_mut() {
-                            mx.dpi = clamped;
-                            mx.reapply_dpi = true;
-                        }
-                        live.pending.push(DeviceWrite::MxDpi(clamped));
+                self.update_live(path, |live| {
+                    if let Some(mx) = live.mx.as_mut() {
+                        mx.dpi = clamped;
+                        mx.reapply_dpi = true;
                     }
-                    session.wake();
-                }
-                accessory_store::save(&self.state, &self.stored);
+                });
+                self.enqueue(path, DeviceWrite::MxDpi(clamped));
                 return;
             }
             if let Some(dev) = self.open_path(path) {
@@ -51,26 +47,25 @@ impl HidManager {
         self.state.mx_master.wheel_mode = wheel_mode;
         self.state.mx_master.smart_shift_enabled = smart_shift_enabled;
         self.state.mx_master.smart_shift_threshold = clamped;
+        accessory_store::save(&self.state, &self.stored);
         if let Some((ref path, dev_idx)) = self.mx_master_path.clone() {
             if self.session_interest(path).is_some() {
-                let path = path.clone();
-                if let Some(session) = self.sessions.iter().find(|session| session.path == path) {
-                    if let Ok(mut live) = session.runtime.lock() {
-                        if let Some(mx) = live.mx.as_mut() {
-                            mx.wheel_mode = wheel_mode;
-                            mx.smart_shift_enabled = smart_shift_enabled;
-                            mx.smart_shift_threshold = clamped;
-                            mx.reapply_smart_shift = true;
-                        }
-                        live.pending.push(DeviceWrite::MxSmartShift {
-                            mode: wheel_mode,
-                            enabled: smart_shift_enabled,
-                            threshold: clamped,
-                        });
+                self.update_live(path, |live| {
+                    if let Some(mx) = live.mx.as_mut() {
+                        mx.wheel_mode = wheel_mode;
+                        mx.smart_shift_enabled = smart_shift_enabled;
+                        mx.smart_shift_threshold = clamped;
+                        mx.reapply_smart_shift = true;
                     }
-                    session.wake();
-                }
-                accessory_store::save(&self.state, &self.stored);
+                });
+                self.enqueue(
+                    path,
+                    DeviceWrite::MxSmartShift {
+                        mode: wheel_mode,
+                        enabled: smart_shift_enabled,
+                        threshold: clamped,
+                    },
+                );
                 return;
             }
             if let Some(dev) = self.open_path(path) {
