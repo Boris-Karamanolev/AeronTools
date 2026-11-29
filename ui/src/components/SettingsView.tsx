@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { Info, Monitor, Settings, Sliders } from "lucide-react";
+import { aeronApi } from "../api";
+import { useRun } from "../snapshotStore";
 import type { AppPreferences, AppSnapshot } from "../types";
 import { NO_CAPABILITIES } from "../types";
 import type { AccessoryKey } from "./AccessoriesSection";
@@ -8,11 +10,11 @@ import { firstConnectedAccessory } from "./settings/accessoryCatalog";
 import { AccessoriesTab } from "./settings/AccessoriesTab";
 import { DisplaysTab } from "./settings/DisplaysTab";
 import { GeneralTab } from "./settings/GeneralTab";
-import type { SettingsActions, SettingsPageProps } from "./settings/pageProps";
+import type { SettingsPageProps } from "./settings/pageProps";
 
 export type SettingsTab = "general" | "displays" | "accessories" | "about";
 
-interface SettingsViewProps extends SettingsActions {
+interface SettingsViewProps {
   snapshot: AppSnapshot;
   initialTab?: SettingsTab;
   initialAccessory?: AccessoryKey | null;
@@ -23,8 +25,8 @@ export function SettingsView({
   snapshot,
   initialTab = "general",
   initialAccessory = null,
-  ...actions
 }: SettingsViewProps) {
+  const run = useRun();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [userPickedAcc, setUserPickedAcc] = useState<boolean>(initialAccessory !== null);
   const [selectedAcc, setSelectedAcc] = useState<AccessoryKey>(
@@ -55,11 +57,10 @@ export function SettingsView({
   const acc = snapshot.accessories;
 
   const setPref = <K extends keyof AppPreferences>(key: K, value: AppPreferences[K]) => {
-    actions.onUpdatePreferences({ ...prefs, [key]: value });
+    void run(aeronApi.updatePreferences({ ...prefs, [key]: value }));
   };
 
   const page: SettingsPageProps = {
-    ...actions,
     snapshot,
     prefs,
     caps,

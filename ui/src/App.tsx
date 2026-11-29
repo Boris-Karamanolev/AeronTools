@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Coffee, Gamepad2 } from "lucide-react";
 import { aeronApi, isTauriRuntime } from "./api";
@@ -6,9 +6,9 @@ import { AccessoriesSection, type AccessoryKey } from "./components/AccessoriesS
 import { DisplayCard } from "./components/DisplayCard";
 import { HeaderBar } from "./components/HeaderBar";
 import { SettingsView, type SettingsTab } from "./components/SettingsView";
+import { RunProvider, useSnapshotStore } from "./snapshotStore";
 import { ThermalsCard } from "./components/ThermalsCard";
 import { WattageCard } from "./components/WattageCard";
-import type { AppSnapshot } from "./types";
 
 function formatCountdown(endsAtMs: number, nowMs: number): string {
   const remainingSec = Math.max(0, Math.floor((endsAtMs - nowMs) / 1000));
@@ -22,98 +22,26 @@ function formatCountdown(endsAtMs: number, nowMs: number): string {
 }
 
 export default function App() {
+  const store = useSnapshotStore();
+  return (
+    <RunProvider value={store.run}>
+      <Shell {...store} />
+    </RunProvider>
+  );
+}
+
+/** The popover, or the settings window when the URL asks for it. */
+function Shell({ snapshot, error, reload, run }: ReturnType<typeof useSnapshotStore>) {
   const isSettingsWindow =
     typeof window !== "undefined" &&
     new URLSearchParams(window.location.search).get("window") === "settings";
 
-  const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [selectedAccessory, setSelectedAccessory] = useState<AccessoryKey | null>(null);
   const [inlineSettingsOpen, setInlineSettingsOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const popoverRootRef = useRef<HTMLElement | null>(null);
   const lastPopoverHeightRef = useRef<number>(0);
-  const lastSliderEditAtRef = useRef<number>(0);
-  const displaySeqRef = useRef<Record<string, number>>({});
-
-  const load = useCallback(async () => {
-    try {
-      const startedAt = performance.now();
-      const data = await aeronApi.getSnapshot();
-      setSnapshot((prev) => {
-        // Don't let an in-flight background poll overwrite an active/recent display slider drag
-        if (prev && performance.now() - lastSliderEditAtRef.current < 600) {
-          return { ...data, displays: prev.displays };
-        }
-        if (prev && lastSliderEditAtRef.current > startedAt) {
-          return { ...data, displays: prev.displays };
-        }
-        return data;
-      });
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }, []);
-
-  // A brightness or volume slider drag: shown at once, then sent. A reply only lands if no
-  // newer edit of the same slider has started since.
-  const handleDisplayLevel = useCallback(
-    (field: "brightness" | "volume", id: string, level: number) => {
-      lastSliderEditAtRef.current = performance.now();
-      const key = `${field}:${id}`;
-      const seq = (displaySeqRef.current[key] ?? 0) + 1;
-      displaySeqRef.current[key] = seq;
-
-      // Optimistically update the display level without waiting on IPC
-      setSnapshot((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          displays: prev.displays.map((d) => (d.id === id ? { ...d, [field]: level } : d)),
-        };
-      });
-
-      const sent =
-        field === "brightness"
-          ? aeronApi.setDisplayBrightness(id, level)
-          : aeronApi.setDisplayVolume(id, level);
-      void sent.then((next) => {
-        if (displaySeqRef.current[key] === seq) {
-          setSnapshot((prev) => {
-            if (!prev) return next;
-            // Preserve any other slider currently being dragged
-            return {
-              ...next,
-              displays: next.displays.map((d) =>
-                d.id === id ? { ...d, [field]: level } : prev.displays.find((p) => p.id === d.id) ?? d
-              ),
-            };
-          });
-        }
-      });
-    },
-    []
-  );
-  const handleDisplayBrightness = useCallback(
-    (id: string, level: number) => handleDisplayLevel("brightness", id, level),
-    [handleDisplayLevel]
-  );
-  const handleDisplayVolume = useCallback(
-    (id: string, level: number) => handleDisplayLevel("volume", id, level),
-    [handleDisplayLevel]
-  );
-
-  useEffect(() => {
-    void load();
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void load();
-      }
-    }, 3000);
-    return () => window.clearInterval(interval);
-  }, [load]);
 
   // Live 1-second tick only while timed caffeine is active
   useEffect(() => {
@@ -136,14 +64,14 @@ export default function App() {
       if (ev.payload.accessory) {
         setSelectedAccessory(ev.payload.accessory as AccessoryKey);
       }
-      void load();
+      void reload();
     }).then((fn) => {
       unlisten = fn;
     });
     return () => {
       unlisten?.();
     };
-  }, [isSettingsWindow, load]);
+  }, [isSettingsWindow, reload]);
 
   const hasSnapshot = snapshot !== null;
 
@@ -156,18 +84,18 @@ export default function App() {
       const h = Math.ceil(el.getBoundingClientRect().height);
       if (h > 40 && h !== lastPopoverHeightRef.current) {
         lastPopoverHeightRef.current = h;
-        void aeronApi.resizePopover(h);
+        void run(aeronApi.resizePopover(h));
       }
     };
     updateSize();
     const observer = new ResizeObserver(updateSize);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [isSettingsWindow, hasSnapshot]);
+  }, [isSettingsWindow, hasSnapshot, run]);
 
   const openSettingsTarget = (tab: SettingsTab = "general", accessory?: AccessoryKey) => {
     if (isTauriRuntime()) {
-      void aeronApi.openSettings(tab, accessory);
+      void run(aeronApi.openSettings(tab, accessory));
     } else {
       setSettingsTab(tab);
       if (accessory) setSelectedAccessory(accessory);
@@ -198,38 +126,6 @@ export default function App() {
         snapshot={snapshot}
         initialTab={settingsTab}
         initialAccessory={selectedAccessory}
-        onRefresh={() => void aeronApi.refreshAll().then(setSnapshot)}
-        onUpdatePreferences={(next) => void aeronApi.updatePreferences(next).then(setSnapshot)}
-        onSetGameMode={(policy) => void aeronApi.setGameModePolicy(policy).then(setSnapshot)}
-        onSetCaffeine={(active, dur) => void aeronApi.setCaffeine(active, dur).then(setSnapshot)}
-        onDisplayBrightness={handleDisplayBrightness}
-        onDisplayVolume={handleDisplayVolume}
-        onDisplayMute={(id, muted) => void aeronApi.setDisplayMuted(id, muted).then(setSnapshot)}
-        onDisplayInput={(id, code) => void aeronApi.setDisplayInput(id, code).then(setSnapshot)}
-        onMxMasterDpi={(dpi) => void aeronApi.setMxMasterDpi(dpi).then(setSnapshot)}
-        onMxMasterSmartShift={(mode, enabled, threshold) =>
-          void aeronApi.setMxMasterSmartShift(mode, enabled, threshold).then(setSnapshot)
-        }
-        onLogitechGDpi={(dpi) => void aeronApi.setLogitechGDpi(dpi).then(setSnapshot)}
-        onLogitechGReportRate={(hz) =>
-          void aeronApi.setLogitechGReportRate(hz).then(setSnapshot)
-        }
-        onLogitechGTriggers={(triggers) =>
-          void aeronApi.setLogitechGTriggers(triggers).then(setSnapshot)
-        }
-        onMxKeyboardBacklight={(params) =>
-          void aeronApi.setMxKeyboardBacklight(params).then(setSnapshot)
-        }
-        onMxKeyboardFnInversion={(standardFn) =>
-          void aeronApi.setMxKeyboardFnInversion(standardFn).then(setSnapshot)
-        }
-        onGKeyboardLighting={(brightness, lighting) =>
-          void aeronApi.setGKeyboardLighting(brightness, lighting).then(setSnapshot)
-        }
-        onKeychronUpdate={(params) => void aeronApi.setKeychronSettings(params).then(setSnapshot)}
-        onRazerDockLighting={(brightness, lighting) =>
-          void aeronApi.setRazerDockLighting(brightness, lighting).then(setSnapshot)
-        }
       />
     );
   }
@@ -249,14 +145,7 @@ export default function App() {
         caffeine={snapshot.caffeine}
         gameMode={snapshot.gameMode}
         hasExternalDisplays={hasExternalDisplays}
-        onToggleCaffeine={() => void aeronApi.toggleCaffeine().then(setSnapshot)}
-        onSetCaffeine={(active, duration) =>
-          void aeronApi.setCaffeine(active, duration).then(setSnapshot)
-        }
-        onToggleGameMode={() => void aeronApi.toggleGameModeForced().then(setSnapshot)}
-        onSetGameMode={(policy) => void aeronApi.setGameModePolicy(policy).then(setSnapshot)}
         onOpenSettings={() => openSettingsTarget("general")}
-        onQuit={() => void aeronApi.quitApp()}
       />
 
       {/* External Displays Only (no internal monitor card) */}
@@ -265,14 +154,6 @@ export default function App() {
           key={display.id}
           display={display}
           showInputSwitching={prefs.showInputSwitching}
-          onBrightnessChange={(level) => handleDisplayBrightness(display.id, level)}
-          onVolumeChange={(level) => handleDisplayVolume(display.id, level)}
-          onToggleMute={() =>
-            void aeronApi.setDisplayMuted(display.id, !display.isMuted).then(setSnapshot)
-          }
-          onSelectInput={(code) =>
-            void aeronApi.setDisplayInput(display.id, code).then(setSnapshot)
-          }
         />
       ))}
 

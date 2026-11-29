@@ -231,36 +231,32 @@ export function LevelSliderRow({
   lowestLabel?: string;
   format?: (v: number) => string;
   disabled?: boolean;
-  onChange: (next: number) => void;
+  onChange: (next: number) => void | Promise<unknown>;
 }) {
-  const [live, setLive] = useState(value);
-  useEffect(() => setLive(value), [value]);
-
-  const label =
-    lowestLabel && live <= min
+  const label = (shown: number) =>
+    lowestLabel && shown <= min
       ? lowestLabel
       : format
-        ? format(live)
-        : String(Math.round(live));
+        ? format(shown)
+        : String(Math.round(shown));
 
   return (
     <LabeledRow title={title} disabled={disabled}>
-      <div className="flex items-center gap-[10px]">
-        <div className="w-[156px]">
-          <MacSlider
-            value={value}
-            min={min}
-            max={max}
-            step={step}
-            disabled={disabled}
-            ariaLabel={title}
-            onDisplayValueChange={setLive}
-            onChange={onChange}
-          />
-        </div>
-        <span className="font-mono-tabular w-[42px] text-right text-[11.5px] font-medium text-white/80">
-          {label}
-        </span>
+      <div className="flex w-[208px] items-center gap-[10px]">
+        <MacSlider
+          value={value}
+          min={min}
+          max={max}
+          step={step}
+          disabled={disabled}
+          ariaLabel={title}
+          onChange={onChange}
+          after={(shown) => (
+            <span className="font-mono-tabular w-[42px] shrink-0 text-right text-[11.5px] font-medium text-white/80">
+              {label(shown)}
+            </span>
+          )}
+        />
       </div>
     </LabeledRow>
   );

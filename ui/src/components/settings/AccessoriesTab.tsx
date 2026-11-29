@@ -1,4 +1,6 @@
 import { RefreshCw } from "lucide-react";
+import { aeronApi } from "../../api";
+import { useRun } from "../../snapshotStore";
 import { formatConnectionLabel } from "../AccessoriesSection";
 import { LabeledRow, MacStepper, MacToggle, SettingsSection, StatusDot } from "../SettingsPrimitives";
 import { ACCESSORIES } from "./accessoryCatalog";
@@ -6,7 +8,8 @@ import type { SettingsPageProps } from "./pageProps";
 
 /** The accessory picker, the selected accessory's status and settings, and battery alerts. */
 export function AccessoriesTab(page: SettingsPageProps) {
-  const { prefs, caps, acc, setPref, onRefresh, selectedAcc, setSelectedAcc, setUserPickedAcc } = page;
+  const { prefs, caps, acc, setPref, selectedAcc, setSelectedAcc, setUserPickedAcc } = page;
+  const run = useRun();
   const accessoryCatalog = ACCESSORIES.map((entry) => {
     const state = acc[entry.key];
     const wireless = "batteryPercent" in state ? state : null;
@@ -76,7 +79,7 @@ export function AccessoriesTab(page: SettingsPageProps) {
 
         <button
           type="button"
-          onClick={onRefresh}
+          onClick={() => void run(aeronApi.refreshAll())}
           title="Rescan HID & USB devices"
           className="aeron-btn !h-[30px] !w-[30px] shrink-0 self-start !mt-[7px] !p-0"
         >

@@ -1,17 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Coffee, Gamepad2, Power, Settings } from "lucide-react";
-import type { CaffeineState, GameModePolicy, GameModeState } from "../types";
+import { aeronApi } from "../api";
+import { useRun } from "../snapshotStore";
+import type { CaffeineState, GameModeState } from "../types";
 
 interface HeaderBarProps {
   caffeine: CaffeineState;
   gameMode: GameModeState;
   hasExternalDisplays: boolean;
-  onToggleCaffeine: () => void;
-  onSetCaffeine: (active: boolean, durationSeconds: number | null) => void;
-  onToggleGameMode: () => void;
-  onSetGameMode: (policy: GameModePolicy) => void;
   onOpenSettings: () => void;
-  onQuit: () => void;
 }
 
 const CAFFEINE_DURATIONS: Array<{ label: string; seconds: number | null }> = [
@@ -92,13 +89,9 @@ export function HeaderBar({
   caffeine,
   gameMode,
   hasExternalDisplays,
-  onToggleCaffeine,
-  onSetCaffeine,
-  onToggleGameMode,
-  onSetGameMode,
   onOpenSettings,
-  onQuit,
 }: HeaderBarProps) {
+  const run = useRun();
   const [openMenu, setOpenMenu] = useState<"caffeine" | "gamemode" | null>(null);
   const containerRef = useRef<HTMLElement | null>(null);
 
@@ -149,7 +142,7 @@ export function HeaderBar({
         >
           <button
             type="button"
-            onClick={onToggleGameMode}
+            onClick={() => void run(aeronApi.toggleGameModeForced())}
             title={`Game Mode (${gameModeStatusText}) – click to toggle`}
             className={`flex h-[26px] items-center rounded-l-[7px] pl-[7px] pr-[2px] transition-colors ${
               gameMode.isActive ? "text-[#30d158]" : "text-white/62 hover:text-white/92"
@@ -184,7 +177,7 @@ export function HeaderBar({
                   key={policy}
                   type="button"
                   onClick={() => {
-                    onSetGameMode(policy);
+                    void run(aeronApi.setGameModePolicy(policy));
                     setOpenMenu(null);
                   }}
                   className="flex w-full items-center justify-between rounded-[6px] px-2.5 py-[5.5px] text-left text-white/90 hover:bg-[#0a84ff] hover:text-white"
@@ -205,7 +198,7 @@ export function HeaderBar({
         >
           <button
             type="button"
-            onClick={onToggleCaffeine}
+            onClick={() => void run(aeronApi.toggleCaffeine())}
             title={caffeine.isActive ? "Caffeine on – click to turn off" : "Keep awake – click to toggle"}
             className={`flex h-[26px] items-center rounded-l-[7px] pl-[7px] pr-[2px] transition-colors ${
               caffeine.isActive ? "text-[#ff9f0a]" : "text-white/62 hover:text-white/92"
@@ -232,7 +225,7 @@ export function HeaderBar({
                   key={item.label}
                   type="button"
                   onClick={() => {
-                    onSetCaffeine(true, item.seconds);
+                    void run(aeronApi.setCaffeine(true, item.seconds));
                     setOpenMenu(null);
                   }}
                   className="flex w-full items-center justify-between rounded-[6px] px-2.5 py-[5.5px] text-left text-white/90 hover:bg-[#0a84ff] hover:text-white"
@@ -246,7 +239,7 @@ export function HeaderBar({
                   <button
                     type="button"
                     onClick={() => {
-                      onSetCaffeine(false, null);
+                      void run(aeronApi.setCaffeine(false, null));
                       setOpenMenu(null);
                     }}
                     className="w-full rounded-[6px] px-2.5 py-[5.5px] text-left text-[#ff9f0a] hover:bg-[#0a84ff] hover:text-white"
@@ -272,7 +265,7 @@ export function HeaderBar({
         {/* Quit */}
         <button
           type="button"
-          onClick={onQuit}
+          onClick={() => void run(aeronApi.quitApp())}
           title="Quit Aeron Tools"
           className="flex h-[26px] w-[26px] items-center justify-center rounded-[7px] text-white/55 transition-colors hover:bg-[#ff453a]/[0.16] hover:text-[#ff453a]"
         >

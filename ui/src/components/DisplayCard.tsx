@@ -9,29 +9,19 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { aeronApi } from "../api";
+import { useRun } from "../snapshotStore";
 import type { ExternalDisplayInfo } from "../types";
 import { MacSlider } from "./MacSlider";
 
 interface DisplayCardProps {
   display: ExternalDisplayInfo;
   showInputSwitching: boolean;
-  onBrightnessChange: (level: number) => void;
-  onVolumeChange: (level: number) => void;
-  onToggleMute: () => void;
-  onSelectInput: (code: number) => void;
 }
 
 /** A card for one external display; callers leave the built-in screen out. */
-export function DisplayCard({
-  display,
-  showInputSwitching,
-  onBrightnessChange,
-  onVolumeChange,
-  onToggleMute,
-  onSelectInput,
-}: DisplayCardProps) {
-  const [liveBrightness, setLiveBrightness] = useState(display.brightness);
-  const [liveVolume, setLiveVolume] = useState(display.volume);
+export function DisplayCard({ display, showInputSwitching }: DisplayCardProps) {
+  const run = useRun();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -81,7 +71,7 @@ export function DisplayCard({
                       key={src.code}
                       type="button"
                       onClick={() => {
-                        onSelectInput(src.code);
+                        void run(aeronApi.setDisplayInput(display.id, src.code));
                         setMenuOpen(false);
                       }}
                       className="flex w-full items-center justify-between rounded-[5px] px-2 py-[5px] text-left text-white/90 hover:bg-[#0a84ff] hover:text-white"
@@ -112,20 +102,23 @@ export function DisplayCard({
           max={1}
           step={0.01}
           ariaLabel={`${display.name} brightness`}
-          onDisplayValueChange={setLiveBrightness}
-          onChange={onBrightnessChange}
+          onChange={(level) => run(aeronApi.setDisplayBrightness(display.id, level))}
+          after={(shown) => (
+            <>
+              <Sun className="h-[12.5px] w-[14px] shrink-0 text-white/55" strokeWidth={2} />
+              <span className="font-mono-tabular w-[36px] shrink-0 text-right text-[11px] font-medium text-white/55">
+                {Math.round(shown * 100)}%
+              </span>
+            </>
+          )}
         />
-        <Sun className="h-[12.5px] w-[14px] shrink-0 text-white/55" strokeWidth={2} />
-        <span className="font-mono-tabular w-[36px] shrink-0 text-right text-[11px] font-medium text-white/55">
-          {Math.round(liveBrightness * 100)}%
-        </span>
       </div>
 
       {/* Volume Slider Row */}
       <div className="flex items-center gap-[8px]">
         <button
           type="button"
-          onClick={onToggleMute}
+          onClick={() => void run(aeronApi.setDisplayMuted(display.id, !display.isMuted))}
           title={display.isMuted ? "Unmute Monitor" : "Mute Monitor"}
           className={`flex h-[14px] w-[14px] shrink-0 items-center justify-center transition-colors ${
             display.isMuted ? "text-[#ff453a]" : "text-white/55 hover:text-white/85"
@@ -144,13 +137,16 @@ export function DisplayCard({
           step={0.01}
           disabled={display.isMuted}
           ariaLabel={`${display.name} volume`}
-          onDisplayValueChange={setLiveVolume}
-          onChange={onVolumeChange}
+          onChange={(level) => run(aeronApi.setDisplayVolume(display.id, level))}
+          after={(shown) => (
+            <>
+              <Volume2 className="h-[12.5px] w-[14px] shrink-0 text-white/55" strokeWidth={2} />
+              <span className="font-mono-tabular w-[36px] shrink-0 text-right text-[11px] font-medium text-white/55">
+                {display.isMuted ? "Mute" : `${Math.round(shown * 100)}%`}
+              </span>
+            </>
+          )}
         />
-        <Volume2 className="h-[12.5px] w-[14px] shrink-0 text-white/55" strokeWidth={2} />
-        <span className="font-mono-tabular w-[36px] shrink-0 text-right text-[11px] font-medium text-white/55">
-          {display.isMuted ? "Mute" : `${Math.round(liveVolume * 100)}%`}
-        </span>
       </div>
     </section>
   );

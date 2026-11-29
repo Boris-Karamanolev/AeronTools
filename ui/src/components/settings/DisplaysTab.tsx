@@ -1,10 +1,13 @@
 import { RefreshCw } from "lucide-react";
+import { aeronApi } from "../../api";
+import { useRun } from "../../snapshotStore";
 import { DisplayCard } from "../DisplayCard";
 import { LabeledRow, MacToggle, SettingsSection } from "../SettingsPrimitives";
 import type { SettingsPageProps } from "./pageProps";
 
 /** External displays and monitor controls. */
-export function DisplaysTab({ snapshot, prefs, caps, setPref, onRefresh, onDisplayBrightness, onDisplayVolume, onDisplayMute, onDisplayInput }: SettingsPageProps) {
+export function DisplaysTab({ snapshot, prefs, caps, setPref }: SettingsPageProps) {
+  const run = useRun();
   return (
     <div className="mx-auto max-w-[540px] space-y-6">
       <SettingsSection
@@ -38,7 +41,7 @@ export function DisplaysTab({ snapshot, prefs, caps, setPref, onRefresh, onDispl
           <h3 className="text-[12px] font-semibold text-white/82">
             Connected External Displays ({snapshot.displays.filter((d) => !d.isBuiltin).length})
           </h3>
-          <button type="button" onClick={onRefresh} className="aeron-btn">
+          <button type="button" onClick={() => void run(aeronApi.refreshAll())} className="aeron-btn">
             <RefreshCw className="h-[11px] w-[11px]" />
             <span>Rescan</span>
           </button>
@@ -53,15 +56,7 @@ export function DisplaysTab({ snapshot, prefs, caps, setPref, onRefresh, onDispl
             {snapshot.displays
               .filter((d) => !d.isBuiltin)
               .map((d) => (
-                <DisplayCard
-                  key={d.id}
-                  display={d}
-                  showInputSwitching={prefs.showInputSwitching}
-                  onBrightnessChange={(lvl) => onDisplayBrightness(d.id, lvl)}
-                  onVolumeChange={(lvl) => onDisplayVolume(d.id, lvl)}
-                  onToggleMute={() => onDisplayMute(d.id, !d.isMuted)}
-                  onSelectInput={(code) => onDisplayInput(d.id, code)}
-                />
+                <DisplayCard key={d.id} display={d} showInputSwitching={prefs.showInputSwitching} />
               ))}
           </div>
         )}
