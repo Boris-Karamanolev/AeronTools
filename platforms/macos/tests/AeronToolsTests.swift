@@ -131,9 +131,17 @@ struct WirelessDisplayTests {
         #expect(config.backingPixelWidth == 3840)
         #expect(config.backingPixelHeight == 2400)
 
+        // HiDPI is always registered at 2×, whatever the scale's own multiplier.
+        config.scale = .crisp
+        #expect(config.logicalWidth == 1920)
+        #expect(config.backingPixelWidth == 3840)
+        #expect(config.backingPixelHeight == 2400)
+
         config.scale = .compact
         #expect(config.logicalWidth == 2560)
         #expect(config.logicalHeight == 1600)
+        #expect(config.backingPixelWidth == 2560)
+        #expect(config.backingPixelHeight == 1600)
 
         let data = try JSONEncoder().encode(config)
         let decoded = try JSONDecoder().decode(WirelessDisplayConfig.self, from: data)
