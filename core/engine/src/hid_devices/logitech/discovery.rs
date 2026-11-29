@@ -195,11 +195,12 @@ impl HidManager {
                 .to_ascii_lowercase();
 
             // 1. MX Master (SmartShift / SmartShift Enhanced)
-            if let Some(smart_idx) = Self::resolve_feature(dev, dev_idx, hidpp::FEATURE_SMART_SHIFT_ENHANCED)
+            let enhanced_idx =
+                Self::resolve_feature(dev, dev_idx, hidpp::FEATURE_SMART_SHIFT_ENHANCED);
+            if let Some(smart_idx) = enhanced_idx
                 .or_else(|| Self::resolve_feature(dev, dev_idx, hidpp::FEATURE_SMART_SHIFT))
             {
-                let is_enhanced = Self::resolve_feature(dev, dev_idx, hidpp::FEATURE_SMART_SHIFT_ENHANCED)
-                    .is_some();
+                let is_enhanced = enhanced_idx.is_some();
                 seen.mx_master = true;
                 self.mx_master_path = Some((path.to_string(), dev_idx));
                 self.state.mx_master.connected = true;
@@ -302,16 +303,6 @@ impl HidManager {
                                 self.state.logitech_g_mouse.report_rate_hz = hz;
                             }
                         }
-                    }
-                }
-                if let Some(trig_idx) =
-                    Self::resolve_feature(dev, dev_idx, logitech_g::FEATURE_ANALOG_TRIGGERS)
-                {
-                    let get_pkt =
-                        hidpp::make_long_packet(dev_idx, trig_idx, 0, hidpp::SOFTWARE_ID, &[0x00]);
-                    if let Some(rep) = Self::hidpp_request(dev, &get_pkt) {
-                        // Function 0 is getInfo (limits), not the current trigger levels.
-                        let _ = logitech_g::parse_trigger_limits(&rep);
                     }
                 }
                 if self.state.logitech_g_mouse.triggers.is_none() {

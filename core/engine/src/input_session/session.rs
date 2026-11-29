@@ -17,7 +17,7 @@ use tracing::debug;
 
 use super::apply::{apply, perform_write, release};
 use super::discovery::discover;
-use super::telemetry::{absorb_telemetry, poll_battery};
+use super::telemetry::absorb_telemetry;
 use super::{DeviceRuntime, DeviceWrite, Interest};
 use crate::hid_devices::ChangeHook;
 use crate::hid_input::InputEffect;
@@ -306,7 +306,6 @@ fn reader(
         if last_battery.elapsed() >= BATTERY_REFRESH {
             last_battery = Instant::now();
             if let Ok(mut live) = runtime.lock() {
-                poll_battery(&dev, &mut live);
                 absorb_telemetry(&dev, &mut live);
             }
             state_changed = true;
