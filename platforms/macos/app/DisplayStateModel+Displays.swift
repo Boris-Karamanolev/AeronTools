@@ -106,7 +106,7 @@ extension DisplayStateModel {
             brightness: DisplayHardwareManager.shared.nativeBrightness(for: id) ?? saved?.brightness ?? 0.75,
             volume: saved?.volume ?? legacyVolume ?? 0.5,
             isMuted: saved?.isMuted ?? legacyMuted ?? false,
-            inputSources: saved?.inputSources ?? [],
+            inputSources: saved?.inputCodes ?? [],
             currentInput: nil,
             hasHardwareControl: true
         )

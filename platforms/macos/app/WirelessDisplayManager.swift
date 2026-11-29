@@ -16,10 +16,10 @@ public final class WirelessDisplayManager {
     @ObservationIgnored private let prefs = AppPreferencesStore.shared
     private var settings: CoreWirelessDisplaySettings { prefs.values.wirelessDisplay }
 
-    var connectionMode: ConnectionMode {
-        get { ConnectionMode(settings.connectionMode) }
+    var connectionMode: CoreWirelessConnectionMode {
+        get { settings.connectionMode }
         set {
-            prefs.update { $0.wirelessDisplay.connectionMode = newValue.core }
+            prefs.update { $0.wirelessDisplay.connectionMode = newValue }
             if newValue == .hotspotScreenOnly {
                 captivePortalBypassEnabled = true
             }
@@ -39,11 +39,13 @@ public final class WirelessDisplayManager {
         }
     }
 
-    var config: WirelessDisplayConfig {
-        get { WirelessDisplayConfig(settings) }
+    /// What is streamed and how. The connection settings in it are changed through the properties above,
+    /// which also act on the change.
+    var config: CoreWirelessDisplaySettings {
+        get { settings }
         set {
-            let oldValue = config
-            prefs.update { newValue.apply(to: &$0.wirelessDisplay) }
+            let oldValue = settings
+            prefs.update { $0.wirelessDisplay = newValue }
             syncLiveConfig(from: oldValue)
         }
     }
@@ -127,7 +129,7 @@ public final class WirelessDisplayManager {
         )
     }
 
-    private func syncLiveConfig(from oldConfig: WirelessDisplayConfig) {
+    private func syncLiveConfig(from oldConfig: CoreWirelessDisplaySettings) {
         touchManager.updateTarget(displayID: activeDisplayID, isEnabled: config.allowTouch)
         guard isStreaming else { return }
         pipeline?.jpegQuality = config.jpegQuality
@@ -136,7 +138,7 @@ public final class WirelessDisplayManager {
         let needsRebuild =
             oldConfig.preset != config.preset ||
             oldConfig.scale != config.scale ||
-            oldConfig.sourceType != config.sourceType ||
+            oldConfig.source != config.source ||
             oldConfig.fps != config.fps
 
         if needsRebuild {
@@ -226,7 +228,7 @@ public final class WirelessDisplayManager {
             refreshPermissions()
         }
 
-        log(.info, "Starting Wireless Display (\(config.preset.shortName)) in [\(connectionMode.rawValue)] mode…")
+        log(.info, "Starting Wireless Display (\(config.preset.shortName)) in [\(connectionMode.title)] mode…")
 
         sessionGeneration &+= 1
         let generation = sessionGeneration
@@ -342,11 +344,11 @@ public final class WirelessDisplayManager {
     }
 
     private func createAndStartPipeline(
-        for config: WirelessDisplayConfig
+        for config: CoreWirelessDisplaySettings
     ) async -> (CGDirectDisplayID, ScreenCapturePipeline, virtualDisplay: NSObject?) {
         var createdVirtualDisplay: NSObject?
         let targetDisplayID: CGDirectDisplayID
-        if config.sourceType == .virtualExtended {
+        if config.source == .virtualExtended {
             if let vID = virtualDisplayManager.createVirtualDisplay(
                 name: "Aeron Tools Wireless",
                 config: config
@@ -369,7 +371,7 @@ public final class WirelessDisplayManager {
             targetDisplayID: targetDisplayID,
             width: config.preset.width,
             height: config.preset.height,
-            fps: config.fps,
+            fps: Int(config.fps),
             jpegQuality: config.jpegQuality
         )
 

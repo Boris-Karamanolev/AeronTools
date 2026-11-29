@@ -40,7 +40,7 @@ final class VirtualDisplayManager {
     /// Returns the `CGDirectDisplayID` if creation succeeds, or `nil` if unavailable.
     func createVirtualDisplay(
         name: String = "Aeron Tools Wireless",
-        config: WirelessDisplayConfig
+        config: CoreWirelessDisplaySettings
     ) -> CGDirectDisplayID? {
         destroyVirtualDisplay()
 

@@ -69,36 +69,46 @@ struct KeyboardShortcutTests {
 struct TelemetryAndStoreTests {
     @Test("Menu bar stat text formats available readings and omits missing ones")
     func menuBarStatText() {
-        #expect(MenuBarStat.text(watts: 14.6, cpuCelsius: 52.3, showWatts: true, showTemperature: true) == "14.6 W · 52°")
-        #expect(MenuBarStat.text(watts: 14.6, cpuCelsius: nil, showWatts: true, showTemperature: true) == "14.6 W")
-        #expect(MenuBarStat.text(watts: nil, cpuCelsius: 52.3, showWatts: false, showTemperature: true) == "52°")
-        #expect(MenuBarStat.text(watts: 14.6, cpuCelsius: 52.3, showWatts: false, showTemperature: false).isEmpty)
+        #expect(CoreMenuBarStat.text(watts: 14.6, cpuCelsius: 52.3, showWatts: true, showTemperature: true) == "14.6 W · 52°")
+        #expect(CoreMenuBarStat.text(watts: 14.6, cpuCelsius: nil, showWatts: true, showTemperature: true) == "14.6 W")
+        #expect(CoreMenuBarStat.text(watts: nil, cpuCelsius: 52.3, showWatts: false, showTemperature: true) == "52°")
+        #expect(CoreMenuBarStat.text(watts: 14.6, cpuCelsius: 52.3, showWatts: false, showTemperature: false).isEmpty)
     }
 
     @Test("Fan speed fraction clamps neatly between 0 and 1 across normal and edge bounds")
     func fanFraction() {
-        let half = FanReading(id: 0, rpm: 2000, maxRPM: 4000, isManual: false)
-        #expect(half.fraction == 0.5)
-
-        let stopped = FanReading(id: 0, rpm: 0, maxRPM: 4000, isManual: false)
-        #expect(stopped.fraction == 0)
-
-        let degenerate = FanReading(id: 0, rpm: 2000, maxRPM: 0, isManual: false)
-        #expect(degenerate.fraction == 0)
+        func fan(rpm: UInt32, maxRpm: UInt32?) -> CoreFanReading {
+            CoreFanReading(index: 0, name: "Fan", rpm: rpm, maxRpm: maxRpm, isManual: false)
+        }
+        #expect(fan(rpm: 2000, maxRpm: 4000).fraction == 0.5)
+        #expect(fan(rpm: 0, maxRpm: 4000).fraction == 0)
+        #expect(fan(rpm: 5000, maxRpm: 4000).fraction == 1)
+        #expect(fan(rpm: 2000, maxRpm: 0).fraction == 0)
+        #expect(fan(rpm: 2000, maxRpm: nil).fraction == 0)
     }
 
-    @Test("MonitorSettings encodes and decodes cleanly")
-    @MainActor
-    func monitorSettingsCodableRoundTrip() throws {
-        let original = MonitorSettings(
-            brightness: 0.42,
-            volume: 0.8,
-            isMuted: true,
-            inputSources: [0x0F, 0x11]
+    @Test("A Mac without a battery reads as 0%")
+    func batteryPercent() {
+        var wattage = CoreWattageSnapshot(
+            supported: true, isPluggedIn: true, isCharging: false, batteryLevel: 83, systemLoadWatts: nil,
+            inputWatts: nil, adapterWatts: nil, batteryWatts: nil, voltage: nil, amperage: nil,
+            batteryHealthPercent: nil, cycleCount: nil, designCycleCount: nil
         )
-        let data = try JSONEncoder().encode(original)
-        let decoded = try JSONDecoder().decode(MonitorSettings.self, from: data)
-        #expect(decoded == original)
+        #expect(wattage.batteryPercent == 83)
+        wattage.batteryLevel = nil
+        #expect(wattage.batteryPercent == 0)
+    }
+
+    @Test("A monitor's input codes are stored as bytes and read back as a list")
+    func monitorInputCodes() {
+        var settings = CoreMonitorSettings.empty
+        #expect(settings.inputCodes == nil)
+        settings.inputCodes = [0x0F, 0x11]
+        #expect(settings.inputSources == Data([0x0F, 0x11]))
+        #expect(settings.inputCodes == [0x0F, 0x11])
+        // A monitor that lists no inputs is remembered as such, so it isn't asked again.
+        settings.inputCodes = []
+        #expect(settings.inputCodes == [])
     }
 }
 
@@ -116,16 +126,11 @@ struct WirelessDisplayTests {
         #expect(!NetworkEnvironmentService.isRFC1918PrivateIP("198.18.0.1"))
     }
 
-    @Test("WirelessDisplayConfig calculates logical and HiDPI backing pixel dimensions and round-trips JSON")
-    func wirelessConfigDimensionsAndCodable() throws {
-        var config = WirelessDisplayConfig(
-            sourceType: .virtualExtended,
-            preset: .teslaModel3Y,
-            scale: .retina,
-            fps: 30,
-            jpegQuality: 0.72,
-            allowTouch: true
-        )
+    @Test("Wireless Display settings give the logical and HiDPI backing pixel dimensions")
+    func wirelessDisplayDimensions() {
+        var config = SharedCoreEngine.defaultPreferences.wirelessDisplay
+        config.preset = .teslaModel3Y
+        config.scale = .retina
         #expect(config.logicalWidth == 1920)
         #expect(config.logicalHeight == 1200)
         #expect(config.backingPixelWidth == 3840)
@@ -142,10 +147,17 @@ struct WirelessDisplayTests {
         #expect(config.logicalHeight == 1600)
         #expect(config.backingPixelWidth == 2560)
         #expect(config.backingPixelHeight == 1600)
+    }
 
-        let data = try JSONEncoder().encode(config)
-        let decoded = try JSONDecoder().decode(WirelessDisplayConfig.self, from: data)
-        #expect(decoded == config)
+    @Test("Every Wireless Display choice is listed once, with its own picker title")
+    func wirelessChoicesAreListedOnce() {
+        func isDistinct<Choice: Hashable>(_ choices: [Choice], _ titles: [String]) -> Bool {
+            Set(choices).count == choices.count && Set(titles).count == choices.count
+        }
+        #expect(isDistinct(CoreWirelessConnectionMode.allCases, CoreWirelessConnectionMode.allCases.map(\.title)))
+        #expect(isDistinct(CoreWirelessDisplaySource.allCases, CoreWirelessDisplaySource.allCases.map(\.title)))
+        #expect(isDistinct(CoreWirelessDisplayPreset.allCases, CoreWirelessDisplayPreset.allCases.map(\.title)))
+        #expect(isDistinct(CoreWirelessDisplayScale.allCases, CoreWirelessDisplayScale.allCases.map(\.title)))
     }
 
     @Test("HTTPRequestParser waits for full Content-Length body across fragmented TCP chunks")
@@ -248,10 +260,14 @@ struct LastWindowQuitTests {
 struct GameModeStatusTests {
     @Test("Describes the state and policy; parsing is tested in the engine")
     func displayText() {
-        #expect(GameModeStatus(isActive: false, policy: .automatic).displayText == "Off · Automatic")
-        #expect(GameModeStatus(isActive: true, policy: .forcedOn).displayText == "On · Forced On")
-        #expect(GameModeStatus(isActive: true, policy: .forcedOn).isForcedOn)
-        #expect(!GameModeStatus(isActive: false, policy: .forcedOff).isForcedOn)
+        func state(isActive: Bool, _ policy: CoreGameModePolicy) -> CoreGameModeState {
+            CoreGameModeState(supported: true, isActive: isActive, policy: policy, backendName: "test")
+        }
+        #expect(state(isActive: false, .automatic).displayText == "Off · Automatic")
+        #expect(state(isActive: true, .forcedOn).displayText == "On · Forced On")
+        #expect(state(isActive: false, .forcedOff).displayText == "Off · Forced Off")
+        #expect(state(isActive: true, .forcedOn).isForcedOn)
+        #expect(!state(isActive: false, .forcedOff).isForcedOn)
     }
 }
 

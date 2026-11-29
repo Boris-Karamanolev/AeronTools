@@ -1,14 +1,24 @@
 import Foundation
 import CoreGraphics
 
+// What the Mac app adds to the engine's Wireless Display settings: the text the pickers show and the
+// sizes the virtual display and the stream are built from. The generated enums can't list their own
+// cases, so each `allCases` is written out in picker order.
+
 // MARK: - Connection Mode
 
-nonisolated enum ConnectionMode: String, CaseIterable, Identifiable, Codable, Sendable {
-    case sameNetwork = "Same Network (Wi-Fi / LAN)"
-    case hotspotSharedInternet = "Hotspot · Share Internet"
-    case hotspotScreenOnly = "Hotspot · Screen Only (Captive)"
+nonisolated extension CoreWirelessConnectionMode: CaseIterable, Identifiable {
+    public static let allCases: [CoreWirelessConnectionMode] = [.sameNetwork, .hotspotSharedInternet, .hotspotScreenOnly]
 
-    var id: String { rawValue }
+    public var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .sameNetwork: return "Same Network (Wi-Fi / LAN)"
+        case .hotspotSharedInternet: return "Hotspot · Share Internet"
+        case .hotspotScreenOnly: return "Hotspot · Screen Only (Captive)"
+        }
+    }
 
     var subtitle: String {
         switch self {
@@ -20,30 +30,30 @@ nonisolated enum ConnectionMode: String, CaseIterable, Identifiable, Codable, Se
             return "Local Wi-Fi hotspot for screen streaming only (intercepts captive portal checks)."
         }
     }
-
-    var systemImage: String {
-        switch self {
-        case .sameNetwork: return "wifi"
-        case .hotspotSharedInternet: return "personalhotspot"
-        case .hotspotScreenOnly: return "antenna.radiowaves.left.and.right"
-        }
-    }
 }
 
 // MARK: - Display Resolution Presets
 
-nonisolated enum DisplayPreset: String, CaseIterable, Identifiable, Codable, Sendable {
-    case teslaModel3Y = "Tesla 15.4\" (1920×1200)"
-    case teslaFullBrowser = "Tesla Browser Canvas (1920×1080)"
-    case ipadPro13 = "iPad Pro 13\" (2064×1548)"
-    case ipadAir11 = "iPad 11\" (1920×1340)"
-    case fhd16x9 = "Full HD 16:9 (1920×1080)"
-    case qhd16x9 = "QHD 16:9 (2560×1440)"
-    case wuxga16x10 = "WUXGA 16:10 (1920×1200)"
-    case hd720p = "Low Latency 720p (1280×720)"
-    case ultrawide = "Ultrawide 21:9 (2560×1080)"
+nonisolated extension CoreWirelessDisplayPreset: CaseIterable, Identifiable {
+    public static let allCases: [CoreWirelessDisplayPreset] = [
+        .teslaModel3Y, .teslaFullBrowser, .ipadPro13, .ipadAir11, .fhd16x9, .qhd16x9, .wuxga16x10, .hd720p, .ultrawide,
+    ]
 
-    var id: String { rawValue }
+    public var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .teslaModel3Y: return "Tesla 15.4\" (1920×1200)"
+        case .teslaFullBrowser: return "Tesla Browser Canvas (1920×1080)"
+        case .ipadPro13: return "iPad Pro 13\" (2064×1548)"
+        case .ipadAir11: return "iPad 11\" (1920×1340)"
+        case .fhd16x9: return "Full HD 16:9 (1920×1080)"
+        case .qhd16x9: return "QHD 16:9 (2560×1440)"
+        case .wuxga16x10: return "WUXGA 16:10 (1920×1200)"
+        case .hd720p: return "Low Latency 720p (1280×720)"
+        case .ultrawide: return "Ultrawide 21:9 (2560×1080)"
+        }
+    }
 
     var shortName: String {
         switch self {
@@ -100,13 +110,19 @@ nonisolated enum DisplayPreset: String, CaseIterable, Identifiable, Codable, Sen
 
 // MARK: - Display Scale
 
-nonisolated enum DisplayScale: String, CaseIterable, Identifiable, Codable, Sendable {
-    case compact = "0.75× (More Space)"
-    case standard = "1.0× (Native)"
-    case crisp = "1.5× (HiDPI Scaled)"
-    case retina = "2.0× (Retina HiDPI)"
+nonisolated extension CoreWirelessDisplayScale: CaseIterable, Identifiable {
+    public static let allCases: [CoreWirelessDisplayScale] = [.compact, .standard, .crisp, .retina]
 
-    var id: String { rawValue }
+    public var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .compact: return "0.75× (More Space)"
+        case .standard: return "1.0× (Native)"
+        case .crisp: return "1.5× (HiDPI Scaled)"
+        case .retina: return "2.0× (Retina HiDPI)"
+        }
+    }
 
     var multiplier: Double {
         switch self {
@@ -125,41 +141,24 @@ nonisolated enum DisplayScale: String, CaseIterable, Identifiable, Codable, Send
     }
 }
 
-// MARK: - Display Source Type
+// MARK: - Display Source
 
-nonisolated enum DisplaySourceType: String, CaseIterable, Identifiable, Codable, Sendable {
-    case virtualExtended = "Extended Virtual Display"
-    case mainDisplayMirror = "Mirror MacBook Screen"
+nonisolated extension CoreWirelessDisplaySource: CaseIterable, Identifiable {
+    public static let allCases: [CoreWirelessDisplaySource] = [.virtualExtended, .mainDisplayMirror]
 
-    var id: String { rawValue }
+    public var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .virtualExtended: return "Extended Virtual Display"
+        case .mainDisplayMirror: return "Mirror MacBook Screen"
+        }
+    }
 }
 
-// MARK: - Single Wireless Display Configuration
+// MARK: - Virtual display size
 
-nonisolated struct WirelessDisplayConfig: Codable, Equatable, Sendable {
-    var sourceType: DisplaySourceType
-    var preset: DisplayPreset
-    var scale: DisplayScale
-    var fps: Int
-    var jpegQuality: Double
-    var allowTouch: Bool
-
-    init(
-        sourceType: DisplaySourceType = .virtualExtended,
-        preset: DisplayPreset = .teslaModel3Y,
-        scale: DisplayScale = .standard,
-        fps: Int = 30,
-        jpegQuality: Double = 0.72,
-        allowTouch: Bool = true
-    ) {
-        self.sourceType = sourceType
-        self.preset = preset
-        self.scale = scale
-        self.fps = fps
-        self.jpegQuality = jpegQuality
-        self.allowTouch = allowTouch
-    }
-
+nonisolated extension CoreWirelessDisplaySettings {
     /// Logical point width exposed to macOS WindowServer. Never below 640.
     var logicalWidth: Int {
         max(640, logicalSize(of: preset.width))
@@ -184,115 +183,6 @@ nonisolated struct WirelessDisplayConfig: Codable, Equatable, Sendable {
     /// Only the compact scale changes the desktop size, by fitting more points into the preset's pixels.
     private func logicalSize(of pixels: Int) -> Int {
         scale == .compact ? Int((Double(pixels) / scale.multiplier).rounded()) : pixels
-    }
-}
-
-// MARK: - Stored in the shared engine preferences
-
-nonisolated extension ConnectionMode {
-    init(_ core: CoreWirelessConnectionMode) {
-        switch core {
-        case .sameNetwork: self = .sameNetwork
-        case .hotspotSharedInternet: self = .hotspotSharedInternet
-        case .hotspotScreenOnly: self = .hotspotScreenOnly
-        }
-    }
-
-    var core: CoreWirelessConnectionMode {
-        switch self {
-        case .sameNetwork: return .sameNetwork
-        case .hotspotSharedInternet: return .hotspotSharedInternet
-        case .hotspotScreenOnly: return .hotspotScreenOnly
-        }
-    }
-}
-
-nonisolated extension DisplaySourceType {
-    init(_ core: CoreWirelessDisplaySource) {
-        switch core {
-        case .virtualExtended: self = .virtualExtended
-        case .mainDisplayMirror: self = .mainDisplayMirror
-        }
-    }
-
-    var core: CoreWirelessDisplaySource {
-        switch self {
-        case .virtualExtended: return .virtualExtended
-        case .mainDisplayMirror: return .mainDisplayMirror
-        }
-    }
-}
-
-nonisolated extension DisplayPreset {
-    init(_ core: CoreWirelessDisplayPreset) {
-        switch core {
-        case .teslaModel3Y: self = .teslaModel3Y
-        case .teslaFullBrowser: self = .teslaFullBrowser
-        case .ipadPro13: self = .ipadPro13
-        case .ipadAir11: self = .ipadAir11
-        case .fhd16x9: self = .fhd16x9
-        case .qhd16x9: self = .qhd16x9
-        case .wuxga16x10: self = .wuxga16x10
-        case .hd720p: self = .hd720p
-        case .ultrawide: self = .ultrawide
-        }
-    }
-
-    var core: CoreWirelessDisplayPreset {
-        switch self {
-        case .teslaModel3Y: return .teslaModel3Y
-        case .teslaFullBrowser: return .teslaFullBrowser
-        case .ipadPro13: return .ipadPro13
-        case .ipadAir11: return .ipadAir11
-        case .fhd16x9: return .fhd16x9
-        case .qhd16x9: return .qhd16x9
-        case .wuxga16x10: return .wuxga16x10
-        case .hd720p: return .hd720p
-        case .ultrawide: return .ultrawide
-        }
-    }
-}
-
-nonisolated extension DisplayScale {
-    init(_ core: CoreWirelessDisplayScale) {
-        switch core {
-        case .compact: self = .compact
-        case .standard: self = .standard
-        case .crisp: self = .crisp
-        case .retina: self = .retina
-        }
-    }
-
-    var core: CoreWirelessDisplayScale {
-        switch self {
-        case .compact: return .compact
-        case .standard: return .standard
-        case .crisp: return .crisp
-        case .retina: return .retina
-        }
-    }
-}
-
-nonisolated extension WirelessDisplayConfig {
-    init(_ settings: CoreWirelessDisplaySettings) {
-        self.init(
-            sourceType: DisplaySourceType(settings.source),
-            preset: DisplayPreset(settings.preset),
-            scale: DisplayScale(settings.scale),
-            fps: Int(settings.fps),
-            jpegQuality: settings.jpegQuality,
-            allowTouch: settings.allowTouch
-        )
-    }
-
-    /// Writes this configuration's fields into `settings`, leaving the connection settings alone.
-    func apply(to settings: inout CoreWirelessDisplaySettings) {
-        settings.source = sourceType.core
-        settings.preset = preset.core
-        settings.scale = scale.core
-        settings.fps = UInt32(clamping: fps)
-        settings.jpegQuality = jpegQuality
-        settings.allowTouch = allowTouch
     }
 }
 

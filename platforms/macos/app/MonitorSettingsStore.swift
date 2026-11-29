@@ -1,23 +1,15 @@
 import Foundation
 
-/// What the app remembers about one external monitor, keyed by its EDID identity so it survives reconnects.
-nonisolated struct MonitorSettings: Codable, Equatable {
-    var brightness: Float?
-    var volume: Float?
-    var isMuted = false
-    /// Input codes from the monitor's capabilities string (slow to read, so cached). Empty means it reported none.
-    var inputSources: [UInt8]?
-}
+// What the app remembers about one external monitor, keyed by its EDID identity so it survives reconnects.
+nonisolated extension CoreMonitorSettings {
+    /// A monitor nothing has been remembered about yet.
+    static let empty = CoreMonitorSettings(brightness: nil, volume: nil, isMuted: false, inputSources: nil)
 
-nonisolated extension MonitorSettings {
-    init(_ core: CoreMonitorSettings) {
-        self.init(brightness: core.brightness, volume: core.volume, isMuted: core.isMuted,
-                  inputSources: core.inputSources.map { [UInt8]($0) })
-    }
-
-    var core: CoreMonitorSettings {
-        CoreMonitorSettings(brightness: brightness, volume: volume, isMuted: isMuted,
-                            inputSources: inputSources.map { Data($0) })
+    /// Input codes from the monitor's capabilities string (slow to read, so cached). Empty means it
+    /// reported none; nil means it hasn't been asked.
+    var inputCodes: [UInt8]? {
+        get { inputSources.map { [UInt8]($0) } }
+        set { inputSources = newValue.map { Data($0) } }
     }
 }
 
@@ -30,14 +22,15 @@ final class MonitorSettingsStore {
 
     private init() {}
 
-    func settings(for key: String) -> MonitorSettings? {
-        prefs.values.monitorSettings[key].map(MonitorSettings.init)
+    func settings(for key: String) -> CoreMonitorSettings? {
+        prefs.values.monitorSettings[key]
     }
 
-    func update(_ key: String, _ change: (inout MonitorSettings) -> Void) {
-        var value = settings(for: key) ?? MonitorSettings()
-        change(&value)
-        guard value != settings(for: key) else { return }
-        prefs.update { $0.monitorSettings[key] = value.core }
+    func update(_ key: String, _ change: (inout CoreMonitorSettings) -> Void) {
+        prefs.update {
+            var value = $0.monitorSettings[key] ?? .empty
+            change(&value)
+            $0.monitorSettings[key] = value
+        }
     }
 }

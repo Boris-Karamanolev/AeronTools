@@ -4,7 +4,7 @@ import Foundation
 
 nonisolated enum WebClientHTML {
     static func render(
-        config: WirelessDisplayConfig,
+        config: CoreWirelessDisplaySettings,
         touchEnabled: Bool
     ) -> String {
         let targetFPS = config.fps

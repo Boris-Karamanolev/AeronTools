@@ -63,7 +63,7 @@ struct WattageCardView: View {
                                 .foregroundStyle(snapshot.isCharging ? Color.green : Color.secondary)
                                 .frame(width: 14)
 
-                            Text(snapshot.isCharging ? "Battery Charging (\(snapshot.batteryLevel)%)" : "Battery Level (\(snapshot.batteryLevel)%)")
+                            Text(snapshot.isCharging ? "Battery Charging (\(snapshot.batteryPercent)%)" : "Battery Level (\(snapshot.batteryPercent)%)")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
 
@@ -80,7 +80,7 @@ struct WattageCardView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             } else {
-                                Text("\(snapshot.batteryLevel)%")
+                                Text("\(snapshot.batteryPercent)%")
                                     .font(.system(size: 11, weight: .medium, design: .rounded))
                                     .foregroundStyle(.secondary)
                             }
@@ -122,7 +122,7 @@ struct WattageCardView: View {
 
                                 Text(health)
                                     .font(.system(size: 11, weight: .medium, design: .rounded))
-                                    .foregroundStyle((snapshot.maximumCapacityPercent ?? 100) < 80 ? Color.orange : Color.primary)
+                                    .foregroundStyle((snapshot.batteryHealthPercent ?? 100) < 80 ? Color.orange : Color.primary)
                             }
                         }
                     }
@@ -153,7 +153,7 @@ struct WattageCardView: View {
     }
 
     @ViewBuilder
-    private func powerGaugeView(for snapshot: WattageSnapshot) -> some View {
+    private func powerGaugeView(for snapshot: CoreWattageSnapshot) -> some View {
         if snapshot.isPluggedIn, let adapter = snapshot.adapterWatts, adapter > 0 {
             let load = snapshot.systemLoadWatts ?? 0
             let ratio = min(1.0, max(0.0, load / Double(adapter)))
@@ -182,7 +182,7 @@ struct WattageCardView: View {
                 }
             }
         } else {
-            let levelRatio = min(1.0, max(0.0, Double(snapshot.batteryLevel) / 100.0))
+            let levelRatio = min(1.0, max(0.0, Double(snapshot.batteryPercent) / 100.0))
             VStack(spacing: 4) {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
@@ -202,7 +202,7 @@ struct WattageCardView: View {
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("\(snapshot.batteryLevel)%")
+                    Text("\(snapshot.batteryPercent)%")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
@@ -210,9 +210,9 @@ struct WattageCardView: View {
         }
     }
 
-    private func healthString(for snapshot: WattageSnapshot) -> String? {
+    private func healthString(for snapshot: CoreWattageSnapshot) -> String? {
         var parts: [String] = []
-        if let percent = snapshot.maximumCapacityPercent {
+        if let percent = snapshot.batteryHealthPercent {
             parts.append("\(percent)%")
         }
         if let cycles = snapshot.cycleCount {
@@ -225,7 +225,7 @@ struct WattageCardView: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private func telemetryString(for snapshot: WattageSnapshot, voltage: Double) -> String {
+    private func telemetryString(for snapshot: CoreWattageSnapshot, voltage: Double) -> String {
         if let amp = snapshot.amperage {
             return String(format: "%.1fV • %.2fA", voltage, abs(amp))
         }

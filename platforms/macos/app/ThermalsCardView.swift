@@ -9,12 +9,12 @@ struct ThermalsCardView: View {
         VStack(alignment: .leading, spacing: 10) {
             if telemetry.isThermalsSupported {
                 if let snapshot = telemetry.thermals {
-                    let tint = pressureColor(snapshot.thermalState)
+                    let tint = pressureColor(snapshot.pressure)
 
                     CardHeader(
                         systemImage: "thermometer.medium",
                         title: "Thermals",
-                        status: pressureLabel(snapshot.thermalState),
+                        status: pressureLabel(snapshot.pressure),
                         tint: tint,
                         dotColor: tint
                     ) {
@@ -105,7 +105,7 @@ struct ThermalsCardView: View {
         }
     }
 
-    private func fanRow(_ fan: FanReading, showsIndex: Bool) -> some View {
+    private func fanRow(_ fan: CoreFanReading, showsIndex: Bool) -> some View {
         VStack(spacing: 4) {
             HStack(spacing: 8) {
                 Image(systemName: "fan.fill")
@@ -113,7 +113,7 @@ struct ThermalsCardView: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 14)
 
-                Text(showsIndex ? "Fan \(fan.id + 1)" : "Fan")
+                Text(showsIndex ? "Fan \(fan.index + 1)" : "Fan")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
 
@@ -125,7 +125,7 @@ struct ThermalsCardView: View {
 
                 Spacer()
 
-                Text("\(Int(fan.rpm.rounded())) RPM")
+                Text("\(fan.rpm) RPM")
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundStyle(.primary)
 
@@ -159,23 +159,21 @@ struct ThermalsCardView: View {
         }
     }
 
-    private func pressureColor(_ state: ProcessInfo.ThermalState) -> Color {
-        switch state {
+    private func pressureColor(_ pressure: CoreThermalPressure) -> Color {
+        switch pressure {
         case .nominal: return .green
         case .fair: return .yellow
         case .serious: return .orange
         case .critical: return .red
-        @unknown default: return .secondary
         }
     }
 
-    private func pressureLabel(_ state: ProcessInfo.ThermalState) -> String {
-        switch state {
+    private func pressureLabel(_ pressure: CoreThermalPressure) -> String {
+        switch pressure {
         case .nominal: return "Normal Pressure"
         case .fair: return "Fair Pressure"
         case .serious: return "Serious Pressure"
         case .critical: return "Critical Pressure"
-        @unknown default: return "Unknown Pressure"
         }
     }
 }

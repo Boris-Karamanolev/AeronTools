@@ -1,15 +1,9 @@
 import Foundation
 import SwiftUI
 
-// MARK: - GameModePolicy & Status
+// MARK: - Game Mode policy and state
 
-nonisolated public enum GameModePolicy: String, CaseIterable, Identifiable, Equatable, Sendable {
-    case automatic = "auto"
-    case forcedOn = "on"
-    case forcedOff = "off"
-
-    public var id: String { rawValue }
-
+nonisolated extension CoreGameModePolicy {
     public var title: String {
         switch self {
         case .automatic: return "Automatic"
@@ -19,10 +13,7 @@ nonisolated public enum GameModePolicy: String, CaseIterable, Identifiable, Equa
     }
 }
 
-nonisolated public struct GameModeStatus: Equatable, Sendable {
-    public let isActive: Bool
-    public let policy: GameModePolicy
-
+nonisolated extension CoreGameModeState {
     public var isForcedOn: Bool {
         policy == .forcedOn
     }
@@ -40,7 +31,8 @@ nonisolated public struct GameModeStatus: Equatable, Sendable {
 public final class GameModeManager {
     public static let shared = GameModeManager()
 
-    public private(set) var status: GameModeStatus?
+    /// The engine's last answer. Nil while unknown, or when this Mac has no Game Mode.
+    public private(set) var status: CoreGameModeState?
     public private(set) var isUpdating: Bool = false
     private var errorMessage: String?
 
@@ -82,12 +74,12 @@ public final class GameModeManager {
         setPolicy(isForcedOn ? .automatic : .forcedOn)
     }
 
-    public func setPolicy(_ policy: GameModePolicy) {
+    public func setPolicy(_ policy: CoreGameModePolicy) {
         guard !isUpdating else { return }
         isUpdating = true
         Task {
             defer { isUpdating = false }
-            if let state = await SharedCoreEngine.shared.setGameMode(CoreGameModePolicy(policy)) {
+            if let state = await SharedCoreEngine.shared.setGameMode(policy) {
                 apply(state)
             } else {
                 errorMessage = "Unable to set Game Mode"
@@ -102,27 +94,7 @@ public final class GameModeManager {
             errorMessage = "Unavailable"
             return
         }
-        status = GameModeStatus(isActive: state.isActive, policy: GameModePolicy(state.policy))
+        status = state
         errorMessage = nil
-    }
-}
-
-private extension GameModePolicy {
-    init(_ policy: CoreGameModePolicy) {
-        switch policy {
-        case .automatic: self = .automatic
-        case .forcedOn: self = .forcedOn
-        case .forcedOff: self = .forcedOff
-        }
-    }
-}
-
-private extension CoreGameModePolicy {
-    init(_ policy: GameModePolicy) {
-        switch policy {
-        case .automatic: self = .automatic
-        case .forcedOn: self = .forcedOn
-        case .forcedOff: self = .forcedOff
-        }
     }
 }
