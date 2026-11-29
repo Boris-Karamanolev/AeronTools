@@ -3,12 +3,12 @@ import SwiftUI
 // MARK: - ThermalsCardView
 
 struct ThermalsCardView: View {
-    @Bindable var manager = ThermalManager.shared
+    private var telemetry: TelemetryManager { .shared }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if manager.isSupported {
-                if let snapshot = manager.currentSnapshot {
+            if telemetry.isThermalsSupported {
+                if let snapshot = telemetry.thermals {
                     let tint = pressureColor(snapshot.thermalState)
 
                     CardHeader(

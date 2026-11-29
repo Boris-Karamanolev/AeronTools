@@ -3,13 +3,13 @@ import SwiftUI
 // MARK: - WattageCardView (macOS Native Popover Style)
 
 struct WattageCardView: View {
-    @Bindable var manager = WattageManager.shared
+    private var telemetry: TelemetryManager { .shared }
     var model = DisplayStateModel.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if manager.isSupported {
-                if let snapshot = manager.currentSnapshot {
+            if telemetry.isWattageSupported {
+                if let snapshot = telemetry.wattage {
                     let tint: Color = snapshot.isPluggedIn ? .green : .orange
 
                     CardHeader(

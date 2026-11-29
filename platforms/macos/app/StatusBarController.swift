@@ -233,8 +233,8 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
         let stat = model.menuBarStat
         let text = MenuBarStat.text(
-            watts: WattageManager.shared.currentSnapshot?.systemLoadWatts,
-            cpuCelsius: ThermalManager.shared.currentSnapshot?.cpuCelsius,
+            watts: TelemetryManager.shared.wattage?.systemLoadWatts,
+            cpuCelsius: TelemetryManager.shared.thermals?.cpuCelsius,
             showWatts: stat.showsWatts,
             showTemperature: stat.showsTemperature
         )
@@ -269,7 +269,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     // MARK: - Telemetry Polling
 
     /// Sensors are polled only while something shows them: an enabled card in the open popover, or a live
-    /// stat in the menu bar.
+    /// stat in the menu bar. One poll reads power and temperatures together.
     private func updateTelemetry() {
         let popoverShown = popover?.isShown == true
         let stat = model.menuBarStat
@@ -278,16 +278,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         let wantsWattage = (popoverShown && model.showWattageMeter) || (menuBarVisible && stat.showsWatts)
         let wantsThermals = (popoverShown && model.showThermals) || (menuBarVisible && stat.showsTemperature)
 
-        if wantsWattage {
-            WattageManager.shared.startMonitoring()
-        } else {
-            WattageManager.shared.stopMonitoring()
-        }
-        if wantsThermals {
-            ThermalManager.shared.startMonitoring()
-        } else {
-            ThermalManager.shared.stopMonitoring()
-        }
+        TelemetryManager.shared.setMonitoring(wantsWattage || wantsThermals)
     }
 
     // MARK: - NSPopoverDelegate
