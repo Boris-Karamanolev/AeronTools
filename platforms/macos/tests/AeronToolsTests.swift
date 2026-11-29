@@ -433,44 +433,14 @@ struct LastWindowQuitTests {
 
 // MARK: - macOS Game Mode
 
-@Suite("macOS Game Mode gamepolicyctl status parsing")
+@Suite("Game Mode status text")
 struct GameModeStatusTests {
-    @Test("Parses automatic, forced on and forced off outputs from gamepolicyctl")
-    func parseGamePolicyOutputs() {
-        let autoOff = """
-        Game mode is off.
-        Game mode enablement policy is currently automatic. The system must meet all specified requirements to enable game mode.
-        """
-        let parsedAutoOff = GameModeManager.parseStatusOutput(autoOff)
-        #expect(parsedAutoOff == GameModeStatus(isActive: false, policy: .automatic))
-        #expect(parsedAutoOff?.displayText == "Off · Automatic")
-        #expect(parsedAutoOff?.isForcedOn == false)
-
-        let forcedOn = """
-        Game mode is on.
-        Game mode enablement policy is currently disabled. Game mode is forced always on.
-        """
-        let parsedForcedOn = GameModeManager.parseStatusOutput(forcedOn)
-        #expect(parsedForcedOn == GameModeStatus(isActive: true, policy: .forcedOn))
-        #expect(parsedForcedOn?.displayText == "On · Forced On")
-        #expect(parsedForcedOn?.isForcedOn == true)
-
-        let forcedOff = """
-        Game mode is off.
-        Game mode enablement policy is currently disabled. Game mode is forced always off.
-        """
-        let parsedForcedOff = GameModeManager.parseStatusOutput(forcedOff)
-        #expect(parsedForcedOff == GameModeStatus(isActive: false, policy: .forcedOff))
-        #expect(parsedForcedOff?.displayText == "Off · Forced Off")
-        #expect(parsedForcedOff?.isForcedOn == false)
-
-        let ansiForcedOn = "Game mode is \u{001B}[0;32mon\u{001B}[0;0m.\u{001B}[0;33m\u{001B}[0;0m\nGame mode enablement policy is currently disabled. Game mode is forced always on.\n"
-        #expect(GameModeManager.parseStatusOutput(ansiForcedOn) == GameModeStatus(isActive: true, policy: .forcedOn))
-
-        let ansiAutoOff = "Game mode is \u{001B}[0;31moff\u{001B}[0;0m.\nGame mode enablement policy is currently automatic. The system must meet all specified requirements to enable game mode.\n"
-        #expect(GameModeManager.parseStatusOutput(ansiAutoOff) == GameModeStatus(isActive: false, policy: .automatic))
-
-        #expect(GameModeManager.parseStatusOutput("unexpected output") == nil)
+    @Test("Describes the state and policy; parsing is tested in the engine")
+    func displayText() {
+        #expect(GameModeStatus(isActive: false, policy: .automatic).displayText == "Off · Automatic")
+        #expect(GameModeStatus(isActive: true, policy: .forcedOn).displayText == "On · Forced On")
+        #expect(GameModeStatus(isActive: true, policy: .forcedOn).isForcedOn)
+        #expect(!GameModeStatus(isActive: false, policy: .forcedOff).isForcedOn)
     }
 }
 
