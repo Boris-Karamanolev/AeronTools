@@ -20,6 +20,7 @@ use aeron_protocols::models::{
 };
 
 use crate::accessories_cell::AccessoriesCell;
+use crate::accessory_store;
 use crate::battery_alerts;
 use crate::hid_devices::HidManager;
 use crate::keep_awake::KeepAwake;
@@ -245,6 +246,8 @@ impl AeronCore {
         // Preferences still waiting for the debounce are written now.
         self.prefs_saver.shut_down();
         lock(&self.hid).shutdown();
+        // Accessory settings still waiting for the debounce are written now.
+        accessory_store::flush();
         let mut guard = lock(&self.inner);
         guard.keep_awake = KeepAwake::default();
         if guard.caffeine.is_active {
