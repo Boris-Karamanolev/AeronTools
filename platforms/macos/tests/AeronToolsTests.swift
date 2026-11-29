@@ -11,13 +11,17 @@ struct DDCProtocolTests {
     @Test("XOR checksum starts from the 0x6E ^ 0x51 seed and covers every packet byte")
     func checksumComputation() {
         let bytes: [UInt8] = [0x82, 0x01, 0x10]
-        #expect(DDCProtocol.checksummed(bytes) == bytes + [(0x6E ^ 0x51) ^ 0x82 ^ 0x01 ^ 0x10])
+        let checksum: UInt8 = (0x6E ^ 0x51) ^ 0x82 ^ 0x01 ^ 0x10
+        #expect(DDCProtocol.checksummed(bytes) == bytes + [checksum])
     }
 
     @Test("GET VCP request is 4 bytes with a valid seeded checksum")
     func getRequestLayout() {
         let packet = DDCProtocol.getVCPPacket(DDCVCP.brightness)
-        #expect(packet == [0x82, 0x01, 0x10, (0x6E ^ 0x51) ^ 0x82 ^ 0x01 ^ 0x10])
+        // Typed apart from the macro: inferring the checksum's type inside #expect times out on some compilers.
+        let checksum: UInt8 = (0x6E ^ 0x51) ^ 0x82 ^ 0x01 ^ 0x10
+        let expected: [UInt8] = [0x82, 0x01, 0x10, checksum]
+        #expect(packet == expected)
     }
 
     @Test("SET VCP request splits a 16-bit value into high and low bytes")
