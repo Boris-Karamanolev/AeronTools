@@ -17,7 +17,8 @@ use crate::ddc_queue::{DdcWriteQueue, Spacing};
 const DDC_MIN_WRITE_SPACING: Duration = Duration::from_millis(35);
 
 pub(super) fn write_queue() -> DdcWriteQueue<usize, ()> {
-    DdcWriteQueue::new(Spacing::PerMonitor(DDC_MIN_WRITE_SPACING), |display_index: &usize, _: &(), vcp, value| {
+    let read_max = |display_index: &usize, _: &(), vcp| read_max_sync(*display_index, vcp);
+    DdcWriteQueue::new(Spacing::PerMonitor(DDC_MIN_WRITE_SPACING), read_max, |display_index: &usize, _: &(), vcp, value| {
         if let Err(err) = write_vcp_sync(*display_index, vcp, value.into()) {
             warn!("Windows DDC write failed (monitor {display_index}, VCP 0x{vcp:02X}={value}): {err}");
         }
@@ -74,6 +75,17 @@ fn write_vcp_sync(display_index: usize, vcp_code: u8, value: u32) -> Result<(), 
             Ok(())
         }
     })
+}
+
+/// The maximum the monitor reports for a VCP code.
+fn read_max_sync(display_index: usize, vcp_code: u8) -> Option<u16> {
+    let mut max = None;
+    let _ = with_physical_monitors(display_index, |pm| {
+        max = read_vcp(pm.hPhysicalMonitor, vcp_code)
+            .map(|(_, maximum)| u16::try_from(maximum).unwrap_or(u16::MAX));
+        Ok(())
+    });
+    max
 }
 
 pub(super) fn read_vcp(handle: *mut c_void, code: u8) -> Option<(u32, u32)> {

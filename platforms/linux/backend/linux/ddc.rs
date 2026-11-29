@@ -18,7 +18,8 @@ const I2C_SLAVE: libc::c_ulong = 0x0703;
 const WRITE_SPACING: Duration = Duration::from_millis(30);
 
 pub(super) fn write_queue() -> DdcWriteQueue<String, ()> {
-    DdcWriteQueue::new(Spacing::AfterEveryWrite(WRITE_SPACING), |bus: &String, _: &(), vcp, value| {
+    let read_max = |bus: &String, _: &(), vcp| linux_get_vcp(bus, vcp).map(|(_, max)| max);
+    DdcWriteQueue::new(Spacing::AfterEveryWrite(WRITE_SPACING), read_max, |bus: &String, _: &(), vcp, value| {
         if let Err(err) = linux_set_vcp(bus, vcp, value) {
             debug!("Linux DDC write failed (bus={bus}, vcp=0x{vcp:02X}): {err}");
         }
