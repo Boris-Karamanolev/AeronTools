@@ -69,6 +69,12 @@ pub trait PlatformBackend: Send {
     fn displays_mut(&mut self) -> &mut DisplayList;
     /// Queues a DDC/CI write to a display and returns at once. A display without DDC/CI is skipped.
     fn write_display_vcp(&mut self, display_id: &str, vcp: u8, value: u16);
+    /// Queues a 0-1 level for a display whose maximum for `vcp` nobody has read, and returns at
+    /// once. A backend with a write queue has its worker read the maximum first and scale to it.
+    fn write_display_level(&mut self, display_id: &str, vcp: u8, level: f32) {
+        let value = display_list::scale_level(level, display_list::DEFAULT_VCP_MAX);
+        self.write_display_vcp(display_id, vcp, value);
+    }
     /// What a monitor's DDC/CI range is remembered under. Override it where a display id can come
     /// to mean a different monitor.
     fn monitor_key(&self, display_id: &str) -> String {

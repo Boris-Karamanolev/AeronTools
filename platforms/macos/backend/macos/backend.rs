@@ -27,6 +27,7 @@ impl PlatformBackend for MacosBackend {
 
         self.rediscover_av_services();
         self.ddc_queue.forget_sent();
+        self.ddc_queue.ask_again();
         self.displays.clear();
         let display_names = discover_macos_display_names();
 
@@ -75,6 +76,16 @@ impl PlatformBackend for MacosBackend {
         };
         if let Some(service) = self.av_service_for_write(id).and_then(RetainedCF::retain) {
             self.ddc_queue.enqueue(id, service, vcp, value);
+        }
+    }
+
+    fn write_display_level(&mut self, display_id: &str, vcp: u8, level: f32) {
+        let Some(id) = parse_cg_id(display_id) else {
+            return;
+        };
+        let range = self.displays.range(&self.monitor_key(display_id), vcp);
+        if let Some(service) = self.av_service_for_write(id).and_then(RetainedCF::retain) {
+            self.ddc_queue.enqueue_level(id, service, vcp, level, range);
         }
     }
 

@@ -21,6 +21,7 @@ impl PlatformBackend for LinuxBackend {
 
     fn refresh_displays(&mut self) {
         self.ddc_queue.forget_sent();
+        self.ddc_queue.ask_again();
         self.read_ddc_displays();
     }
 
@@ -35,6 +36,13 @@ impl PlatformBackend for LinuxBackend {
     fn write_display_vcp(&mut self, display_id: &str, vcp: u8, value: u16) {
         if let Some(bus) = self.bus_for_display(display_id) {
             self.ddc_queue.enqueue(bus, (), vcp, value);
+        }
+    }
+
+    fn write_display_level(&mut self, display_id: &str, vcp: u8, level: f32) {
+        if let Some(bus) = self.bus_for_display(display_id) {
+            let range = self.displays.range(display_id, vcp);
+            self.ddc_queue.enqueue_level(bus, (), vcp, level, range);
         }
     }
 

@@ -17,6 +17,7 @@ impl PlatformBackend for WindowsBackend {
     }
 
     fn refresh_displays(&mut self) {
+        self.ddc_queue.ask_again();
         self.read_displays();
     }
 
@@ -32,6 +33,14 @@ impl PlatformBackend for WindowsBackend {
         let index = display_id.strip_prefix("win-").and_then(|s| s.parse::<usize>().ok());
         if let Some(index) = index {
             self.ddc_queue.enqueue(index, (), vcp, value);
+        }
+    }
+
+    fn write_display_level(&mut self, display_id: &str, vcp: u8, level: f32) {
+        let index = display_id.strip_prefix("win-").and_then(|s| s.parse::<usize>().ok());
+        if let Some(index) = index {
+            let range = self.displays.range(display_id, vcp);
+            self.ddc_queue.enqueue_level(index, (), vcp, level, range);
         }
     }
 

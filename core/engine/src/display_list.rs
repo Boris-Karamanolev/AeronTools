@@ -2,6 +2,7 @@
 //! scale a level to the monitor's range, queue the DDC/CI write, update the listed display.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use aeron_protocols::ddc::{self, vcp};
 use aeron_protocols::models::{ExternalDisplayInfo, InputSourceOption};
@@ -9,13 +10,20 @@ use aeron_protocols::models::{ExternalDisplayInfo, InputSourceOption};
 use crate::PlatformBackend;
 
 /// The range assumed for a monitor that hasn't reported one. Most use 0-100.
-const DEFAULT_VCP_MAX: u16 = 100;
+pub(crate) const DEFAULT_VCP_MAX: u16 = 100;
+
+/// The maximum each monitor reported per VCP code, by `PlatformBackend::monitor_key`. Shared with
+/// the DDC/CI write queue, whose worker reads a maximum nobody has read yet.
+type Maxima = Arc<Mutex<HashMap<(String, u8), u16>>>;
+
+fn lock(maxima: &Maxima) -> MutexGuard<'_, HashMap<(String, u8), u16>> {
+    maxima.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 #[derive(Default)]
 pub struct DisplayList {
     displays: Vec<ExternalDisplayInfo>,
-    /// The maximum each monitor reported per VCP code, by `PlatformBackend::monitor_key`.
-    maxima: HashMap<(String, u8), u16>,
+    maxima: Maxima,
 }
 
 impl DisplayList {
@@ -26,7 +34,7 @@ impl DisplayList {
     /// Empties the list before the displays are read again. Their ranges go too.
     pub fn clear(&mut self) {
         self.displays.clear();
-        self.maxima.clear();
+        lock(&self.maxima).clear();
     }
 
     pub fn push(&mut self, display: ExternalDisplayInfo) {
@@ -36,17 +44,42 @@ impl DisplayList {
     /// Remembers the maximum a monitor reported for a VCP code, which level writes are scaled to.
     /// A monitor that reports 0 keeps the default.
     pub fn record_max(&mut self, monitor_key: &str, vcp: u8, max: u16) {
-        if max > 0 {
-            self.maxima.insert((monitor_key.to_string(), vcp), max);
-        }
+        self.range(monitor_key, vcp).record(max);
     }
 
-    fn max(&self, monitor_key: &str, vcp: u8) -> u16 {
-        self.maxima
-            .get(&(monitor_key.to_string(), vcp))
-            .copied()
-            .unwrap_or(DEFAULT_VCP_MAX)
+    /// One monitor's range for one VCP code, for the write queue to read and fill in.
+    pub(crate) fn range(&self, monitor_key: &str, vcp: u8) -> VcpRange {
+        VcpRange {
+            maxima: Arc::clone(&self.maxima),
+            key: (monitor_key.to_string(), vcp),
+        }
     }
+}
+
+/// A monitor's maximum for one VCP code, in the list it came from. It outlives the engine lock,
+/// so the write queue's worker can record a maximum it read.
+pub(crate) struct VcpRange {
+    maxima: Maxima,
+    key: (String, u8),
+}
+
+impl VcpRange {
+    /// The maximum the monitor reported, if it was read.
+    pub(crate) fn max(&self) -> Option<u16> {
+        lock(&self.maxima).get(&self.key).copied()
+    }
+
+    /// A monitor that reports 0 keeps the default.
+    pub(crate) fn record(&self, max: u16) {
+        if max > 0 {
+            lock(&self.maxima).insert(self.key.clone(), max);
+        }
+    }
+}
+
+/// A 0-1 level as the value to write to a monitor whose maximum is `max`.
+pub(crate) fn scale_level(level: f32, max: u16) -> u16 {
+    (level.clamp(0.0, 1.0) * f32::from(max)).round() as u16
 }
 
 /// The inputs to offer for a monitor until its own list is known.
@@ -69,17 +102,16 @@ pub(crate) enum DisplayChange {
 /// Queues the DDC/CI write for a change and updates the listed display to match. A level is
 /// clamped and scaled to the maximum the monitor reported.
 pub(crate) fn apply_change(backend: &mut dyn PlatformBackend, display_id: &str, change: DisplayChange) {
-    let scaled = |code: u8, level: f32| {
-        let max = backend.displays().max(&backend.monitor_key(display_id), code);
-        (level.clamp(0.0, 1.0) * f32::from(max)).round() as u16
-    };
-    let (code, value) = match change {
-        DisplayChange::Brightness(level) => (vcp::BRIGHTNESS, scaled(vcp::BRIGHTNESS, level)),
-        DisplayChange::Volume(level) => (vcp::AUDIO_SPEAKER_VOLUME, scaled(vcp::AUDIO_SPEAKER_VOLUME, level)),
-        DisplayChange::Muted(muted) => (vcp::AUDIO_MUTE, if muted { 1 } else { 2 }),
-        DisplayChange::Input(input) => (vcp::INPUT_SOURCE, u16::from(input)),
-    };
-    backend.write_display_vcp(display_id, code, value);
+    match change {
+        DisplayChange::Brightness(level) => write_level(backend, display_id, vcp::BRIGHTNESS, level),
+        DisplayChange::Volume(level) => write_level(backend, display_id, vcp::AUDIO_SPEAKER_VOLUME, level),
+        DisplayChange::Muted(muted) => {
+            backend.write_display_vcp(display_id, vcp::AUDIO_MUTE, if muted { 1 } else { 2 });
+        }
+        DisplayChange::Input(input) => {
+            backend.write_display_vcp(display_id, vcp::INPUT_SOURCE, u16::from(input));
+        }
+    }
 
     let Some(display) = backend.displays_mut().displays.iter_mut().find(|d| d.id == display_id) else {
         return;
@@ -89,6 +121,16 @@ pub(crate) fn apply_change(backend: &mut dyn PlatformBackend, display_id: &str, 
         DisplayChange::Volume(level) => display.volume = level.clamp(0.0, 1.0),
         DisplayChange::Muted(muted) => display.is_muted = muted,
         DisplayChange::Input(input) => display.current_input = Some(input),
+    }
+}
+
+/// Queues a level write. A monitor whose maximum nobody has read gets the level itself: its
+/// backend's write queue reads the maximum first, off this thread.
+fn write_level(backend: &mut dyn PlatformBackend, display_id: &str, code: u8, level: f32) {
+    let range = backend.displays().range(&backend.monitor_key(display_id), code);
+    match range.max() {
+        Some(max) => backend.write_display_vcp(display_id, code, scale_level(level, max)),
+        None => backend.write_display_level(display_id, code, level.clamp(0.0, 1.0)),
     }
 }
 
@@ -207,6 +249,6 @@ mod tests {
         let mut list = DisplayList::default();
         list.record_max("a", vcp::BRIGHTNESS, 255);
         list.clear();
-        assert_eq!(list.max("a", vcp::BRIGHTNESS), DEFAULT_VCP_MAX);
+        assert_eq!(list.range("a", vcp::BRIGHTNESS).max(), None);
     }
 }

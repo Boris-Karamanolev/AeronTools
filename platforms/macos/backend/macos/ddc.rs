@@ -141,8 +141,21 @@ const WRITE_SPACING: Duration = Duration::from_millis(32);
 /// backend may rediscover its services before the worker gets to it.
 pub(super) type MacDdcWriteQueue = DdcWriteQueue<CGDirectDisplayID, RetainedCF>;
 
-pub(super) fn write_queue(av_write: Option<IOAVServiceI2CFn>) -> MacDdcWriteQueue {
-    DdcWriteQueue::new(Spacing::AfterEveryWrite(WRITE_SPACING), move |_, service: &RetainedCF, vcp, value| {
+pub(super) fn write_queue(
+    av_write: Option<IOAVServiceI2CFn>,
+    av_read: Option<IOAVServiceI2CFn>,
+) -> MacDdcWriteQueue {
+    // A monitor that was never read (the menu-bar app sets a saved level without reading) has its
+    // maximum read here, on the queue's worker.
+    let read_max = move |_: &CGDirectDisplayID, service: &RetainedCF, vcp| {
+        let reader = MacDdcReader {
+            service: RetainedCF::retain(service.0)?,
+            write: av_write?,
+            read: av_read?,
+        };
+        reader.read(vcp).map(|value| value.max)
+    };
+    DdcWriteQueue::new(Spacing::AfterEveryWrite(WRITE_SPACING), read_max, move |_, service: &RetainedCF, vcp, value| {
         // Returned so the bus stays held through the spacing: a read can't follow too closely.
         let bus = DDC_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(write_fn) = av_write {
@@ -224,6 +237,9 @@ impl MacosBackend {
         if changed || stale {
             self.rediscover_av_services();
             self.ddc_queue.forget_sent();
+        }
+        if changed {
+            self.ddc_queue.ask_again();
         }
         self.av_service_for(display_id)
     }

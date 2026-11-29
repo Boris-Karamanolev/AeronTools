@@ -59,7 +59,7 @@ impl Default for MacosBackend {
 impl MacosBackend {
     pub fn new() -> Self {
         let fns = PrivateDisplayFns::load();
-        let ddc_queue = ddc::write_queue(fns.av_write);
+        let ddc_queue = ddc::write_queue(fns.av_write, fns.av_read);
         let mut backend = Self {
             smc: std::sync::Mutex::new(SmcClient::open()),
             sensor_keys: SensorKeys::for_current_chip(),
