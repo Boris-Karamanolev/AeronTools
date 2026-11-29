@@ -13,6 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::display_list::{scale_level, VcpRange, DEFAULT_VCP_MAX};
+use crate::sync::{self, recover};
 
 /// How far apart writes must be for a monitor to take them all.
 // Each backend uses one of the two, so the other is unused in any one build.
@@ -51,7 +52,7 @@ pub(crate) struct DdcWriteQueue<M, T> {
 }
 
 fn lock<M, T>(state: &Shared<M, T>) -> MutexGuard<'_, QueueState<M, T>> {
-    state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    sync::lock(&state.0)
 }
 
 impl<M, T> DdcWriteQueue<M, T>
@@ -231,11 +232,8 @@ fn next_write<M: Clone + Eq + Hash, T>(
         }
         let cvar = &shared.1;
         state = match soonest {
-            Some(wait) => cvar
-                .wait_timeout(state, wait)
-                .map(|(guard, _)| guard)
-                .unwrap_or_else(|poisoned| poisoned.into_inner().0),
-            None => cvar.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner()),
+            Some(wait) => recover(cvar.wait_timeout(state, wait)).0,
+            None => recover(cvar.wait(state)),
         };
     }
 }

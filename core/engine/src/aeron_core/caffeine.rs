@@ -8,11 +8,12 @@ use tracing::warn;
 
 use super::{AeronCore, InnerState};
 use crate::keep_awake::KeepAwakeConditions;
+use crate::sync::lock;
 
 impl AeronCore {
     /// Keep-awake state, without the cost of a full snapshot. Ends a timer whose time is up.
     pub fn keep_awake_state(&self) -> CaffeineState {
-        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        let mut guard = lock(&self.inner);
         let _ = Self::apply_keep_awake(&mut guard);
         guard.caffeine.clone()
     }
@@ -20,7 +21,7 @@ impl AeronCore {
     /// Manual keep-awake: on until turned off, or for `duration_seconds`.
     pub fn set_keep_awake(&self, active: bool, duration_seconds: Option<u64>) -> Result<CaffeineState, String> {
         let state = {
-            let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+            let mut guard = lock(&self.inner);
             let previous = guard.keep_awake.clone();
             if active {
                 guard.keep_awake.start(now_ms(), duration_seconds);
@@ -36,13 +37,13 @@ impl AeronCore {
 
     /// Turns manual keep-awake on or off; a rule that applies keeps it on.
     pub fn toggle_keep_awake(&self) -> Result<CaffeineState, String> {
-        let manual = self.inner.lock().expect("AeronCore mutex poisoned").keep_awake.is_manual();
+        let manual = lock(&self.inner).keep_awake.is_manual();
         self.set_keep_awake(!manual, None)
     }
 
     /// The facts the keep-awake rules need, reported by the app whenever one changes.
     pub fn set_keep_awake_conditions(&self, conditions: KeepAwakeConditions) -> Result<CaffeineState, String> {
-        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        let mut guard = lock(&self.inner);
         guard.keep_awake.set_conditions(conditions);
         Self::apply_keep_awake(&mut guard)
     }

@@ -6,11 +6,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use aeron_protocols::dock_topology::DockLayout;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::accessories_cell::AccessoriesCell;
 use crate::aeron_core::{now_ms, InnerState};
 use crate::hid_devices::{self, HidManager};
+use crate::sync::{lock, recover};
 use crate::{device_events, AeronCore};
 #[cfg(target_os = "linux")]
 use crate::linux;
@@ -170,7 +171,8 @@ impl Schedule {
             // Dock walks and HID probes stay off `inner`: the SetupAPI walk on Windows is
             // slow, and holding `inner` across it freezes brightness sliders.
             let (razer, satechi) = scan_host_docks();
-            if let Ok(mut h) = hid.lock() {
+            {
+                let mut h = lock(hid);
                 h.set_dock_layouts(razer, satechi);
                 h.refresh(wake.force, wake.woke);
                 snapshot.publish(h.snapshot());
@@ -178,63 +180,54 @@ impl Schedule {
             self.last_scan = Instant::now();
             self.last_link_check = self.last_scan;
         } else if link_check || wake.republish {
-            if let Ok(mut h) = hid.lock() {
-                if link_check {
-                    h.refresh_link_state();
-                    self.last_link_check = Instant::now();
-                }
-                snapshot.publish(h.snapshot());
+            let mut h = lock(hid);
+            if link_check {
+                h.refresh_link_state();
+                self.last_link_check = Instant::now();
             }
+            snapshot.publish(h.snapshot());
         }
     }
 }
 
 /// Reads what the timers depend on: the accessories' needs, and when a timed keep-awake ends
-/// (in epoch milliseconds). `None` when the HID lock is poisoned.
-fn read_timed_jobs(
-    inner: &Mutex<InnerState>,
-    hid: &Mutex<HidManager>,
-) -> Option<(TimedJobs, Option<u64>)> {
-    let jobs = match hid.lock() {
-        Ok(h) => TimedJobs {
+/// (in epoch milliseconds).
+fn read_timed_jobs(inner: &Mutex<InnerState>, hid: &Mutex<HidManager>) -> (TimedJobs, Option<u64>) {
+    let jobs = {
+        let h = lock(hid);
+        TimedJobs {
             recheck: h.recheck_interval(),
             dock_ethernet: h.has_dock_ethernet(),
-        },
-        Err(_) => return None,
+        }
     };
-    let keep_awake_ends = inner
-        .lock()
-        .ok()
-        .and_then(|guard| guard.keep_awake.deadline_ms());
-    Some((jobs, keep_awake_ends))
+    let keep_awake_ends = lock(inner).keep_awake.deadline_ms();
+    (jobs, keep_awake_ends)
 }
 
 /// Sleeps until something is pending or `due` passes, then takes the wake flags. The wake lock is
-/// held only while waiting on it and taking the flags. `None` means the watcher has to stop: it
-/// was shut down, or the lock is poisoned.
+/// held only while waiting on it and taking the flags. `None` means the watcher was shut down and
+/// has to stop.
 fn take_wake(
     wake: &(Mutex<WatchWake>, Condvar),
     due: Option<Instant>,
     now: Instant,
 ) -> Option<Wake> {
-    let (lock, cvar) = wake;
-    let guard = lock.lock().ok()?;
+    let (wake, cvar) = wake;
+    let guard = lock(wake);
     let guard = if guard.pending() {
         guard
     } else {
         match due {
-            Some(at) => cvar
-                .wait_timeout_while(guard, at.saturating_duration_since(now), |g| !g.pending())
-                .map(|(guard, _)| guard)
-                .ok()?,
-            None => cvar.wait_while(guard, |g| !g.pending()).ok()?,
+            Some(at) => {
+                let wait = at.saturating_duration_since(now);
+                recover(cvar.wait_timeout_while(guard, wait, |g| !g.pending())).0
+            }
+            None => recover(cvar.wait_while(guard, |g| !g.pending())),
         }
     };
     // Let a burst of attach events settle into one scan, unless asked to scan now.
     let mut guard = if guard.devices_changed && !guard.force_hid && !guard.shutdown {
-        cvar.wait_timeout_while(guard, DEVICE_SETTLE, |g| !g.force_hid && !g.shutdown)
-            .ok()?
-            .0
+        recover(cvar.wait_timeout_while(guard, DEVICE_SETTLE, |g| !g.force_hid && !g.shutdown)).0
     } else {
         guard
     };
@@ -298,17 +291,13 @@ pub(crate) fn start(
             let Some(watch) = watch.upgrade() else {
                 return;
             };
-            let (lock, cvar) = &*watch;
-            if let Ok(mut guard) = lock.lock() {
-                set(&mut guard);
-                cvar.notify_one();
-            };
+            let (wake, cvar) = &*watch;
+            set(&mut lock(wake));
+            cvar.notify_one();
         }
     };
     let session_signal = signal.clone();
-    if let Ok(mut h) = hid.lock() {
-        h.set_change_hook(Arc::new(move || session_signal(&|wake| wake.republish = true)));
-    }
+    lock(hid).set_change_hook(Arc::new(move || session_signal(&|wake| wake.republish = true)));
     let sources = if live_hardware {
         device_events::start(Arc::new(move |change| match change {
             device_events::Change::Devices => signal(&|wake| wake.devices_changed = true),
@@ -323,18 +312,17 @@ pub(crate) fn start(
     }
 
     let (hid_ready_tx, hid_ready_rx) = mpsc::channel();
-    let _ = thread::Builder::new()
+    let spawned = thread::Builder::new()
         .name("aeron-hw-watcher".into())
         .spawn(move || {
             if let (Some(hid_arc), Some(snap_arc)) =
                 (watcher_hid.upgrade(), watcher_hid_snap.upgrade())
             {
-                if let Ok(mut h) = hid_arc.lock() {
-                    if live_hardware {
-                        h.refresh(true, false);
-                    }
-                    snap_arc.publish(h.snapshot());
+                let mut h = lock(&hid_arc);
+                if live_hardware {
+                    h.refresh(true, false);
                 }
+                snap_arc.publish(h.snapshot());
             }
             let _ = hid_ready_tx.send(());
 
@@ -344,9 +332,10 @@ pub(crate) fn start(
                 last_scan: Instant::now(),
                 last_link_check: Instant::now(),
             };
-            loop {
+            // Why the loop ended, for the log.
+            let stopped = loop {
                 let Some(wake_arc) = watcher_wake.upgrade() else {
-                    break;
+                    break "the engine was dropped";
                 };
                 // The upgrades end with this block, so the engine can drop while the watcher waits.
                 let (jobs, keep_awake_ends) = {
@@ -355,12 +344,9 @@ pub(crate) fn start(
                         watcher_hid.upgrade(),
                         watcher_hid_snap.upgrade(),
                     ) else {
-                        break;
+                        break "the engine was dropped";
                     };
-                    let Some(read) = read_timed_jobs(&inner_arc, &hid_arc) else {
-                        break;
-                    };
-                    read
+                    read_timed_jobs(&inner_arc, &hid_arc)
                 };
                 let now = Instant::now();
                 let keep_awake_left = keep_awake_ends
@@ -368,7 +354,7 @@ pub(crate) fn start(
                 let due = schedule.next_deadline(jobs, keep_awake_left, now);
 
                 let Some(wake) = take_wake(&wake_arc, due, now) else {
-                    break;
+                    break "the engine shut down";
                 };
                 let (Some(inner_arc), Some(hid_arc), Some(snap_arc)) = (
                     watcher_inner.upgrade(),
@@ -376,20 +362,22 @@ pub(crate) fn start(
                     watcher_hid_snap.upgrade(),
                 ) else {
                     wake.reply();
-                    break;
+                    break "the engine was dropped";
                 };
 
-                if let Ok(mut guard) = inner_arc.lock() {
-                    // A timed keep-awake ends on time even while no UI is open.
-                    let _ = AeronCore::apply_keep_awake(&mut guard);
-                }
+                // A timed keep-awake ends on time even while no UI is open.
+                let _ = AeronCore::apply_keep_awake(&mut lock(&inner_arc));
                 schedule.run_scan(&hid_arc, &snap_arc, jobs, &wake);
                 wake.reply();
-            }
+            };
+            debug!("The hardware watcher stopped: {stopped}");
             // hidapi never tears down its IOHIDManager, which stays bound to this thread's
             // run loop. Exiting would free that run loop and crash a later engine's scan.
             hid_devices::park_if_hidapi_owner();
         });
+    if let Err(err) = spawned {
+        warn!("The hardware watcher didn't start, so accessories and docks won't update: {err}");
+    }
     let _ = hid_ready_rx.recv_timeout(Duration::from_secs(3));
     watch
 }
@@ -399,24 +387,21 @@ impl AeronCore {
     pub(crate) fn request_hid_refresh(&self, woke: bool) {
         let (tx, rx) = mpsc::channel();
         {
-            let (lock, cvar) = &*self.watch;
-            if let Ok(mut guard) = lock.lock() {
-                guard.force_hid = true;
-                guard.woke |= woke;
-                guard.replies.push(tx);
-                cvar.notify_one();
-            }
+            let (wake, cvar) = &*self.watch;
+            let mut guard = lock(wake);
+            guard.force_hid = true;
+            guard.woke |= woke;
+            guard.replies.push(tx);
+            cvar.notify_one();
         }
         let _ = rx.recv_timeout(Duration::from_secs(20));
     }
 
     /// Lets the watcher recompute when its next timed job is due.
     pub(crate) fn nudge_watcher(&self) {
-        let (lock, cvar) = &*self.watch;
-        if let Ok(mut guard) = lock.lock() {
-            guard.recompute = true;
-            cvar.notify_one();
-        }
+        let (wake, cvar) = &*self.watch;
+        lock(wake).recompute = true;
+        cvar.notify_one();
     }
 }
 

@@ -10,6 +10,7 @@ use aeron_protocols::razer_chroma::RazerLighting;
 
 use super::AeronCore;
 use crate::hid_devices::HidManager;
+use crate::sync::lock;
 
 impl AeronCore {
     /// Accessory state only: a cheap read of what the hardware watcher last published.
@@ -32,7 +33,7 @@ impl AeronCore {
     // MARK: - Accessory controls
 
     fn with_hid<F: FnOnce(&mut HidManager)>(&self, f: F) -> AccessoriesSnapshot {
-        let mut h = self.hid.lock().expect("hid mutex poisoned");
+        let mut h = lock(&self.hid);
         f(&mut h);
         let accessories = h.snapshot();
         self.hid_snapshot.publish(accessories.clone());

@@ -6,6 +6,7 @@ use aeron_protocols::models::BuiltinDisplayState;
 
 use super::AeronCore;
 use crate::display_list::{self, DisplayChange};
+use crate::sync::lock;
 use crate::DdcReader;
 
 impl AeronCore {
@@ -27,7 +28,7 @@ impl AeronCore {
 
     fn change_display(&self, display_id: &str, change: DisplayChange) {
         let prefs_to_save = {
-            let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+            let mut guard = lock(&self.inner);
             let inner = &mut *guard;
             display_list::apply_change(inner.backend.as_mut(), display_id, change);
             // The menu-bar app remembers per-monitor levels itself, under its own monitor keys.
@@ -59,7 +60,7 @@ impl AeronCore {
     /// and the platform can tell which one that is, otherwise every display.
     pub fn step_brightness(&self, delta: f32) {
         let updates: Vec<(String, f32)> = {
-            let guard = self.inner.lock().expect("AeronCore mutex poisoned");
+            let guard = lock(&self.inner);
             let target = guard
                 .preferences
                 .media_keys_control_pointer_display
@@ -80,7 +81,7 @@ impl AeronCore {
     }
 
     fn ddc_reader(&self, display_id: &str) -> Option<Box<dyn DdcReader>> {
-        self.inner.lock().expect("AeronCore mutex poisoned").backend.ddc_reader(display_id)
+        lock(&self.inner).backend.ddc_reader(display_id)
     }
 
     /// Whether the display answers DDC/CI.
@@ -92,7 +93,7 @@ impl AeronCore {
     pub fn read_display_vcp(&self, display_id: &str, vcp: u8) -> Option<VcpValue> {
         let value = self.ddc_reader(display_id)?.read(vcp)?;
         // Level writes are scaled to the maximum the monitor reports here.
-        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        let mut guard = lock(&self.inner);
         let monitor_key = guard.backend.monitor_key(display_id);
         guard.backend.displays_mut().record_max(&monitor_key, vcp, value.max);
         Some(value)
@@ -108,13 +109,13 @@ impl AeronCore {
     /// its state. The panel's ID and brightness are kept across launches, so a screen left off by a
     /// crash still comes back.
     pub fn switch_builtin_display(&self, enabled: bool) -> Result<BuiltinDisplayState, String> {
-        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        let mut guard = lock(&self.inner);
         guard.backend.switch_builtin_display(enabled)?;
         Ok(guard.backend.builtin_display_state())
     }
 
     /// The built-in screen's state: whether there is one, whether it's off, and whether it can be.
     pub fn builtin_display_state(&self) -> BuiltinDisplayState {
-        self.inner.lock().expect("AeronCore mutex poisoned").backend.builtin_display_state()
+        lock(&self.inner).backend.builtin_display_state()
     }
 }

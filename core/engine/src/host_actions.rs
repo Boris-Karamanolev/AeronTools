@@ -4,18 +4,18 @@
 use std::ffi::{c_char, CString};
 use std::sync::Mutex;
 
+use crate::sync::lock;
+
 pub type HostFn = Option<extern "C" fn(*const c_char)>;
 
 static HOST_ACTION: Mutex<HostFn> = Mutex::new(None);
 
 pub fn set_handler(handler: HostFn) {
-    if let Ok(mut slot) = HOST_ACTION.lock() {
-        *slot = handler;
-    }
+    *lock(&HOST_ACTION) = handler;
 }
 
 pub fn emit(token: &str) {
-    let handler = HOST_ACTION.lock().ok().and_then(|guard| *guard);
+    let handler = *lock(&HOST_ACTION);
     let Some(handler) = handler else {
         return;
     };
