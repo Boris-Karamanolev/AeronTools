@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "build": "rollup -c rollup.config.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@decky/api": "^1.0.0",
