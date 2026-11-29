@@ -5,7 +5,9 @@ import SwiftUI
 extension AccessoriesSettingsTabView {
     var keychronSettings: some View {
         Group {
-            if let mouse = engine.accessories?.keychronM3Mini {
+            if let mouse = engine.accessories?.keychronM3Mini,
+               let settings = pending(AccessorySettings.keychron),
+               let buttons = pending(AccessorySettings.keychronSideButtons) {
                 let overBluetooth = mouse.connection == .bluetoothLe
                 if overBluetooth {
                     SettingsSection(title: "Connection", footer: "The 2.4 GHz receiver is required to change settings. Battery still updates over Bluetooth.") {
@@ -14,90 +16,56 @@ extension AccessoriesSettingsTabView {
                 }
                 SettingsSection(title: "Performance", footer: "DPI applies to the active stage. Changes are saved to onboard memory.") {
                     if !mouse.stageDpis.isEmpty {
-                        Picker("Active DPI Stage", selection: Binding(
-                            get: { mouse.activeStage },
-                            set: { stage in setKeychron(mouse, activeStage: stage, dpi: keychronStageDpi(mouse, stage: stage)) }
-                        )) {
+                        Picker("Active DPI Stage", selection: engineBinding(
+                            AccessorySettings.keychron,
+                            get: \.activeStage,
+                            default: settings.activeStage
+                        ) { settings, stage in
+                            settings.activeStage = stage
+                            settings.dpi = AccessorySettings.keychronStageDpi(mouse.stageDpis, stage: stage)
+                        }) {
                             ForEach(Array(mouse.stageDpis.enumerated()), id: \.offset) { index, dpi in
                                 Text("S\(index + 1) · \(dpi)").tag(UInt8(index))
                             }
                         }
                     }
-                    DPIControl(dpi: Int(keychronStageDpi(mouse)), presets: [800, 1600, 3200, 6400], range: 100...26000) { dpi in
-                        setKeychron(mouse, dpi: UInt16(dpi))
+                    DPIControl(dpi: Int(settings.dpi), presets: [800, 1600, 3200, 6400], range: 100...26000) { dpi in
+                        edit(AccessorySettings.keychron) { $0.dpi = UInt16(dpi) }
                     }
-                    Picker("Report Rate", selection: Binding(
-                        get: { mouse.reportRateHz },
-                        set: { hz in setKeychron(mouse, reportRateHz: hz) }
+                    Picker("Report Rate", selection: engineBinding(
+                        AccessorySettings.keychron, keyPath: \.reportRateHz, default: settings.reportRateHz
                     )) {
-                        ForEach(keychronRates(maxHz: mouse.maxReportRateHz, including: mouse.reportRateHz), id: \.self) { hz in
+                        ForEach(keychronRates(maxHz: mouse.maxReportRateHz, including: settings.reportRateHz), id: \.self) { hz in
                             Text(formatRate(hz)).tag(hz)
                         }
                     }
                 }
                 .disabled(overBluetooth)
                 SettingsSection(title: "Sensor") {
-                    Picker("Lift-off distance", selection: Binding(
-                        get: { mouse.liftOffMm },
-                        set: { mm in setKeychron(mouse, liftOffMm: mm) }
+                    Picker("Lift-off distance", selection: engineBinding(
+                        AccessorySettings.keychron, keyPath: \.liftOffMm, default: settings.liftOffMm
                     )) {
                         Text("1 mm").tag(UInt8(1))
                         Text("2 mm").tag(UInt8(2))
                     }
-                    Toggle("Motion Sync", isOn: Binding(
-                        get: { mouse.motionSync },
-                        set: { on in setKeychron(mouse, motionSync: on) }
+                    Toggle("Motion Sync", isOn: engineBinding(
+                        AccessorySettings.keychron, keyPath: \.motionSync, default: settings.motionSync
                     ))
-                    Toggle("Angle snapping", isOn: Binding(
-                        get: { mouse.angleSnapping },
-                        set: { on in setKeychron(mouse, angleSnapping: on) }
+                    Toggle("Angle snapping", isOn: engineBinding(
+                        AccessorySettings.keychron, keyPath: \.angleSnapping, default: settings.angleSnapping
                     ))
                 }
                 .disabled(overBluetooth)
                 SettingsSection(title: "Side Buttons", footer: "Saved to the mouse so the buttons keep working without Aeron Tools.") {
-                    ActionPicker(title: "Back", selection: Binding(
-                        get: { mouse.backButtonAction },
-                        set: { action in
-                            Task { await engine.setKeychronSideButtons(backButton: action, forwardButton: mouse.forwardButtonAction) }
-                        }
+                    ActionPicker(title: "Back", selection: engineBinding(
+                        AccessorySettings.keychronSideButtons, keyPath: \.backButton, default: buttons.backButton
                     ), actions: CoreButtonAction.keychron)
-                    ActionPicker(title: "Forward", selection: Binding(
-                        get: { mouse.forwardButtonAction },
-                        set: { action in
-                            Task { await engine.setKeychronSideButtons(backButton: mouse.backButtonAction, forwardButton: action) }
-                        }
+                    ActionPicker(title: "Forward", selection: engineBinding(
+                        AccessorySettings.keychronSideButtons, keyPath: \.forwardButton, default: buttons.forwardButton
                     ), actions: CoreButtonAction.keychron)
                 }
                 .disabled(overBluetooth)
             }
-        }
-    }
-
-    func keychronStageDpi(_ mouse: CoreKeychronM3MiniState, stage: UInt8? = nil) -> UInt16 {
-        let index = Int(stage ?? mouse.activeStage)
-        guard mouse.stageDpis.indices.contains(index) else { return 1600 }
-        return mouse.stageDpis[index]
-    }
-
-    func setKeychron(
-        _ mouse: CoreKeychronM3MiniState,
-        activeStage: UInt8? = nil,
-        dpi: UInt16? = nil,
-        reportRateHz: UInt16? = nil,
-        liftOffMm: UInt8? = nil,
-        motionSync: Bool? = nil,
-        angleSnapping: Bool? = nil
-    ) {
-        let stage = activeStage ?? mouse.activeStage
-        Task {
-            await engine.setKeychronSettings(
-                activeStage: stage,
-                dpi: dpi ?? keychronStageDpi(mouse, stage: stage),
-                reportRateHz: reportRateHz ?? mouse.reportRateHz,
-                liftOffMm: liftOffMm ?? mouse.liftOffMm,
-                motionSync: motionSync ?? mouse.motionSync,
-                angleSnapping: angleSnapping ?? mouse.angleSnapping
-            )
         }
     }
 }

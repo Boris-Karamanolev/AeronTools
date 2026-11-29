@@ -5,47 +5,38 @@ import SwiftUI
 extension AccessoriesSettingsTabView {
     var gKeyboardSettings: some View {
         Group {
-            if let keyboard = engine.accessories?.logitechGKeyboard {
+            if let keyboard = engine.accessories?.logitechGKeyboard,
+               let settings = pending(AccessorySettings.gKeyboardLighting) {
                 SettingsSection(title: "Lighting", footer: "Quit G HUB so it doesn't overwrite onboard effects.") {
                     if !keyboard.supportedEffects.isEmpty {
-                        Picker("Effect", selection: Binding(
-                            get: { keyboard.lighting.effect },
-                            set: { effect in
-                                var lighting = keyboard.lighting
-                                lighting.effect = effect
-                                Task { await engine.setGKeyboardLighting(brightness: keyboard.brightness, lighting: lighting) }
-                            }
+                        Picker("Effect", selection: engineBinding(
+                            AccessorySettings.gKeyboardLighting, keyPath: \.lighting.effect, default: settings.lighting.effect
                         )) {
                             ForEach(keyboard.supportedEffects, id: \.self) { effect in
                                 Text(effect.title).tag(effect)
                             }
                         }
                     }
-                    if keyboard.lighting.effect.usesColor {
-                        ColorPicker("Color", selection: Binding(
-                            get: { Color(rgb: keyboard.lighting.color) },
-                            set: { color in
-                                var lighting = keyboard.lighting
-                                lighting.color = color.rgbColor
-                                Task { await engine.setGKeyboardLighting(brightness: keyboard.brightness, lighting: lighting) }
-                            }
-                        ), supportsOpacity: false)
+                    if settings.lighting.effect.usesColor {
+                        ColorPicker("Color", selection: engineBinding(
+                            AccessorySettings.gKeyboardLighting,
+                            get: { Color(rgb: $0.lighting.color) },
+                            default: Color(rgb: settings.lighting.color)
+                        ) { $0.lighting.color = $1.rgbColor }, supportsOpacity: false)
                     }
-                    if keyboard.lighting.effect.usesSpeed {
-                        LevelSlider(title: "Speed", value: Int(keyboard.lighting.speed), range: 1...10) { speed in
-                            var lighting = keyboard.lighting
-                            lighting.speed = UInt8(speed)
-                            Task { await engine.setGKeyboardLighting(brightness: keyboard.brightness, lighting: lighting) }
+                    if settings.lighting.effect.usesSpeed {
+                        LevelSlider(title: "Speed", value: Int(settings.lighting.speed), range: 1...10) { speed in
+                            edit(AccessorySettings.gKeyboardLighting) { $0.lighting.speed = UInt8(speed) }
                         }
                     }
                     LevelSlider(
                         title: "Brightness",
-                        value: Int(keyboard.brightness),
+                        value: Int(settings.brightness),
                         range: 0...Int(max(1, keyboard.maxBrightness)),
                         lowestLabel: "Off",
                         commitsWhileDragging: true
                     ) { value in
-                        Task { await engine.setGKeyboardLighting(brightness: UInt16(value), lighting: keyboard.lighting) }
+                        edit(AccessorySettings.gKeyboardLighting) { $0.brightness = UInt16(value) }
                     }
                 }
                 SettingsSection(title: "Game Mode", footer: "Switch game mode with the game mode key on the keyboard.") {

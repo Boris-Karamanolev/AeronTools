@@ -77,11 +77,4 @@ struct AccessoriesSettingsTabView: View {
         default: EmptyView()
         }
     }
-
-    func buttonPicker(_ title: String, _ selection: CoreButtonAction, _ set: @escaping (CoreButtonAction) -> Void) -> some View {
-        ActionPicker(title: title, selection: Binding(
-            get: { selection },
-            set: set
-        ), actions: CoreButtonAction.allCases)
-    }
 }
