@@ -9,6 +9,7 @@ mod accessory_store;
 mod hid_input;
 pub mod host_actions;
 mod input_session;
+pub mod keep_awake;
 
 #[cfg(target_os = "macos")]
 #[path = "../../../platforms/macos/backend/input_perform.rs"]
@@ -48,6 +49,7 @@ use aeron_protocols::models::{
 };
 use aeron_protocols::razer_chroma::RazerLighting;
 use hid_devices::HidManager;
+use keep_awake::{KeepAwake, KeepAwakeConditions};
 use tracing::warn;
 
 const TELEMETRY_CACHE_TTL: Duration = Duration::from_millis(1500);
@@ -135,6 +137,8 @@ fn create_platform_backend() -> Box<dyn PlatformBackend> {
 
 struct InnerState {
     backend: Box<dyn PlatformBackend>,
+    /// What keep-awake should be. `caffeine` is what was last applied through the backend.
+    keep_awake: KeepAwake,
     caffeine: CaffeineState,
     preferences: AppPreferences,
     cached_telemetry: Option<(Instant, WattageSnapshot, ThermalSnapshot)>,
@@ -265,10 +269,12 @@ impl AeronCore {
 
         let inner = Arc::new(Mutex::new(InnerState {
             backend,
+            keep_awake: KeepAwake::default(),
             caffeine: CaffeineState {
                 is_active: false,
                 ends_at_ms: None,
                 is_automatic: false,
+                is_manual: false,
             },
             preferences,
             cached_telemetry: None,
@@ -409,13 +415,10 @@ impl AeronCore {
                         Ok(h) => (h.recheck_interval(), h.has_dock_ethernet()),
                         Err(_) => break,
                     };
-                    let caffeine_ends = inner_arc.lock().ok().and_then(|guard| {
-                        guard
-                            .caffeine
-                            .is_active
-                            .then_some(guard.caffeine.ends_at_ms)
-                            .flatten()
-                    });
+                    let caffeine_ends = inner_arc
+                        .lock()
+                        .ok()
+                        .and_then(|guard| guard.keep_awake.deadline_ms());
                     let now = Instant::now();
                     let mut due: Option<Instant> = None;
                     let mut consider = |at: Instant| due = Some(due.map_or(at, |d| d.min(at)));
@@ -499,7 +502,7 @@ impl AeronCore {
 
                     if let Ok(mut guard) = inner_arc.lock() {
                         // A timed keep-awake ends on time even while no UI is open.
-                        AeronCore::check_caffeine_expiry(&mut guard);
+                        let _ = AeronCore::apply_keep_awake(&mut guard);
                         // The menu-bar process doesn't watch displays: Swift owns display state there,
                         // and writes find their DDC service on demand.
                         if guard.drive_display_policy {
@@ -605,7 +608,7 @@ impl AeronCore {
 
     pub fn snapshot(&self) -> AppSnapshot {
         let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
-        Self::check_caffeine_expiry(&mut guard);
+        let _ = Self::apply_keep_awake(&mut guard);
 
         let displays = guard.backend.displays();
         let builtin_display = guard.backend.builtin_display_state();
@@ -660,12 +663,15 @@ impl AeronCore {
         let prefs_to_save = {
             let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
             guard.backend.set_display_brightness(display_id, level)?;
-            if let Some(d) = guard
-                .backend
-                .displays()
-                .into_iter()
-                .find(|d| d.id == display_id)
-            {
+            // The menu-bar app remembers per-monitor levels itself, under its own monitor keys.
+            let remembered = guard.drive_display_policy.then(|| {
+                guard
+                    .backend
+                    .displays()
+                    .into_iter()
+                    .find(|d| d.id == display_id)
+            });
+            if let Some(d) = remembered.flatten() {
                 guard
                     .preferences
                     .monitor_settings
@@ -721,12 +727,15 @@ impl AeronCore {
         let prefs_to_save = {
             let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
             guard.backend.set_display_volume(display_id, level)?;
-            if let Some(d) = guard
-                .backend
-                .displays()
-                .into_iter()
-                .find(|d| d.id == display_id)
-            {
+            // The menu-bar app remembers per-monitor levels itself, under its own monitor keys.
+            let remembered = guard.drive_display_policy.then(|| {
+                guard
+                    .backend
+                    .displays()
+                    .into_iter()
+                    .find(|d| d.id == display_id)
+            });
+            if let Some(d) = remembered.flatten() {
                 guard
                     .preferences
                     .monitor_settings
@@ -769,27 +778,50 @@ impl AeronCore {
         active: bool,
         duration_seconds: Option<u64>,
     ) -> Result<AppSnapshot, String> {
-        {
-            let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
-            guard.backend.set_caffeine_active(active)?;
-            guard.caffeine.is_active = active;
-            guard.caffeine.ends_at_ms = if active {
-                duration_seconds.map(|secs| now_ms().saturating_add(secs * 1000))
-            } else {
-                None
-            };
-        }
-        // A timer ends on the watcher thread, which sleeps until then.
-        self.nudge_watcher();
+        self.set_keep_awake(active, duration_seconds)?;
         Ok(self.snapshot())
     }
 
+    /// Turns manual keep-awake on or off; a rule that applies keeps it on.
     pub fn toggle_caffeine(&self) -> Result<AppSnapshot, String> {
-        let next = {
-            let guard = self.inner.lock().expect("AeronCore mutex poisoned");
-            !guard.caffeine.is_active
+        self.toggle_keep_awake()?;
+        Ok(self.snapshot())
+    }
+
+    /// Keep-awake state, without the cost of a full snapshot. Ends a timer whose time is up.
+    pub fn keep_awake_state(&self) -> CaffeineState {
+        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        let _ = Self::apply_keep_awake(&mut guard);
+        guard.caffeine.clone()
+    }
+
+    /// Manual keep-awake: on until turned off, or for `duration_seconds`.
+    pub fn set_keep_awake(&self, active: bool, duration_seconds: Option<u64>) -> Result<CaffeineState, String> {
+        let state = {
+            let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+            let previous = guard.keep_awake.clone();
+            if active {
+                guard.keep_awake.start(now_ms(), duration_seconds);
+            } else {
+                guard.keep_awake.stop();
+            }
+            Self::apply_keep_awake(&mut guard).inspect_err(|_| guard.keep_awake = previous)?
         };
-        self.set_caffeine(next, None)
+        // A timer ends on the watcher thread, which sleeps until then.
+        self.nudge_watcher();
+        Ok(state)
+    }
+
+    pub fn toggle_keep_awake(&self) -> Result<CaffeineState, String> {
+        let manual = self.inner.lock().expect("AeronCore mutex poisoned").keep_awake.is_manual();
+        self.set_keep_awake(!manual, None)
+    }
+
+    /// The facts the keep-awake rules need, reported by the app whenever one changes.
+    pub fn set_keep_awake_conditions(&self, conditions: KeepAwakeConditions) -> Result<CaffeineState, String> {
+        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        guard.keep_awake.set_conditions(conditions);
+        Self::apply_keep_awake(&mut guard)
     }
 
     pub fn set_game_mode_policy(&self, policy: GameModePolicy) -> Result<AppSnapshot, String> {
@@ -853,18 +885,30 @@ impl AeronCore {
         self.inner.lock().expect("AeronCore mutex poisoned").preferences.clone()
     }
 
+    /// Replaces the preferences and saves them at once.
     pub fn update_preferences(&self, prefs: AppPreferences) -> AppSnapshot {
-        {
-            let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
-            let prev_auto = guard.preferences.auto_turn_off_builtin;
-            let next_auto = prefs.auto_turn_off_builtin;
-            guard.preferences = prefs;
-            save_preferences(&guard.preferences);
-            if prev_auto != next_auto {
-                guard.backend.apply_auto_turn_off_preference(next_auto);
-            }
-        }
+        self.apply_preferences(prefs.clone());
+        save_preferences(&prefs);
         self.snapshot()
+    }
+
+    /// Replaces the preferences without building a snapshot. The file is written shortly after,
+    /// so a slider dragged through many values writes once.
+    pub fn set_preferences(&self, prefs: AppPreferences) {
+        self.apply_preferences(prefs.clone());
+        self.schedule_preferences_save(prefs);
+    }
+
+    fn apply_preferences(&self, prefs: AppPreferences) {
+        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        let prev_auto = guard.preferences.auto_turn_off_builtin;
+        let next_auto = prefs.auto_turn_off_builtin;
+        guard.preferences = prefs;
+        if prev_auto != next_auto && guard.drive_display_policy {
+            guard.backend.apply_auto_turn_off_preference(next_auto);
+        }
+        // A keep-awake rule may have been turned on or off.
+        let _ = Self::apply_keep_awake(&mut guard);
     }
 
     pub fn set_builtin_display_enabled(&self, enabled: bool) -> Result<AppSnapshot, String> {
@@ -908,6 +952,7 @@ impl AeronCore {
             if guard.drive_display_policy && guard.backend.builtin_display_state().is_turned_off {
                 let _ = guard.backend.set_builtin_display_enabled(true);
             }
+            guard.keep_awake = KeepAwake::default();
             if guard.caffeine.is_active {
                 let _ = guard.backend.set_caffeine_active(false);
                 guard.caffeine.is_active = false;
@@ -1072,16 +1117,19 @@ impl AeronCore {
         }
     }
 
-    fn check_caffeine_expiry(guard: &mut InnerState) {
-        if guard.caffeine.is_active {
-            if let Some(ends_at) = guard.caffeine.ends_at_ms {
-                if now_ms() >= ends_at {
-                    let _ = guard.backend.set_caffeine_active(false);
-                    guard.caffeine.is_active = false;
-                    guard.caffeine.ends_at_ms = None;
-                }
+    /// Works out what keep-awake should be now and holds or releases it through the backend.
+    /// On failure the last applied state stays, and the next call tries again.
+    fn apply_keep_awake(guard: &mut InnerState) -> Result<CaffeineState, String> {
+        let rules = PlatformCapabilities::current().supports_caffeine_rules;
+        let state = guard.keep_awake.evaluate(&guard.preferences, rules, now_ms());
+        if state.is_active != guard.caffeine.is_active {
+            if let Err(err) = guard.backend.set_caffeine_active(state.is_active) {
+                warn!("Failed to change keep-awake: {err}");
+                return Err(err);
             }
         }
+        guard.caffeine = state.clone();
+        Ok(state)
     }
 }
 
@@ -1096,7 +1144,8 @@ fn preferences_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("AeronTools").join("preferences.json"))
 }
 
-fn load_preferences() -> AppPreferences {
+/// The preferences saved on disk, read without starting an engine.
+pub fn load_preferences() -> AppPreferences {
     let Some(path) = preferences_path() else {
         return AppPreferences::default();
     };
@@ -1106,7 +1155,9 @@ fn load_preferences() -> AppPreferences {
         .unwrap_or_default()
 }
 
-fn save_preferences(prefs: &AppPreferences) {
+/// Writes the preferences file at once. A running engine keeps its own copy, so an app with an
+/// engine changes preferences through it instead.
+pub fn save_preferences(prefs: &AppPreferences) {
     let Some(path) = preferences_path() else {
         return;
     };

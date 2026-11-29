@@ -29,6 +29,22 @@ fn default_low_battery_threshold() -> u8 {
     15
 }
 
+fn default_schedule_night_start() -> u16 {
+    21 * 60
+}
+
+fn default_schedule_day_start() -> u16 {
+    7 * 60
+}
+
+fn default_schedule_day_brightness() -> f32 {
+    0.8
+}
+
+fn default_schedule_night_brightness() -> f32 {
+    0.3
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InputSourceOption {
@@ -132,10 +148,15 @@ pub struct GameModeState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaffeineState {
+    /// Keep-awake is on, by hand or by a rule. This is what holds the system awake.
     pub is_active: bool,
     /// Unix timestamp in milliseconds when timed caffeine ends (`None` = indefinite).
     pub ends_at_ms: Option<u64>,
+    /// A keep-awake rule applies right now (an external display, the power adapter, streaming).
     pub is_automatic: bool,
+    /// Turned on by hand, optionally until `ends_at_ms`.
+    #[serde(default)]
+    pub is_manual: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -398,8 +419,32 @@ pub struct HotkeyBinding {
     pub accelerator: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// What the Mac menu bar item shows next to its icon.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum MenuBarStat {
+    #[default]
+    None,
+    Watts,
+    CpuTemperature,
+    WattsAndTemperature,
+}
+
+/// How external monitor brightness follows something else on the Mac.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BrightnessAutomation {
+    #[default]
+    Off,
+    /// Follow the MacBook screen's brightness.
+    MatchMacBook,
+    /// Day and night levels at set times.
+    Schedule,
+}
+
+/// A field missing from a saved file takes its default, so older files and other platforms' files load.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct AppPreferences {
     #[serde(default = "default_true")]
     pub show_accessories_card: bool,
@@ -425,6 +470,38 @@ pub struct AppPreferences {
     pub caffeine_with_external_display: bool,
     #[serde(default)]
     pub caffeine_on_power_adapter: bool,
+    /// Keep awake while Wireless Display streams. Mac only.
+    #[serde(default = "default_true")]
+    pub caffeine_while_streaming: bool,
+    // Mac-only settings. The Mac app reads and writes them here; other platforms ignore them.
+    #[serde(default)]
+    pub turn_off_keyboard_with_screen: bool,
+    #[serde(default)]
+    pub quit_app_on_last_window_closed: bool,
+    #[serde(default = "default_true")]
+    pub switch_audio_to_monitor: bool,
+    #[serde(default = "default_true")]
+    pub show_menu_bar_icon: bool,
+    #[serde(default)]
+    pub show_dock_icon: bool,
+    #[serde(default = "default_true")]
+    pub show_wireless_display_card: bool,
+    #[serde(default = "default_true")]
+    pub show_resolution_menu: bool,
+    #[serde(default)]
+    pub menu_bar_stat: MenuBarStat,
+    #[serde(default)]
+    pub brightness_automation: BrightnessAutomation,
+    /// Minutes after midnight.
+    #[serde(default = "default_schedule_night_start")]
+    pub schedule_night_start: u16,
+    /// Minutes after midnight.
+    #[serde(default = "default_schedule_day_start")]
+    pub schedule_day_start: u16,
+    #[serde(default = "default_schedule_day_brightness")]
+    pub schedule_day_brightness: f32,
+    #[serde(default = "default_schedule_night_brightness")]
+    pub schedule_night_brightness: f32,
     pub daemon_port: u16,
     pub hotkeys: Vec<HotkeyBinding>,
     pub monitor_settings: HashMap<String, MonitorSettings>,
@@ -445,6 +522,20 @@ impl Default for AppPreferences {
             low_battery_threshold: 15,
             caffeine_with_external_display: false,
             caffeine_on_power_adapter: false,
+            caffeine_while_streaming: true,
+            turn_off_keyboard_with_screen: false,
+            quit_app_on_last_window_closed: false,
+            switch_audio_to_monitor: true,
+            show_menu_bar_icon: true,
+            show_dock_icon: false,
+            show_wireless_display_card: true,
+            show_resolution_menu: true,
+            menu_bar_stat: MenuBarStat::None,
+            brightness_automation: BrightnessAutomation::Off,
+            schedule_night_start: default_schedule_night_start(),
+            schedule_day_start: default_schedule_day_start(),
+            schedule_day_brightness: default_schedule_day_brightness(),
+            schedule_night_brightness: default_schedule_night_brightness(),
             daemon_port: 47620,
             hotkeys: vec![
                 HotkeyBinding {
@@ -506,7 +597,8 @@ pub struct PlatformCapabilities {
     /// Brightness keys or shortcuts act on the display under the pointer. Linux can't read the
     /// pointer position under Wayland.
     pub supports_media_keys_follow_pointer: bool,
-    /// Keep awake automatically while an external display or the power adapter is connected.
+    /// Keep awake automatically while an external display or the power adapter is connected, or
+    /// Wireless Display streams.
     pub supports_caffeine_rules: bool,
     /// Notify when an accessory's battery runs low.
     pub supports_battery_alerts: bool,
@@ -534,5 +626,39 @@ pub fn default_rgb_lighting() -> RgbLighting {
         effect: RgbEffect::Fixed,
         color: RgbColor::WHITE,
         speed: 5,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_preferences_file_loads_with_defaults_for_new_fields() {
+        let saved = r#"{"showThermals": false, "caffeineOnPowerAdapter": true}"#;
+        let prefs: AppPreferences = serde_json::from_str(saved).unwrap();
+        assert!(!prefs.show_thermals);
+        assert!(prefs.caffeine_on_power_adapter);
+        assert!(prefs.caffeine_while_streaming);
+        assert!(prefs.show_menu_bar_icon);
+        assert_eq!(prefs.menu_bar_stat, MenuBarStat::None);
+        assert_eq!(prefs.brightness_automation, BrightnessAutomation::Off);
+        assert_eq!(prefs.schedule_night_start, 21 * 60);
+        assert_eq!(prefs.daemon_port, 47620);
+        assert!(!prefs.hotkeys.is_empty());
+    }
+
+    #[test]
+    fn mac_settings_use_the_swift_raw_values() {
+        let prefs = AppPreferences {
+            menu_bar_stat: MenuBarStat::WattsAndTemperature,
+            brightness_automation: BrightnessAutomation::MatchMacBook,
+            ..AppPreferences::default()
+        };
+        let json = serde_json::to_value(&prefs).unwrap();
+        assert_eq!(json["menuBarStat"], "wattsAndTemperature");
+        assert_eq!(json["brightnessAutomation"], "matchMacBook");
+        let back: AppPreferences = serde_json::from_value(json).unwrap();
+        assert_eq!(back, prefs);
     }
 }

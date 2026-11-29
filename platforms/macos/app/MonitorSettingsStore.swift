@@ -1,7 +1,7 @@
 import Foundation
 
 /// What the app remembers about one external monitor, keyed by its EDID identity so it survives reconnects.
-struct MonitorSettings: Codable, Equatable {
+nonisolated struct MonitorSettings: Codable, Equatable {
     var brightness: Float?
     var volume: Float?
     var isMuted = false
@@ -9,33 +9,35 @@ struct MonitorSettings: Codable, Equatable {
     var inputSources: [UInt8]?
 }
 
+nonisolated extension MonitorSettings {
+    init(_ core: CoreMonitorSettings) {
+        self.init(brightness: core.brightness, volume: core.volume, isMuted: core.isMuted,
+                  inputSources: core.inputSources.map { [UInt8]($0) })
+    }
+
+    var core: CoreMonitorSettings {
+        CoreMonitorSettings(brightness: brightness, volume: volume, isMuted: isMuted,
+                            inputSources: inputSources.map { Data($0) })
+    }
+}
+
+/// Per-monitor levels, kept in the shared preferences (`monitorSettings`).
 @MainActor
 final class MonitorSettingsStore {
     static let shared = MonitorSettingsStore()
 
-    private static let defaultsKey = "monitorSettingsV1"
-    private var settings: [String: MonitorSettings]
+    private var prefs: AppPreferencesStore { .shared }
 
-    private init() {
-        if let data = UserDefaults.standard.data(forKey: Self.defaultsKey),
-           let decoded = try? JSONDecoder().decode([String: MonitorSettings].self, from: data) {
-            settings = decoded
-        } else {
-            settings = [:]
-        }
-    }
+    private init() {}
 
     func settings(for key: String) -> MonitorSettings? {
-        settings[key]
+        prefs.values.monitorSettings[key].map(MonitorSettings.init)
     }
 
     func update(_ key: String, _ change: (inout MonitorSettings) -> Void) {
-        var value = settings[key] ?? MonitorSettings()
+        var value = settings(for: key) ?? MonitorSettings()
         change(&value)
-        guard value != settings[key] else { return }
-        settings[key] = value
-        if let data = try? JSONEncoder().encode(settings) {
-            UserDefaults.standard.set(data, forKey: Self.defaultsKey)
-        }
+        guard value != settings(for: key) else { return }
+        prefs.update { $0.monitorSettings[key] = value.core }
     }
 }

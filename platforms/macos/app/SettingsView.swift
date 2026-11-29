@@ -149,9 +149,9 @@ public struct SettingsView: View {
 
             SettingsSection(title: "Caffeine", footer: "Prevents display sleep and idle system sleep. Use the cup in the menu bar popover for a timer.") {
                 Toggle("Keep Mac awake", isOn: $model.isCaffeinated)
-                Toggle("Keep awake while an external display is connected", isOn: $model.caffeinateWhileExternalConnected)
-                Toggle("Keep awake while Wireless Display is streaming", isOn: $model.caffeinateWhileStreaming)
-                Toggle("Keep awake while on power adapter", isOn: $model.caffeinateWhileOnPower)
+                Toggle("Keep awake while an external display is connected", isOn: $model.caffeineWithExternalDisplay)
+                Toggle("Keep awake while Wireless Display is streaming", isOn: $model.caffeineWhileStreaming)
+                Toggle("Keep awake while on power adapter", isOn: $model.caffeineOnPowerAdapter)
             }
 
             SettingsSection(title: "Menu Bar Popover", footer: "Choose which cards the popover shows. Power and thermal readings only refresh while they're visible.") {

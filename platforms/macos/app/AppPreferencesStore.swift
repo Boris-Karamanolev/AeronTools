@@ -1,0 +1,103 @@
+import Foundation
+import Observation
+
+/// The app's settings. The shared engine stores them, in the same `preferences.json` that Windows
+/// and Linux use. This keeps the copy the UI reads and sends every change to the engine.
+@Observable
+@MainActor
+final class AppPreferencesStore {
+    static let shared = AppPreferencesStore()
+
+    /// Set once the settings older builds kept in `UserDefaults` have been copied over.
+    nonisolated static let migratedKey = "preferencesMovedToEngine"
+
+    private(set) var values: CoreAppPreferences
+
+    private init() {
+        // Unit tests must not read or write the user's settings.
+        guard !AppDelegate.isRunningTests else {
+            values = aeronDefaultPreferences()
+            return
+        }
+        var prefs = aeronLoadPreferences()
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: Self.migratedKey) {
+            LegacyPreferences.migrate(from: defaults, into: &prefs)
+            aeronSavePreferences(prefs: prefs)
+            defaults.set(true, forKey: Self.migratedKey)
+        }
+        values = prefs
+    }
+
+    func update(_ change: (inout CoreAppPreferences) -> Void) {
+        var next = values
+        change(&next)
+        guard next != values else { return }
+        values = next
+        guard !AppDelegate.isRunningTests else { return }
+        SharedCoreEngine.shared.setPreferences(next)
+    }
+}
+
+/// The `UserDefaults` keys older builds stored settings under.
+nonisolated enum LegacyPreferences {
+    /// Copies every setting older builds kept in `defaults` into `prefs`. A setting that was never
+    /// changed gets the default those builds used, so nothing changes for the user.
+    static func migrate(from defaults: UserDefaults, into prefs: inout CoreAppPreferences) {
+        func bool(_ key: String, _ fallback: Bool) -> Bool {
+            defaults.object(forKey: key) as? Bool ?? fallback
+        }
+        func int(_ key: String, _ fallback: Int) -> Int {
+            defaults.object(forKey: key) as? Int ?? fallback
+        }
+        func float(_ key: String, _ fallback: Float) -> Float {
+            (defaults.object(forKey: key) as? NSNumber)?.floatValue ?? fallback
+        }
+
+        prefs.autoTurnOffBuiltin = bool("autoTurnOffBuiltin", false)
+        prefs.turnOffKeyboardWithScreen = bool("turnOffKeyboardWithScreen", false)
+        prefs.mediaKeysControlPointerDisplay = bool("mediaKeysControlPointerDisplay", true)
+        prefs.quitAppOnLastWindowClosed = bool("quitAppOnLastWindowClosed", false)
+        prefs.switchAudioToMonitor = bool("switchAudioToMonitor", true)
+        prefs.showMenuBarIcon = bool("showMenuBarIcon", true)
+        prefs.showDockIcon = bool("showDockIcon", false)
+        prefs.showWattageMeter = bool("showWattageMeter", true)
+        prefs.showBatteryHealth = bool("showBatteryHealth", true)
+        prefs.showThermals = bool("showThermals", true)
+        prefs.showWirelessDisplayCard = bool("showWirelessDisplayCard", true)
+        prefs.showAccessoriesCard = bool("showMXMasterCard", true)
+        prefs.menuBarStat = (defaults.string(forKey: "menuBarStat").flatMap(MenuBarStat.init) ?? .none).core
+        prefs.showInputSwitching = bool("showInputSwitching", true)
+        prefs.showResolutionMenu = bool("showResolutionMenu", true)
+        prefs.brightnessAutomation = (defaults.string(forKey: "brightnessAutomation")
+            .flatMap(BrightnessAutomation.init) ?? .off).core
+        prefs.scheduleNightStart = UInt16(clamping: int("scheduleNightStart", 21 * 60))
+        prefs.scheduleDayStart = UInt16(clamping: int("scheduleDayStart", 7 * 60))
+        prefs.scheduleDayBrightness = float("scheduleDayBrightness", 0.8)
+        prefs.scheduleNightBrightness = float("scheduleNightBrightness", 0.3)
+        prefs.caffeineWithExternalDisplay = bool("caffeinateWhileExternalConnected", false)
+        prefs.caffeineOnPowerAdapter = bool("caffeinateWhileOnPower", false)
+        prefs.caffeineWhileStreaming = bool("caffeinateWhileStreaming", true)
+
+        // Battery alerts, which builds before that kept inside the MX Master card's options.
+        struct LegacyMXOptions: Decodable {
+            var lowBatteryAlertEnabled: Bool?
+            var lowBatteryThreshold: Int?
+        }
+        let mxOptions = defaults.data(forKey: "mxMasterCardOptions")
+            .flatMap { try? JSONDecoder().decode(LegacyMXOptions.self, from: $0) }
+        prefs.lowBatteryAlertEnabled = defaults.object(forKey: "accessoryLowBatteryAlert") as? Bool
+            ?? mxOptions?.lowBatteryAlertEnabled ?? true
+        prefs.lowBatteryThreshold = UInt8(clamping: defaults.object(forKey: "accessoryLowBatteryThreshold") as? Int
+            ?? mxOptions?.lowBatteryThreshold ?? 15)
+
+        // Per-monitor levels. Volume and mute were once stored by display name; those are read
+        // when the monitor next connects (see `DisplayStateModel.makeDisplayInfo`).
+        if let data = defaults.data(forKey: "monitorSettingsV1"),
+           let monitors = try? JSONDecoder().decode([String: MonitorSettings].self, from: data) {
+            for (key, settings) in monitors {
+                prefs.monitorSettings[key] = settings.core
+            }
+        }
+    }
+}

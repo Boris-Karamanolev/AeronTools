@@ -19,6 +19,24 @@ public enum BrightnessAutomation: String, CaseIterable, Identifiable {
     }
 }
 
+nonisolated extension BrightnessAutomation {
+    init(_ core: CoreBrightnessAutomation) {
+        switch core {
+        case .off: self = .off
+        case .matchMacBook: self = .matchMacBook
+        case .schedule: self = .schedule
+        }
+    }
+
+    var core: CoreBrightnessAutomation {
+        switch self {
+        case .off: return .off
+        case .matchMacBook: return .matchMacBook
+        case .schedule: return .schedule
+        }
+    }
+}
+
 nonisolated enum BrightnessSchedule {
     /// Whether `minuteOfDay` (0..<1440) falls in the night window, which may wrap past midnight.
     static func isNight(minuteOfDay: Int, nightStart: Int, dayStart: Int) -> Bool {
@@ -69,6 +87,26 @@ public enum MenuBarStat: String, CaseIterable, Identifiable {
             parts.append(String(format: "%.0f°", cpuCelsius))
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+nonisolated extension MenuBarStat {
+    init(_ core: CoreMenuBarStat) {
+        switch core {
+        case .none: self = .none
+        case .watts: self = .watts
+        case .cpuTemperature: self = .cpuTemperature
+        case .wattsAndTemperature: self = .wattsAndTemperature
+        }
+    }
+
+    var core: CoreMenuBarStat {
+        switch self {
+        case .none: return .none
+        case .watts: return .watts
+        case .cpuTemperature: return .cpuTemperature
+        case .wattsAndTemperature: return .wattsAndTemperature
+        }
     }
 }
 

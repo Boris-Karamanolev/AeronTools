@@ -200,6 +200,11 @@
     "desktop": "hidden",
     "deck": "shown"
   },
+  "CaffeineState.is_manual": {
+    "mac": "shown",
+    "desktop": "internal",
+    "deck": "internal"
+  },
   "MxMasterOptions.standard_vertical_scroll": {
     "mac": "shown",
     "desktop": "hidden",
@@ -811,13 +816,83 @@
     "deck": "internal"
   },
   "AppPreferences.caffeine_with_external_display": {
-    "mac": "internal",
+    "mac": "shown",
     "desktop": "gated:supportsCaffeineRules",
     "deck": "internal"
   },
   "AppPreferences.caffeine_on_power_adapter": {
-    "mac": "internal",
+    "mac": "shown",
     "desktop": "gated:supportsCaffeineRules",
+    "deck": "internal"
+  },
+  "AppPreferences.caffeine_while_streaming": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.turn_off_keyboard_with_screen": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.quit_app_on_last_window_closed": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.switch_audio_to_monitor": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.show_menu_bar_icon": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.show_dock_icon": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.show_wireless_display_card": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.show_resolution_menu": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.menu_bar_stat": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.brightness_automation": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.schedule_night_start": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.schedule_day_start": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.schedule_day_brightness": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.schedule_night_brightness": {
+    "mac": "shown",
+    "desktop": "hidden",
     "deck": "internal"
   },
   "AppPreferences.daemon_port": {

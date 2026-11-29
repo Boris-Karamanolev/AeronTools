@@ -2,7 +2,6 @@ import SwiftUI
 import CoreGraphics
 import AppKit
 import Observation
-import IOKit.pwr_mgt
 
 // MARK: - ExternalDisplayInfo
 
@@ -38,140 +37,158 @@ public final class DisplayStateModel {
     }
 
     // MARK: Settings
+    // Stored in the shared engine preferences (see AppPreferencesStore).
+
+    @ObservationIgnored private let prefs = AppPreferencesStore.shared
 
     public var autoTurnOffBuiltin: Bool {
-        didSet {
-            UserDefaults.standard.set(autoTurnOffBuiltin, forKey: "autoTurnOffBuiltin")
-            if autoTurnOffBuiltin && hasExternalDisplays && !isBuiltinTurnedOff {
+        get { prefs.values.autoTurnOffBuiltin }
+        set {
+            prefs.update { $0.autoTurnOffBuiltin = newValue }
+            if newValue && hasExternalDisplays && !isBuiltinTurnedOff {
                 checkAutoTurnOff()
             }
         }
     }
 
     public var turnOffKeyboardWithScreen: Bool {
-        didSet { UserDefaults.standard.set(turnOffKeyboardWithScreen, forKey: "turnOffKeyboardWithScreen") }
+        get { prefs.values.turnOffKeyboardWithScreen }
+        set { prefs.update { $0.turnOffKeyboardWithScreen = newValue } }
     }
 
     public var mediaKeysControlPointerDisplay: Bool {
-        didSet {
-            UserDefaults.standard.set(mediaKeysControlPointerDisplay, forKey: "mediaKeysControlPointerDisplay")
-            MediaKeyController.shared.setEnabled(mediaKeysControlPointerDisplay)
+        get { prefs.values.mediaKeysControlPointerDisplay }
+        set {
+            prefs.update { $0.mediaKeysControlPointerDisplay = newValue }
+            MediaKeyController.shared.setEnabled(newValue)
         }
     }
 
     public var quitAppOnLastWindowClosed: Bool {
-        didSet {
-            UserDefaults.standard.set(quitAppOnLastWindowClosed, forKey: "quitAppOnLastWindowClosed")
-            LastWindowQuitController.shared.setEnabled(quitAppOnLastWindowClosed)
+        get { prefs.values.quitAppOnLastWindowClosed }
+        set {
+            prefs.update { $0.quitAppOnLastWindowClosed = newValue }
+            LastWindowQuitController.shared.setEnabled(newValue)
         }
     }
 
     public var switchAudioToMonitor: Bool {
-        didSet { UserDefaults.standard.set(switchAudioToMonitor, forKey: "switchAudioToMonitor") }
+        get { prefs.values.switchAudioToMonitor }
+        set { prefs.update { $0.switchAudioToMonitor = newValue } }
     }
 
     public var showMenuBarIcon: Bool {
-        didSet {
-            UserDefaults.standard.set(showMenuBarIcon, forKey: "showMenuBarIcon")
-            StatusBarController.shared.setMenuBarVisible(showMenuBarIcon)
+        get { prefs.values.showMenuBarIcon }
+        set {
+            prefs.update { $0.showMenuBarIcon = newValue }
+            StatusBarController.shared.setMenuBarVisible(newValue)
         }
     }
 
     public var showDockIcon: Bool {
-        didSet {
-            UserDefaults.standard.set(showDockIcon, forKey: "showDockIcon")
+        get { prefs.values.showDockIcon }
+        set {
+            prefs.update { $0.showDockIcon = newValue }
             updateDockVisibility()
         }
     }
 
     public var showWattageMeter: Bool {
-        didSet { UserDefaults.standard.set(showWattageMeter, forKey: "showWattageMeter") }
+        get { prefs.values.showWattageMeter }
+        set { prefs.update { $0.showWattageMeter = newValue } }
     }
 
     public var showBatteryHealth: Bool {
-        didSet { UserDefaults.standard.set(showBatteryHealth, forKey: "showBatteryHealth") }
+        get { prefs.values.showBatteryHealth }
+        set { prefs.update { $0.showBatteryHealth = newValue } }
     }
 
     public var showThermals: Bool {
-        didSet { UserDefaults.standard.set(showThermals, forKey: "showThermals") }
+        get { prefs.values.showThermals }
+        set { prefs.update { $0.showThermals = newValue } }
     }
 
     public var showWirelessDisplayCard: Bool {
-        didSet { UserDefaults.standard.set(showWirelessDisplayCard, forKey: "showWirelessDisplayCard") }
+        get { prefs.values.showWirelessDisplayCard }
+        set { prefs.update { $0.showWirelessDisplayCard = newValue } }
     }
 
     public var showAccessoriesCard: Bool {
-        didSet { UserDefaults.standard.set(showAccessoriesCard, forKey: "showMXMasterCard") }
+        get { prefs.values.showAccessoriesCard }
+        set { prefs.update { $0.showAccessoriesCard = newValue } }
     }
 
     public var menuBarStat: MenuBarStat {
-        didSet { UserDefaults.standard.set(menuBarStat.rawValue, forKey: "menuBarStat") }
+        get { MenuBarStat(prefs.values.menuBarStat) }
+        set { prefs.update { $0.menuBarStat = newValue.core } }
     }
 
     public var showInputSwitching: Bool {
-        didSet { UserDefaults.standard.set(showInputSwitching, forKey: "showInputSwitching") }
+        get { prefs.values.showInputSwitching }
+        set { prefs.update { $0.showInputSwitching = newValue } }
     }
 
     public var showResolutionMenu: Bool {
-        didSet { UserDefaults.standard.set(showResolutionMenu, forKey: "showResolutionMenu") }
+        get { prefs.values.showResolutionMenu }
+        set { prefs.update { $0.showResolutionMenu = newValue } }
     }
 
-
     public var brightnessAutomation: BrightnessAutomation {
-        didSet {
-            UserDefaults.standard.set(brightnessAutomation.rawValue, forKey: "brightnessAutomation")
+        get { BrightnessAutomation(prefs.values.brightnessAutomation) }
+        set {
+            prefs.update { $0.brightnessAutomation = newValue.core }
             resetBrightnessAutomation()
         }
     }
 
     /// Minutes after midnight.
     public var scheduleNightStart: Int {
-        didSet {
-            UserDefaults.standard.set(scheduleNightStart, forKey: "scheduleNightStart")
+        get { Int(prefs.values.scheduleNightStart) }
+        set {
+            prefs.update { $0.scheduleNightStart = UInt16(clamping: newValue) }
             resetBrightnessAutomation()
         }
     }
 
     public var scheduleDayStart: Int {
-        didSet {
-            UserDefaults.standard.set(scheduleDayStart, forKey: "scheduleDayStart")
+        get { Int(prefs.values.scheduleDayStart) }
+        set {
+            prefs.update { $0.scheduleDayStart = UInt16(clamping: newValue) }
             resetBrightnessAutomation()
         }
     }
 
     public var scheduleDayBrightness: Float {
-        didSet {
-            UserDefaults.standard.set(scheduleDayBrightness, forKey: "scheduleDayBrightness")
+        get { prefs.values.scheduleDayBrightness }
+        set {
+            prefs.update { $0.scheduleDayBrightness = newValue }
             resetBrightnessAutomation()
         }
     }
 
     public var scheduleNightBrightness: Float {
-        didSet {
-            UserDefaults.standard.set(scheduleNightBrightness, forKey: "scheduleNightBrightness")
+        get { prefs.values.scheduleNightBrightness }
+        set {
+            prefs.update { $0.scheduleNightBrightness = newValue }
             resetBrightnessAutomation()
         }
     }
 
-    public var caffeinateWhileExternalConnected: Bool {
-        didSet {
-            UserDefaults.standard.set(caffeinateWhileExternalConnected, forKey: "caffeinateWhileExternalConnected")
-            updateCaffeine()
-        }
+    // Keep-awake rules. The engine applies them; changing one re-evaluates keep-awake there.
+
+    public var caffeineWithExternalDisplay: Bool {
+        get { prefs.values.caffeineWithExternalDisplay }
+        set { prefs.update { $0.caffeineWithExternalDisplay = newValue } }
     }
 
-    public var caffeinateWhileOnPower: Bool {
-        didSet {
-            UserDefaults.standard.set(caffeinateWhileOnPower, forKey: "caffeinateWhileOnPower")
-            updateCaffeine()
-        }
+    public var caffeineOnPowerAdapter: Bool {
+        get { prefs.values.caffeineOnPowerAdapter }
+        set { prefs.update { $0.caffeineOnPowerAdapter = newValue } }
     }
 
-    public var caffeinateWhileStreaming: Bool {
-        didSet {
-            UserDefaults.standard.set(caffeinateWhileStreaming, forKey: "caffeinateWhileStreaming")
-            updateCaffeine()
-        }
+    public var caffeineWhileStreaming: Bool {
+        get { prefs.values.caffeineWhileStreaming }
+        set { prefs.update { $0.caffeineWhileStreaming = newValue } }
     }
 
     public func updateDockVisibility() {
@@ -183,23 +200,21 @@ public final class DisplayStateModel {
     }
 
     // MARK: Caffeine State
+    // The engine decides keep-awake and holds the power assertion; this renders its state.
+
+    private var keepAwake: CoreCaffeineState { SharedCoreEngine.shared.keepAwake }
 
     /// Manual caffeine, optionally ending at `caffeineEndDate`.
-    public var isCaffeinated: Bool = false {
-        didSet {
-            if !isCaffeinated {
-                caffeineEndDate = nil
-            }
-            scheduleCaffeineExpiry()
-            updateCaffeine()
-        }
+    public var isCaffeinated: Bool {
+        get { keepAwake.isManual }
+        set { SharedCoreEngine.shared.setKeepAwake(newValue) }
     }
-    public private(set) var caffeineEndDate: Date?
-    /// Manual caffeine or an automatic rule; this is what actually holds the assertion.
-    public private(set) var isCaffeineActive: Bool = false
-    public private(set) var isCaffeineAutomatic: Bool = false
-    private var caffeineAssertionID: IOPMAssertionID = 0
-    private var caffeineExpiryTask: Task<Void, Never>?
+    public var caffeineEndDate: Date? {
+        keepAwake.endsAtMs.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
+    }
+    /// Manual caffeine or an automatic rule; this is what actually keeps the Mac awake.
+    public var isCaffeineActive: Bool { keepAwake.isActive }
+    public var isCaffeineAutomatic: Bool { keepAwake.isAutomatic }
 
     // MARK: Private State
 
@@ -234,30 +249,6 @@ public final class DisplayStateModel {
 
     private init() {
         let defaults = UserDefaults.standard
-        self.autoTurnOffBuiltin = defaults.bool(forKey: "autoTurnOffBuiltin")
-        self.turnOffKeyboardWithScreen = defaults.bool(forKey: "turnOffKeyboardWithScreen")
-        self.mediaKeysControlPointerDisplay = defaults.object(forKey: "mediaKeysControlPointerDisplay") as? Bool ?? true
-        self.quitAppOnLastWindowClosed = defaults.bool(forKey: "quitAppOnLastWindowClosed")
-        self.switchAudioToMonitor = defaults.object(forKey: "switchAudioToMonitor") as? Bool ?? true
-        self.showMenuBarIcon = defaults.object(forKey: "showMenuBarIcon") as? Bool ?? true
-        self.showDockIcon = defaults.object(forKey: "showDockIcon") as? Bool ?? false
-        self.showWattageMeter = defaults.object(forKey: "showWattageMeter") as? Bool ?? true
-        self.showBatteryHealth = defaults.object(forKey: "showBatteryHealth") as? Bool ?? true
-        self.showThermals = defaults.object(forKey: "showThermals") as? Bool ?? true
-        self.showWirelessDisplayCard = defaults.object(forKey: "showWirelessDisplayCard") as? Bool ?? true
-        self.showAccessoriesCard = defaults.object(forKey: "showMXMasterCard") as? Bool ?? true
-        self.menuBarStat = defaults.string(forKey: "menuBarStat").flatMap(MenuBarStat.init) ?? .none
-        self.showInputSwitching = defaults.object(forKey: "showInputSwitching") as? Bool ?? true
-        self.showResolutionMenu = defaults.object(forKey: "showResolutionMenu") as? Bool ?? true
-        self.brightnessAutomation = defaults.string(forKey: "brightnessAutomation").flatMap(BrightnessAutomation.init) ?? .off
-        self.scheduleNightStart = defaults.object(forKey: "scheduleNightStart") as? Int ?? 21 * 60
-        self.scheduleDayStart = defaults.object(forKey: "scheduleDayStart") as? Int ?? 7 * 60
-        self.scheduleDayBrightness = defaults.object(forKey: "scheduleDayBrightness") as? Float ?? 0.8
-        self.scheduleNightBrightness = defaults.object(forKey: "scheduleNightBrightness") as? Float ?? 0.3
-        self.caffeinateWhileExternalConnected = defaults.bool(forKey: "caffeinateWhileExternalConnected")
-        self.caffeinateWhileOnPower = defaults.bool(forKey: "caffeinateWhileOnPower")
-        self.caffeinateWhileStreaming = defaults.object(forKey: "caffeinateWhileStreaming") as? Bool ?? true
-
         let cachedID = UInt32(defaults.integer(forKey: "cachedBuiltinDisplayID"))
         if cachedID != 0 {
             self.builtinDisplayID = cachedID
@@ -269,7 +260,7 @@ public final class DisplayStateModel {
         }
         setupReconfigurationCallback()
         setupNotificationObservers()
-        // Plugging in or unplugging the charger re-evaluates the "keep awake while on power adapter" rule.
+        // The "keep awake while on power adapter" rule needs to know when the charger comes and goes.
         PowerSource.onChange { DisplayStateModel.shared.updateCaffeine() }
         refreshDisplays()
         resetBrightnessAutomation()
@@ -676,69 +667,22 @@ public final class DisplayStateModel {
     // MARK: - Caffeine
 
     public func toggleCaffeine() {
-        if isCaffeinated {
-            isCaffeinated = false
-        } else {
-            startCaffeine(for: nil)
-        }
+        SharedCoreEngine.shared.toggleKeepAwake()
     }
 
     /// Pass nil to stay awake until turned off.
     public func startCaffeine(for duration: TimeInterval?) {
-        // Set the end date first: assigning isCaffeinated re-evaluates expiry against it.
-        caffeineEndDate = duration.map { Date().addingTimeInterval($0) }
-        isCaffeinated = true
+        SharedCoreEngine.shared.setKeepAwake(true, for: duration)
     }
 
-    private func scheduleCaffeineExpiry() {
-        caffeineExpiryTask?.cancel()
-        caffeineExpiryTask = nil
-        guard isCaffeinated, let end = caffeineEndDate else { return }
-        // Task.sleep runs on the continuous clock, so time spent asleep counts toward the timer.
-        caffeineExpiryTask = Task {
-            try? await Task.sleep(for: .seconds(max(0, end.timeIntervalSinceNow)))
-            guard !Task.isCancelled else { return }
-            updateCaffeine()
-        }
-    }
-
-    /// Re-evaluates manual expiry and the automatic rules, then holds or releases the assertion.
-    /// Called whenever an input changes: the timer, displays, power source, or wireless streaming.
+    /// Reports what the keep-awake rules depend on. Called whenever one may have changed: displays,
+    /// the power source, or wireless streaming.
     func updateCaffeine() {
-        if isCaffeinated, let end = caffeineEndDate, end <= Date() {
-            isCaffeinated = false // didSet re-enters with the timer cleared
-            return
-        }
-        let automatic = (caffeinateWhileExternalConnected && hasExternalDisplays)
-            || (caffeinateWhileOnPower && PowerSource.isOnACPower)
-            || (caffeinateWhileStreaming && WirelessDisplayManager.shared.isStreaming)
-        if automatic != isCaffeineAutomatic {
-            isCaffeineAutomatic = automatic
-        }
-        let active = isCaffeinated || automatic
-        guard active != isCaffeineActive else { return }
-        isCaffeineActive = active
-        updateCaffeineAssertion()
-    }
-
-    private func updateCaffeineAssertion() {
-        if isCaffeineActive {
-            guard caffeineAssertionID == 0 else { return }
-            // Preventing display sleep also prevents idle system sleep.
-            let result = IOPMAssertionCreateWithName(
-                kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
-                IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                "Aeron Tools Caffeine" as CFString,
-                &caffeineAssertionID
-            )
-            if result != kIOReturnSuccess {
-                dlog("Failed to create caffeine assertion: \(result)")
-                caffeineAssertionID = 0
-            }
-        } else if caffeineAssertionID != 0 {
-            IOPMAssertionRelease(caffeineAssertionID)
-            caffeineAssertionID = 0
-        }
+        SharedCoreEngine.shared.setKeepAwakeConditions(
+            externalDisplayConnected: hasExternalDisplays,
+            onPowerAdapter: PowerSource.isOnACPower,
+            wirelessDisplayStreaming: WirelessDisplayManager.shared.isStreaming
+        )
     }
 
     // MARK: - Brightness Automation
@@ -1018,9 +962,5 @@ public final class DisplayStateModel {
         WirelessDisplayManager.shared.stopSessionForTermination()
         turnOnBuiltin()
         DisplayHardwareManager.shared.resetAllGamma()
-        if caffeineAssertionID != 0 {
-            IOPMAssertionRelease(caffeineAssertionID)
-            caffeineAssertionID = 0
-        }
     }
 }

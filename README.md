@@ -4,7 +4,7 @@ Shared hardware behavior lives in `core/`. Each OS keeps its own helpers and its
 
 - **Windows and Linux desktop** use `ui/` (React + Tauri) on top of `core/`.
 - **SteamOS Gaming Mode** uses `platforms/steamos/decky` plus the headless daemon in `core/daemon`.
-- **macOS menu-bar app** is `platforms/macos/app`. It starts `SharedCoreEngine`, which owns HID input and DDC writes. Schedules, extra dimming, media keys, the OSD, and wireless display stay in the Swift app.
+- **macOS menu-bar app** is `platforms/macos/app`. It starts `SharedCoreEngine`, which owns HID input, DDC writes, the app's preferences (`preferences.json`, shared with Windows and Linux) and keep-awake. Brightness schedules, media keys, the OSD, and wireless display stay in the Swift app, which reports the facts the keep-awake rules need.
 
 ## Layout
 
