@@ -21,7 +21,7 @@ describe("labels", () => {
   it("labels every RGB effect", () => {
     const effects: RgbEffect[] = ["off", "fixed", "breathing", "colorCycle", "colorWave"];
     expect(Object.keys(RGB_EFFECT_LABELS).sort()).toEqual([...effects].sort());
-    expect(RGB_EFFECT_LABELS.fixed).toBe("Fixed Color");
+    expect(RGB_EFFECT_LABELS.fixed).toBe("Fixed");
     expect(RGB_EFFECT_LABELS.colorWave).toBe("Color Wave");
   });
 
@@ -29,7 +29,7 @@ describe("labels", () => {
     const modes: RazerMode[] = ["off", "staticColor", "breathing", "spectrum", "wave"];
     expect(Object.keys(RAZER_MODE_LABELS).sort()).toEqual([...modes].sort());
     expect(RAZER_MODE_LABELS.staticColor).toBe("Static");
-    expect(RAZER_MODE_LABELS.spectrum).toBe("Spectrum Cycle");
+    expect(RAZER_MODE_LABELS.spectrum).toBe("Spectrum Cycling");
   });
 
   it("defaults the Razer dock to a valid spectrum lighting", () => {
