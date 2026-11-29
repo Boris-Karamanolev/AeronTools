@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use aeron_protocols::hidpp::{self, SOFTWARE_ID};
 use hidapi::HidDevice;
@@ -19,6 +19,7 @@ use super::apply::{apply, perform_write, release};
 use super::discovery::discover;
 use super::telemetry::absorb_telemetry;
 use super::{DeviceRuntime, DeviceWrite, Interest};
+use crate::aeron_core::now_ms;
 use crate::hid_devices::ChangeHook;
 use crate::hid_input::InputEffect;
 use crate::hid_transport::HidTransport;
@@ -218,10 +219,7 @@ fn reader(
             break;
         }
         let report = report.filter(|report| !is_own_reply(report));
-        let now_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_millis() as u64)
-            .unwrap_or(0);
+        let now_ms = now_ms();
         let mut effects = Vec::new();
         let mut toggle_wheel = false;
         let mut writes = Vec::new();
@@ -376,12 +374,10 @@ fn dispatch(effects: &[InputEffect]) {
     }
 }
 
-const RECEIVER_NOTIFICATIONS: [u8; 7] = [0x10, 0xFF, 0x80, 0x00, 0x00, 0x01, 0x00];
-
 /// The session's first contact: link notifications on, then discovery, telemetry and the
 /// settings the app wants on the device.
 pub(super) fn start(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
-    let _ = dev.write(&RECEIVER_NOTIFICATIONS);
+    let _ = dev.write(&hidpp::ENABLE_RECEIVER_NOTIFICATIONS);
     discover(dev, live);
     absorb_telemetry(dev, live);
     apply(dev, live);

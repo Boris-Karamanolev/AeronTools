@@ -16,7 +16,7 @@ use aeron_protocols::logitech_g::{self, SIDE_BUTTON_BACK, SIDE_BUTTON_FORWARD};
 use aeron_protocols::logitech_keyboard;
 use aeron_protocols::models::AccessoryButtonAction;
 
-use super::discovery::resolve;
+use super::discovery::{read_control_replies, resolve};
 use super::exchange::{exchange, exchange_patient};
 use super::g_profile::save_g_profile;
 use super::telemetry::{backlight_feature, read_backlight};
@@ -426,22 +426,9 @@ fn save_mx_remaps(dev: &dyn HidTransport, mx: &MxLive) {
 }
 
 fn read_control_infos(dev: &dyn HidTransport, index: u8, feature: u8) -> HashMap<u16, ControlInfo> {
-    let mut infos = HashMap::new();
-    let count_packet = hidpp::make_long_packet(index, feature, 0, SOFTWARE_ID, &[]);
-    let Some(count_reply) = exchange(dev, &count_packet) else {
-        return infos;
-    };
-    if count_reply.len() < 5 {
-        return infos;
-    }
-    for slot in 0..count_reply[4] {
-        let packet = hidpp::make_long_packet(index, feature, 1, SOFTWARE_ID, &[slot]);
-        let Some(reply) = exchange(dev, &packet) else {
-            continue;
-        };
-        if let Some(info) = hidpp::parse_control_info(&reply) {
-            infos.insert(info.cid, info);
-        }
-    }
-    infos
+    read_control_replies(dev, index, feature)
+        .iter()
+        .filter_map(|reply| hidpp::parse_control_info(reply))
+        .map(|info| (info.cid, info))
+        .collect()
 }
