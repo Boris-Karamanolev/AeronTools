@@ -24,7 +24,7 @@ pub mod macos;
 #[path = "../../../platforms/macos/backend/macos_dock.rs"]
 pub mod macos_dock;
 #[cfg(target_os = "linux")]
-#[path = "../../../platforms/linux/backend/linux.rs"]
+#[path = "../../../platforms/linux/backend/linux/mod.rs"]
 pub mod linux;
 #[cfg(target_os = "windows")]
 #[path = "../../../platforms/windows/backend/windows.rs"]
