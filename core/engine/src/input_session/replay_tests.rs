@@ -43,12 +43,12 @@ fn mx_master_session_start() {
     assert_eq!(mx.features.wheel, Some(0x0B));
     assert_eq!(mx.features.thumb, Some(0x0C));
     assert_eq!(mx.features.dpi, Some(0x09));
-    assert_eq!(mx.features.battery_unified, Some(0x06));
-    assert_eq!(mx.features.battery_legacy, None);
+    assert_eq!(mx.battery.unified, Some(0x06));
+    assert_eq!(mx.battery.legacy, None);
     assert_eq!(mx.features.smart, Some(0x0A));
     assert!(mx.features.smart_enhanced);
-    assert_eq!(mx.battery_percent, Some(85));
-    assert!(!mx.is_charging);
+    assert_eq!(mx.battery.percent, Some(85));
+    assert!(!mx.battery.is_charging);
     assert_eq!(mx.dpi, 1750);
     assert_eq!(mx.wheel_mode, MxWheelMode::Ratchet);
     assert!(mx.smart_shift_enabled);

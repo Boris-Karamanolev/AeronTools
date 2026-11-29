@@ -194,17 +194,17 @@ impl HidManager {
                 snap.mx_master.wheel_mode = mx.wheel_mode;
                 snap.mx_master.smart_shift_enabled = mx.smart_shift_enabled;
                 snap.mx_master.smart_shift_threshold = mx.smart_shift_threshold;
-                if let Some(percent) = mx.battery_percent {
+                if let Some(percent) = mx.battery.percent {
                     snap.mx_master.battery_percent = Some(percent);
-                    snap.mx_master.is_charging = mx.is_charging;
+                    snap.mx_master.is_charging = mx.battery.is_charging;
                 }
                 snap.mx_master.options = mx.options.clone();
             }
             if let Some(keyboard) = &live.keyboard {
                 snap.mx_keyboard.key_actions = keyboard.actions.clone();
-                if let Some(percent) = keyboard.battery_percent {
+                if let Some(percent) = keyboard.battery.percent {
                     snap.mx_keyboard.battery_percent = Some(percent);
-                    snap.mx_keyboard.is_charging = keyboard.is_charging;
+                    snap.mx_keyboard.is_charging = keyboard.battery.is_charging;
                 }
                 snap.mx_keyboard.backlight_available = keyboard.backlight.is_some();
                 let mut keys: Vec<MxKeyboardKey> = keyboard
@@ -248,9 +248,9 @@ impl HidManager {
                 snap.logitech_g_mouse.report_rate_hz = mouse.report_rate_hz;
                 snap.logitech_g_mouse.triggers = Some(mouse.triggers);
                 snap.logitech_g_mouse.saves_to_onboard_profile = mouse.saves_profile;
-                if let Some(percent) = mouse.battery_percent {
+                if let Some(percent) = mouse.battery.percent {
                     snap.logitech_g_mouse.battery_percent = Some(percent);
-                    snap.logitech_g_mouse.is_charging = mouse.is_charging;
+                    snap.logitech_g_mouse.is_charging = mouse.battery.is_charging;
                 }
             }
         }

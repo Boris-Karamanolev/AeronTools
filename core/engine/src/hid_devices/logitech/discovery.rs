@@ -61,7 +61,7 @@ impl HidManager {
             || hidpp::LIGHTSPEED_RECEIVER_PRODUCT_IDS.contains(&pid))
             && self.receiver_notifications.insert(path.to_string())
         {
-            let _ = dev.write(&[0x10, 0xFF, 0x80, 0x00, 0x00, 0x01, 0x00]);
+            let _ = dev.write(&hidpp::ENABLE_RECEIVER_NOTIFICATIONS);
         }
         self.probe_logitech_on(&dev, pid, bus_type, path, product_name, seen);
     }

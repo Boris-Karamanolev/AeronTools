@@ -12,68 +12,36 @@ use aeron_protocols::logitech_keyboard;
 use super::discovery::resolve;
 use super::exchange::{exchange, exchange_patient};
 use super::DeviceRuntime;
-use crate::hid_input::KeyboardLive;
+use crate::hid_input::{BatteryLive, KeyboardLive};
 use crate::hid_transport::HidTransport;
 
-pub(super) fn poll_battery(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
+fn poll_battery(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
     if let Some(mx) = live.mx.as_mut() {
-        read_battery(
-            dev,
-            mx.device_index,
-            mx.features.battery_unified,
-            mx.features.battery_legacy,
-            &mut mx.battery_percent,
-            &mut mx.is_charging,
-        );
+        read_battery(dev, mx.device_index, &mut mx.battery);
     }
     if let Some(keyboard) = live.keyboard.as_mut() {
-        read_battery(
-            dev,
-            keyboard.device_index,
-            keyboard.battery_unified,
-            keyboard.battery_legacy,
-            &mut keyboard.battery_percent,
-            &mut keyboard.is_charging,
-        );
+        read_battery(dev, keyboard.device_index, &mut keyboard.battery);
     }
     if let Some(mouse) = live.g_mouse.as_mut() {
-        read_battery(
-            dev,
-            mouse.device_index,
-            mouse.battery_unified,
-            mouse.battery_legacy,
-            &mut mouse.battery_percent,
-            &mut mouse.is_charging,
-        );
+        read_battery(dev, mouse.device_index, &mut mouse.battery);
     }
 }
 
-fn read_battery(
-    dev: &dyn HidTransport,
-    index: u8,
-    unified: Option<u8>,
-    legacy: Option<u8>,
-    percent: &mut Option<u8>,
-    charging: &mut bool,
-) {
-    if let Some(feature) = unified {
-        let packet = hidpp::get_unified_battery_status_packet(index, feature);
-        if let Some(reply) = exchange(dev, &packet) {
-            if let Some(reading) = hidpp::parse_battery_reply(&reply, feature, true) {
-                *percent = Some(reading.percentage);
-                *charging = reading.is_charging;
-                return;
-            }
-        }
-    }
-    if let Some(feature) = legacy {
-        let packet = hidpp::get_legacy_battery_status_packet(index, feature);
-        if let Some(reply) = exchange(dev, &packet) {
-            if let Some(reading) = hidpp::parse_battery_reply(&reply, feature, false) {
-                *percent = Some(reading.percentage);
-                *charging = reading.is_charging;
-            }
-        }
+fn read_battery(dev: &dyn HidTransport, index: u8, battery: &mut BatteryLive) {
+    let mut read = |feature: Option<u8>, unified: bool| {
+        let feature = feature?;
+        let packet = if unified {
+            hidpp::get_unified_battery_status_packet(index, feature)
+        } else {
+            hidpp::get_legacy_battery_status_packet(index, feature)
+        };
+        let reading = hidpp::parse_battery_reply(&exchange(dev, &packet)?, feature, unified)?;
+        battery.percent = Some(reading.percentage);
+        battery.is_charging = reading.is_charging;
+        Some(())
+    };
+    if read(battery.unified, true).is_none() {
+        read(battery.legacy, false);
     }
 }
 

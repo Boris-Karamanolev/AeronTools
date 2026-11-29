@@ -145,20 +145,8 @@ impl HidManager {
     }
 
     pub(super) fn probe_keychron(&mut self, path: &str, routed: bool, seen: &mut ScanSeen) {
-        if !self.keychron_links.contains_key(path) {
-            let Some(dev) = self.open_path(path) else {
-                return;
-            };
-            self.keychron_links.insert(
-                path.to_string(),
-                KeychronLink {
-                    dev: Box::new(dev),
-                    routed,
-                    loaded: false,
-                    last_power: None,
-                    retry_after: None,
-                },
-            );
+        if !self.ensure_keychron_link(path, routed) {
+            return;
         }
         self.drain_keychron_reports(path);
         if !self.keychron_links.contains_key(path) {
@@ -320,7 +308,7 @@ impl HidManager {
         }
     }
 
-    /// Handle for writes from the UI: the scan's open one, or a fresh one if the scan hasn't run yet.
+    /// The open handle for `path`, kept from an earlier scan or opened now. False if it can't be opened.
     pub(super) fn ensure_keychron_link(&mut self, path: &str, routed: bool) -> bool {
         if self.keychron_links.contains_key(path) {
             return true;

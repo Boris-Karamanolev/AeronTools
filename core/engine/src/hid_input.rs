@@ -153,8 +153,15 @@ pub struct MxFeatures {
     pub smart: Option<u8>,
     pub smart_enhanced: bool,
     pub dpi: Option<u8>,
-    pub battery_unified: Option<u8>,
-    pub battery_legacy: Option<u8>,
+}
+
+/// A device's battery features and its last reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BatteryLive {
+    pub unified: Option<u8>,
+    pub legacy: Option<u8>,
+    pub percent: Option<u8>,
+    pub is_charging: bool,
 }
 
 pub fn diverts_wheel(options: &MxMasterOptions) -> bool {
@@ -216,8 +223,7 @@ pub struct MxLive {
     pub wheel_mode: MxWheelMode,
     pub smart_shift_enabled: bool,
     pub smart_shift_threshold: u8,
-    pub battery_percent: Option<u8>,
-    pub is_charging: bool,
+    pub battery: BatteryLive,
     pub features: MxFeatures,
     pub dirty: bool,
     /// Saved DPI should be written back on connect.
@@ -244,8 +250,11 @@ impl MxLive {
             wheel_mode: mx.wheel_mode,
             smart_shift_enabled: mx.smart_shift_enabled,
             smart_shift_threshold: mx.smart_shift_threshold,
-            battery_percent: mx.battery_percent,
-            is_charging: mx.is_charging,
+            battery: BatteryLive {
+                percent: mx.battery_percent,
+                is_charging: mx.is_charging,
+                ..BatteryLive::default()
+            },
             features: MxFeatures::default(),
             dirty: true,
             reapply_dpi,
@@ -481,10 +490,7 @@ pub struct KeyboardLive {
     pub keys: Vec<KeyControl>,
     pub actions: HashMap<u8, AccessoryButtonAction>,
     pub dirty: bool,
-    pub battery_percent: Option<u8>,
-    pub is_charging: bool,
-    pub battery_unified: Option<u8>,
-    pub battery_legacy: Option<u8>,
+    pub battery: BatteryLive,
     pub backlight: Option<BacklightConfig>,
     pub backlight_effect: Option<BacklightEffect>,
     /// Feature index of Backlight (0x1982), looked up once per link.
@@ -506,10 +512,7 @@ impl KeyboardLive {
             keys: Vec::new(),
             actions,
             dirty: true,
-            battery_percent: None,
-            is_charging: false,
-            battery_unified: None,
-            battery_legacy: None,
+            battery: BatteryLive::default(),
             backlight: None,
             backlight_effect: None,
             backlight_feature: None,
@@ -576,10 +579,7 @@ pub struct GMouseLive {
     pub reapply_rate: bool,
     pub saves_profile: bool,
     pub profile_dirty: bool,
-    pub battery_percent: Option<u8>,
-    pub is_charging: bool,
-    pub battery_unified: Option<u8>,
-    pub battery_legacy: Option<u8>,
+    pub battery: BatteryLive,
     last_mask: u16,
 }
 
@@ -601,10 +601,7 @@ impl GMouseLive {
             reapply_rate: false,
             saves_profile: false,
             profile_dirty: true,
-            battery_percent: None,
-            is_charging: false,
-            battery_unified: None,
-            battery_legacy: None,
+            battery: BatteryLive::default(),
             last_mask: 0,
         }
     }
