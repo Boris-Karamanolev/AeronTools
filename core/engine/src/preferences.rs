@@ -30,10 +30,7 @@ pub(crate) fn start_saver() -> Arc<(Mutex<PrefsSaveState>, Condvar)> {
     let _ = thread::Builder::new()
         .name("aeron-prefs-saver".into())
         .spawn(move || {
-            loop {
-                let Some(arc) = saver_ref.upgrade() else {
-                    break;
-                };
+            while let Some(arc) = saver_ref.upgrade() {
                 let (lock, cvar) = &*arc;
                 let to_save = {
                     let mut guard = match lock.lock() {
