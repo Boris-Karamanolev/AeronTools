@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The artifact configuration set on the SignPath project. CI uploads the portable exe with
+  actions/upload-artifact, which wraps it in a ZIP. Product name and version are enforced:
+  the version comes from the release tag.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="Aeron-Tools-Windows.exe" product-name="Aeron Tools" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
