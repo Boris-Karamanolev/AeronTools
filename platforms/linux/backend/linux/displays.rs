@@ -1,5 +1,4 @@
-//! The display list: DDC/CI monitors found through `ddcutil detect` or `/sys/class/drm`, and the
-//! built-in panel's `/sys/class/backlight`.
+//! The display list: DDC/CI monitors found through `ddcutil detect` or `/sys/class/drm`.
 
 use std::fs;
 use std::path::Path;
@@ -10,17 +9,14 @@ use aeron_protocols::models::{ExternalDisplayInfo, InputSourceOption};
 use tracing::debug;
 
 use super::ddc::{linux_get_vcp, native_i2c_get_vcp};
-use super::{read_u64, LinuxBackend};
+use super::LinuxBackend;
 
 impl LinuxBackend {
     pub(super) fn read_ddc_displays(&mut self) -> Vec<ExternalDisplayInfo> {
         self.ddc_bus_map.clear();
         let mut displays = Vec::new();
 
-        // Built-in laptop/handheld panels are managed via BuiltinDisplayState (not external display cards).
-        let _ = read_builtin_backlight();
-
-        // 2. External DDC/CI monitors via `ddcutil detect --terse` if installed
+        // 1. External DDC/CI monitors via `ddcutil detect --terse` if installed
         let mut found_ddc = false;
         if let Ok(out) = Command::new("ddcutil")
             .args(["detect", "--terse"])
@@ -78,7 +74,7 @@ impl LinuxBackend {
             }
         }
 
-        // 3. Native `/dev/i2c-*` DDC/CI discovery fallback when `ddcutil` is absent
+        // 2. Native `/dev/i2c-*` DDC/CI discovery fallback when `ddcutil` is absent
         if !found_ddc {
             debug!("ddcutil unavailable or returned no monitors; probing /dev/i2c-* directly");
             for (idx, (bus, name)) in probe_native_i2c_displays().into_iter().enumerate() {
@@ -130,42 +126,6 @@ impl LinuxBackend {
             .find(|(id, _)| id == display_id)
             .map(|(_, bus)| bus.clone())
     }
-}
-
-fn read_builtin_backlight() -> Option<ExternalDisplayInfo> {
-    let entries = fs::read_dir("/sys/class/backlight").ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        let cur = read_u64(&path.join("brightness"))?;
-        let max = read_u64(&path.join("max_brightness"))?;
-        if max == 0 {
-            continue;
-        }
-        return Some(ExternalDisplayInfo {
-            id: format!("backlight:{name}"),
-            settings_key: format!("linux-backlight-{name}"),
-            name: "Built-in Display".into(),
-            brightness: (cur as f32 / max as f32).clamp(0.0, 1.0),
-            volume: 0.5,
-            is_muted: false,
-            input_sources: Vec::new(),
-            current_input: None,
-            has_hardware_control: true,
-            is_builtin: true,
-            is_enabled: true,
-        });
-    }
-    None
-}
-
-pub(super) fn write_builtin_backlight(name: &str, level: f32) -> Result<(), String> {
-    let base = Path::new("/sys/class/backlight").join(name);
-    let max = read_u64(&base.join("max_brightness"))
-        .ok_or_else(|| "Unable to read max_brightness".to_string())?;
-    let val = ((level.clamp(0.01, 1.0) * max as f32).round() as u64).min(max);
-    fs::write(base.join("brightness"), val.to_string())
-        .map_err(|e| format!("Failed writing backlight brightness (check udev/video group): {e}"))
 }
 
 fn probe_native_i2c_displays() -> Vec<(String, String)> {

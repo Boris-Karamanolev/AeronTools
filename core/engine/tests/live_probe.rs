@@ -91,7 +91,7 @@ fn live_hid_diagnostic() {
     let mut mgr = HidManager::new();
     #[cfg(target_os = "macos")]
     {
-        let (razer, satechi) = aeron_platform::macos_dock::scan_macos_usb_docks();
+        let (razer, satechi) = aeron_platform::macos::scan_macos_usb_docks();
         println!("=== MACOS DOCK TOPOLOGY ===");
         println!("Razer: {razer:#?}");
         println!("Satechi: {satechi:#?}");

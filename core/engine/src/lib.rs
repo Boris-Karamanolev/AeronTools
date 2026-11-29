@@ -18,6 +18,9 @@ mod input_session;
 pub mod keep_awake;
 mod accessories_cell;
 mod aeron_core;
+// Tests run on every OS; only the Linux and Windows backends call it.
+#[cfg(any(not(target_os = "macos"), test))]
+mod platform_shared;
 mod preferences;
 mod watcher;
 
@@ -28,9 +31,6 @@ mod input_perform;
 #[cfg(target_os = "macos")]
 #[path = "../../../platforms/macos/backend/macos/mod.rs"]
 pub mod macos;
-#[cfg(target_os = "macos")]
-#[path = "../../../platforms/macos/backend/macos_dock.rs"]
-pub mod macos_dock;
 #[cfg(target_os = "linux")]
 #[path = "../../../platforms/linux/backend/linux/mod.rs"]
 pub mod linux;

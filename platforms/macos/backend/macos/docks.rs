@@ -1,79 +1,15 @@
-//! Native macOS IOKit USB & Thunderbolt dock topology scanner.
-//! Exact 1:1 port of `DockTopology.scanUSB()` and `DockTopology.scanThunderbolt()` in `platforms/macos/app/DockTopology.swift`.
+//! USB and Thunderbolt dock topology, read from the IORegistry.
 
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{c_void, CString};
 
 use aeron_protocols::dock_topology::{
     self, DockLayout, DockModel, ThunderboltNode, UsbNode, USB_HUB_CLASS,
 };
 
-type KernReturn = i32;
-type IoObjectT = u32;
-type IoServiceT = u32;
-type IoIteratorT = u32;
-type CFTypeRef = *const c_void;
-type CFAllocatorRef = *const c_void;
-type CFDictionaryRef = *const c_void;
-type CFStringRef = *const c_void;
+use super::ffi::*;
 
-const KERN_SUCCESS: KernReturn = 0;
-const K_IO_MAIN_PORT_DEFAULT: u32 = 0;
-const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 const K_IO_REGISTRY_ITERATE_RECURSIVELY: u32 = 0x0000_0001;
 const K_CF_NUMBER_SINT64_TYPE: isize = 4;
-
-#[link(name = "IOKit", kind = "framework")]
-extern "C" {
-    fn IOServiceMatching(name: *const c_char) -> CFDictionaryRef;
-    fn IOServiceGetMatchingServices(
-        main_port: u32,
-        matching: CFDictionaryRef,
-        existing: *mut IoIteratorT,
-    ) -> KernReturn;
-    fn IOIteratorNext(iterator: IoIteratorT) -> IoObjectT;
-    fn IOObjectRelease(object: IoObjectT) -> KernReturn;
-    fn IOObjectRetain(object: IoObjectT) -> KernReturn;
-    fn IOObjectConformsTo(object: IoObjectT, class_name: *const c_char) -> u32;
-    fn IORegistryEntryGetRegistryEntryID(entry: IoObjectT, entry_id: *mut u64) -> KernReturn;
-    fn IORegistryEntryGetParentEntry(
-        entry: IoObjectT,
-        plane: *const c_char,
-        parent: *mut IoObjectT,
-    ) -> KernReturn;
-    fn IORegistryEntryCreateCFProperty(
-        entry: IoObjectT,
-        key: CFStringRef,
-        allocator: CFAllocatorRef,
-        options: u32,
-    ) -> CFTypeRef;
-    fn IORegistryEntrySearchCFProperty(
-        entry: IoObjectT,
-        plane: *const c_char,
-        key: CFStringRef,
-        allocator: CFAllocatorRef,
-        options: u32,
-    ) -> CFTypeRef;
-}
-
-#[link(name = "CoreFoundation", kind = "framework")]
-extern "C" {
-    fn CFStringCreateWithCString(
-        alloc: CFAllocatorRef,
-        c_str: *const c_char,
-        encoding: u32,
-    ) -> CFStringRef;
-    fn CFStringGetCString(
-        the_string: CFStringRef,
-        buffer: *mut c_char,
-        buffer_size: isize,
-        encoding: u32,
-    ) -> u8;
-    fn CFRelease(cf: CFTypeRef);
-    fn CFGetTypeID(cf: CFTypeRef) -> usize;
-    fn CFStringGetTypeID() -> usize;
-    fn CFNumberGetTypeID() -> usize;
-    fn CFNumberGetValue(number: CFTypeRef, the_type: isize, value_ptr: *mut c_void) -> u8;
-}
 
 pub fn scan_macos_usb_docks() -> (DockLayout, DockLayout) {
     let usb = scan_usb();
@@ -84,7 +20,7 @@ pub fn scan_macos_usb_docks() -> (DockLayout, DockLayout) {
     )
 }
 
-pub fn scan_usb() -> Vec<UsbNode> {
+fn scan_usb() -> Vec<UsbNode> {
     let usb_plane = CString::new("IOUSB").unwrap();
     let usb_host_class = CString::new("IOUSBHostDevice").unwrap();
 
@@ -136,7 +72,7 @@ pub fn scan_usb() -> Vec<UsbNode> {
         .collect()
 }
 
-pub fn scan_thunderbolt() -> Vec<ThunderboltNode> {
+fn scan_thunderbolt() -> Vec<ThunderboltNode> {
     services_matching("IOThunderboltSwitch")
         .into_iter()
         .map(|service| {
@@ -248,19 +184,6 @@ fn read_cf_u64_prop(entry: IoObjectT, key: &str) -> Option<u64> {
     result
 }
 
-fn read_cf_string_prop(entry: IoObjectT, key: &str) -> Option<String> {
-    let ckey = CString::new(key).ok()?;
-    let cf_key = unsafe {
-        CFStringCreateWithCString(std::ptr::null(), ckey.as_ptr(), K_CF_STRING_ENCODING_UTF8)
-    };
-    if cf_key.is_null() {
-        return None;
-    }
-    let val = unsafe { IORegistryEntryCreateCFProperty(entry, cf_key, std::ptr::null(), 0) };
-    unsafe { CFRelease(cf_key) };
-    cf_to_string_and_release(val)
-}
-
 fn read_cf_string_recursive_prop(entry: IoObjectT, plane: &str, key: &str) -> Option<String> {
     let cplane = CString::new(plane).ok()?;
     let ckey = CString::new(key).ok()?;
@@ -281,34 +204,4 @@ fn read_cf_string_recursive_prop(entry: IoObjectT, plane: &str, key: &str) -> Op
     };
     unsafe { CFRelease(cf_key) };
     cf_to_string_and_release(val)
-}
-
-fn cf_to_string_and_release(val: CFTypeRef) -> Option<String> {
-    if val.is_null() {
-        return None;
-    }
-    let result = if unsafe { CFGetTypeID(val) == CFStringGetTypeID() } {
-        let mut buf = [0i8; 256];
-        let ok = unsafe {
-            CFStringGetCString(
-                val,
-                buf.as_mut_ptr(),
-                buf.len() as isize,
-                K_CF_STRING_ENCODING_UTF8,
-            )
-        };
-        if ok != 0 {
-            let s = unsafe { CStr::from_ptr(buf.as_ptr()) }
-                .to_string_lossy()
-                .trim()
-                .to_string();
-            (!s.is_empty()).then_some(s)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    unsafe { CFRelease(val) };
-    result
 }

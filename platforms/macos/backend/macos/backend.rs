@@ -321,7 +321,7 @@ impl PlatformBackend for MacosBackend {
     }
 
     fn read_dock_layouts(&self) -> (DockLayout, DockLayout) {
-        crate::macos_dock::scan_macos_usb_docks()
+        super::docks::scan_macos_usb_docks()
     }
 
     fn ddc_reader(&mut self, display_id: &str) -> Option<Box<dyn DdcReader>> {

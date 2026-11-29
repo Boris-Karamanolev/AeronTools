@@ -9,7 +9,6 @@ use aeron_protocols::models::{
     ExternalDisplayInfo, GameModePolicy, GameModeState, ThermalSnapshot, WattageSnapshot,
 };
 
-use super::displays::write_builtin_backlight;
 use super::docks::scan_sysfs_usb_docks;
 use super::power::read_power_supply_wattage;
 use super::thermals::read_hwmon_thermals;
@@ -41,10 +40,7 @@ impl PlatformBackend for LinuxBackend {
 
     fn set_display_brightness(&mut self, display_id: &str, level: f32) -> Result<(), String> {
         let clamped = level.clamp(0.0, 1.0);
-        if display_id.starts_with("backlight:") {
-            let name = display_id.trim_start_matches("backlight:");
-            write_builtin_backlight(name, clamped)?;
-        } else if let Some(bus) = self.bus_for_display(display_id) {
+        if let Some(bus) = self.bus_for_display(display_id) {
             let val = (clamped * 100.0).round() as u16;
             self.ddc_queue.enqueue(bus, ddc::vcp::BRIGHTNESS, val);
         }

@@ -1,5 +1,5 @@
 //! Linux & SteamOS hardware backend:
-//! - External Monitor DDC/CI via native `/dev/i2c-*` ioctl + `ddcutil` fallback, plus built-in `/sys/class/backlight`
+//! - External Monitor DDC/CI via native `/dev/i2c-*` ioctl + `ddcutil` fallback
 //! - Thermals & fans via `/sys/class/hwmon/*` (supports Steam Deck `jupiter`/`steamdeck_hwmon`, AMD `k10temp`/`amdgpu`, Intel `coretemp`)
 //! - Accurate Power & Battery telemetry via `/sys/class/power_supply/*` + USB-C PD (`ucsi`) + `hwmon power1_average`
 //! - Caffeine keep-awake via `systemd-inhibit` child process

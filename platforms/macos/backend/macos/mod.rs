@@ -10,6 +10,7 @@ mod backend;
 mod builtin_state;
 mod ddc;
 mod displays;
+mod docks;
 mod ffi;
 mod game_mode;
 mod power;
@@ -24,6 +25,8 @@ use ffi::{CGDirectDisplayID, IOPMAssertionRelease};
 use private_fns::PrivateDisplayFns;
 use smc::{SensorKeys, SmcClient};
 use crate::PlatformBackend;
+
+pub use docks::scan_macos_usb_docks;
 
 // MARK: - MacosBackend
 

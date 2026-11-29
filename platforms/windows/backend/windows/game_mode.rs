@@ -1,12 +1,13 @@
 //! Windows Game Mode, read from and written to the registry
 //! (`HKCU\Software\Microsoft\GameBar\AutoGameModeEnabled`), under the app's policy.
 
-use aeron_protocols::models::{GameModePolicy, GameModeState};
+use aeron_protocols::models::GameModeState;
 use windows_sys::Win32::System::Registry::{
     RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD,
 };
 
 use super::{wide, WindowsBackend};
+use crate::platform_shared::game_mode_active;
 
 const GAME_BAR_KEY: &str = r"Software\Microsoft\GameBar";
 const GAME_MODE_VALUE: &str = "AutoGameModeEnabled";
@@ -57,15 +58,9 @@ impl WindowsBackend {
         // Game Mode is on unless the user turned it off; a missing value means the default.
         let reg_enabled = read_game_mode_enabled().unwrap_or(true);
 
-        let is_active = match self.game_mode_policy {
-            GameModePolicy::ForcedOn => true,
-            GameModePolicy::ForcedOff => false,
-            GameModePolicy::Automatic => reg_enabled,
-        };
-
         GameModeState {
             supported: true,
-            is_active,
+            is_active: game_mode_active(self.game_mode_policy, reg_enabled),
             policy: self.game_mode_policy,
             backend_name: "Windows Game Mode".into(),
         }

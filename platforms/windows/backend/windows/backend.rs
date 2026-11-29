@@ -10,7 +10,7 @@ use windows_sys::Win32::System::Power::{
     SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
 };
 
-use super::docks::cached_dock_layouts;
+use super::docks::scan_windows_usb_docks;
 use super::game_mode::write_game_mode_enabled;
 use super::power::read_system_power_status;
 use super::WindowsBackend;
@@ -135,6 +135,6 @@ impl PlatformBackend for WindowsBackend {
     }
 
     fn read_dock_layouts(&self) -> (DockLayout, DockLayout) {
-        cached_dock_layouts()
+        scan_windows_usb_docks()
     }
 }
