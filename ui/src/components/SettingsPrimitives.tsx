@@ -3,7 +3,7 @@ import { ChevronsUpDown, Minus, Plus } from "lucide-react";
 import type { RazerLighting } from "../types";
 import { MacSlider } from "./MacSlider";
 
-// MARK: - Native macOS Grouped Form Primitives
+// The grouped-form rows and controls the settings pages are built from.
 
 export function SettingsSection({
   title,
@@ -358,7 +358,7 @@ export function ColorPickerRow({
   );
 }
 
-// MARK: - Animated Razer Chroma Glow Bar
+// The Razer dock's underglow, drawn as an animated bar.
 
 export function ChromaGlowBar({
   lighting,
