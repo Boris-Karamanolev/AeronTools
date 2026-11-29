@@ -58,10 +58,6 @@ fn scan_host_docks() -> (DockLayout, DockLayout) {
     {
         windows::cached_dock_layouts()
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    {
-        (DockLayout::empty_razer(), DockLayout::empty_satechi())
-    }
 }
 
 /// Background hardware watcher. It sleeps until something happens:

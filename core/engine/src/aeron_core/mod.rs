@@ -23,8 +23,6 @@ use crate::keep_awake::KeepAwake;
 use crate::preferences::{self, load_preferences, save_preferences, PrefsSaveState};
 use crate::watcher::{self, WatchWake};
 use crate::PlatformBackend;
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-use crate::fallback;
 #[cfg(target_os = "linux")]
 use crate::linux;
 #[cfg(target_os = "macos")]
@@ -48,10 +46,6 @@ fn create_platform_backend() -> Box<dyn PlatformBackend> {
     #[cfg(target_os = "windows")]
     {
         Box::new(windows::WindowsBackend::new())
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    {
-        Box::new(fallback::FallbackBackend::new())
     }
 }
 

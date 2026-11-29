@@ -38,7 +38,7 @@ pub mod linux;
 #[path = "../../../platforms/windows/backend/windows/mod.rs"]
 pub mod windows;
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-pub mod fallback;
+compile_error!("aeron-platform has backends for macOS, Linux and Windows only");
 
 use aeron_protocols::ddc::VcpValue;
 use aeron_protocols::dock_topology::DockLayout;
