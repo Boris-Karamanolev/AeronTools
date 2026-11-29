@@ -32,7 +32,6 @@ platforms/
 │   ├── app/       # SwiftUI menu-bar app
 │   ├── tests/
 │   ├── backend/   # IOKit, SMC, CGDisplay, dock walk
-│   ├── shell/     # macOS NSPanel for the Tauri popover
 │   └── ffi/       # XCFramework build + AeronCoreKit
 ├── windows/
 │   └── backend/   # dxva2, Win32 power, PnP dock walk
@@ -127,7 +126,11 @@ From a git checkout the same installer is `platforms/steamos/install/install-ste
 ## Automated Builds & GitHub Releases (macOS, Windows, Linux / SteamOS)
 
 `.github/workflows/cross-platform.yml` builds three release files. A version tag is one run: it builds them and publishes the GitHub Release. Pushing `main` does not start a second run. Pull requests still build, and **Run workflow** does too.
-- **On a version tag (`v*`), e.g. `git tag v1.1.0 && git push origin v1.1.0`:**
-  - `Aeron-Tools-macOS-arm64.dmg` — native SwiftUI menu-bar app, Apple Silicon only
-  - `Aeron-Tools-Linux.tar.gz` — Desktop Mode AppImage, plus `aeron-daemon`, the Decky plugin, and `install-steamos.sh` for Gaming Mode
-  - `Aeron-Tools-Windows.exe` — portable executable, no installer
+
+A version tag (`v*`), e.g. `git tag v1.1.0 && git push origin v1.1.0`, publishes:
+
+- `Aeron-Tools-macOS-arm64.dmg` — native SwiftUI menu-bar app, Apple Silicon only
+- `Aeron-Tools-Linux.tar.gz` — Desktop Mode AppImage, plus `aeron-daemon`, the Decky plugin, and `install-steamos.sh` for Gaming Mode
+- `Aeron-Tools-Windows.exe` — portable executable, no installer
+
+The run publishes nothing unless the tagged commit is on `main` and the tag matches the version in `Cargo.toml`, `ui/package.json`, `ui/src-tauri/tauri.conf.json`, `platforms/steamos/decky/package.json` and the Xcode project's `MARKETING_VERSION`. `node scripts/parity/check-release-version.mjs 1.1.0` runs the same check before you tag.
