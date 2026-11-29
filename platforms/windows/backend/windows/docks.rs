@@ -271,6 +271,8 @@ fn build_windows_usb_nodes(records: &[WinPnpUsbRecord]) -> Vec<UsbNode> {
 }
 
 /// Maps a USB device InstanceId (uppercased) to the Ethernet adapter name of its `Net` class node.
+/// An adapter that is a USB device itself names only itself, not the hub it hangs off. One that is
+/// an interface of a composite device names that device, its parent.
 fn net_adapter_names_by_usb_id(records: &[WinPnpUsbRecord]) -> HashMap<String, String> {
     let mut net_by_usb_id: HashMap<String, String> = HashMap::new();
     for rec in records {
@@ -284,7 +286,8 @@ fn net_adapter_names_by_usb_id(records: &[WinPnpUsbRecord]) -> HashMap<String, S
             let upper_id = rec.instance_id.to_ascii_uppercase();
             if upper_id.starts_with("USB\\") && !upper_id.contains("&MI_") {
                 // Single-interface USB Ethernet adapter (e.g. Realtek RTL8153 on Razer Dock)
-                net_by_usb_id.insert(upper_id, name.clone());
+                net_by_usb_id.insert(upper_id, name);
+                continue;
             }
             if let Some(parent) = rec.parent_id.as_deref().filter(|s| !s.is_empty()) {
                 let upper_parent = parent.to_ascii_uppercase();
@@ -649,6 +652,8 @@ mod tests {
         assert_eq!(hub.name, "Generic USB Hub");
         assert_eq!(hub.vendor_name.as_deref(), Some("Razer Inc"));
         assert_eq!(hub.serial_number.as_deref(), Some("000000001"));
+        // The Ethernet adapter below it doesn't name the hub.
+        assert_eq!(hub.network_interface, None);
 
         let lan = &nodes[2];
         assert_eq!((lan.id, lan.parent_id), (3, Some(2)));
@@ -688,6 +693,31 @@ mod tests {
         let nodes = build_windows_usb_nodes(&records);
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].network_interface.as_deref(), Some("Ethernet"));
+    }
+
+    #[test]
+    fn a_single_interface_adapter_names_itself_and_not_its_hub() {
+        const HUB: &str = r"USB\VID_1532&PID_0F20\000000001";
+        const LAN: &str = r"USB\VID_0BDA&PID_8153\001000001";
+        let records = vec![
+            record(HUB, None),
+            WinPnpUsbRecord {
+                friendly_name: Some("Realtek USB GbE Family Controller".to_string()),
+                class_name: Some("Net".to_string()),
+                ..record(LAN, Some(HUB))
+            },
+        ];
+        let names = net_adapter_names_by_usb_id(&records);
+        assert_eq!(
+            names,
+            HashMap::from([(LAN.to_string(), "Realtek USB GbE Family Controller".to_string())])
+        );
+        let nodes = build_windows_usb_nodes(&records);
+        assert_eq!(nodes[0].network_interface, None);
+        assert_eq!(
+            nodes[1].network_interface.as_deref(),
+            Some("Realtek USB GbE Family Controller")
+        );
     }
 
     #[test]
