@@ -60,7 +60,7 @@ public final class SharedCoreEngine {
             self.box = created.0
             self.snapshot = created.1
             self.isInitialized = true
-            self.reportBatteryAlerts(created.1)
+            self.reportBatteryAlerts()
         }
         starting = task
         await task.value
@@ -99,20 +99,17 @@ public final class SharedCoreEngine {
         guard var updated = snapshot, accessories != updated.accessories else { return }
         updated.accessories = accessories
         self.snapshot = updated
-        reportBatteryAlerts(updated)
+        reportBatteryAlerts()
     }
 
-    private func reportBatteryAlerts(_ snapshot: CoreAppSnapshot) {
-        let accessories = snapshot.accessories
-        let reports: [(String, String, UInt8?, Bool)] = [
-            ("mx-master", accessories.mxMaster.name, accessories.mxMaster.batteryPercent, accessories.mxMaster.isCharging),
-            ("mx-keyboard", accessories.mxKeyboard.name, accessories.mxKeyboard.batteryPercent, accessories.mxKeyboard.isCharging),
-            ("logitech-g-mouse", accessories.logitechGMouse.name, accessories.logitechGMouse.batteryPercent, accessories.logitechGMouse.isCharging),
-            ("logitech-g-keyboard", accessories.logitechGKeyboard.name, accessories.logitechGKeyboard.batteryPercent, accessories.logitechGKeyboard.isCharging),
-            ("keychron", accessories.keychronM3Mini.name, accessories.keychronM3Mini.batteryPercent, accessories.keychronM3Mini.isCharging),
-        ]
-        for (id, name, percent, charging) in reports {
-            AccessoryBatteryAlerts.shared.report(id: id, name: name, percent: percent.map(Int.init), isCharging: charging)
+    /// Shows the low-battery notifications the engine says are due after an accessories change.
+    private func reportBatteryAlerts() {
+        guard let box else { return }
+        Task {
+            let due = await Task.detached(priority: .utility) { box.engine.takeLowBatteryAlerts() }.value
+            for alert in due {
+                AccessoryBatteryAlerts.shared.show(alert)
+            }
         }
     }
 

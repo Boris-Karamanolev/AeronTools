@@ -1805,6 +1805,15 @@ pub fn display_initial_volume(saved: Option<f32>, has_ddc: bool) -> CoreInitialL
     aeron_platform::display_policy::initial_volume(saved, has_ddc).into()
 }
 
+/// A low-battery notification to show, decided by the engine.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CoreLowBatteryAlert {
+    /// Stable per accessory, for replacing an earlier notification.
+    pub id: String,
+    pub title: String,
+    pub body: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct CoreVcpValue {
     pub current: u16,
@@ -1983,6 +1992,19 @@ impl AeronEngine {
     /// The inputs the display lists. Takes a few seconds; call off the main thread and cache it.
     pub fn display_input_sources(&self, display_id: String) -> Option<Vec<u8>> {
         self.core.display_input_sources(&display_id)
+    }
+
+    /// Low-battery notifications due now. Call after each accessories change and show them.
+    pub fn take_low_battery_alerts(&self) -> Vec<CoreLowBatteryAlert> {
+        self.core
+            .take_low_battery_alerts()
+            .into_iter()
+            .map(|alert| CoreLowBatteryAlert {
+                id: alert.id.to_string(),
+                title: alert.title(),
+                body: alert.body(),
+            })
+            .collect()
     }
 
     /// Game Mode alone, without a full snapshot. `refresh` skips the short cache.
