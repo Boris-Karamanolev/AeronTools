@@ -2,6 +2,7 @@
 //! (macOS, Linux/SteamOS, and Windows) with `hidapi` peripheral management and settings persistence.
 
 pub mod battery_alerts;
+pub mod display_policy;
 mod device_events;
 pub mod hid_devices;
 mod net_link;

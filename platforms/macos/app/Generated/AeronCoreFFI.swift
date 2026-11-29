@@ -1770,6 +1770,153 @@ nonisolated public func FfiConverterTypeCoreAppSnapshot_lower(_ value: CoreAppSn
 }
 
 
+/**
+ * What brightness automation last applied; see `display_policy::AutomationMemory`.
+ */
+nonisolated public struct CoreAutomationMemory {
+    public var lastMatched: Float?
+    public var lastWasNight: Bool?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(lastMatched: Float?, lastWasNight: Bool?) {
+        self.lastMatched = lastMatched
+        self.lastWasNight = lastWasNight
+    }
+}
+
+
+
+nonisolated extension CoreAutomationMemory: Equatable, Hashable {
+    public static func ==(lhs: CoreAutomationMemory, rhs: CoreAutomationMemory) -> Bool {
+        if lhs.lastMatched != rhs.lastMatched {
+            return false
+        }
+        if lhs.lastWasNight != rhs.lastWasNight {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(lastMatched)
+        hasher.combine(lastWasNight)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreAutomationMemory: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreAutomationMemory {
+        return
+            try CoreAutomationMemory(
+                lastMatched: FfiConverterOptionFloat.read(from: &buf), 
+                lastWasNight: FfiConverterOptionBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoreAutomationMemory, into buf: inout [UInt8]) {
+        FfiConverterOptionFloat.write(value.lastMatched, into: &buf)
+        FfiConverterOptionBool.write(value.lastWasNight, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreAutomationMemory_lift(_ buf: RustBuffer) throws -> CoreAutomationMemory {
+    return try FfiConverterTypeCoreAutomationMemory.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreAutomationMemory_lower(_ value: CoreAutomationMemory) -> RustBuffer {
+    return FfiConverterTypeCoreAutomationMemory.lower(value)
+}
+
+
+nonisolated public struct CoreAutomationStep {
+    /**
+     * The level to apply to every external monitor now, if any.
+     */
+    public var level: Float?
+    /**
+     * Pass this back next time.
+     */
+    public var memory: CoreAutomationMemory
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The level to apply to every external monitor now, if any.
+         */level: Float?, 
+        /**
+         * Pass this back next time.
+         */memory: CoreAutomationMemory) {
+        self.level = level
+        self.memory = memory
+    }
+}
+
+
+
+nonisolated extension CoreAutomationStep: Equatable, Hashable {
+    public static func ==(lhs: CoreAutomationStep, rhs: CoreAutomationStep) -> Bool {
+        if lhs.level != rhs.level {
+            return false
+        }
+        if lhs.memory != rhs.memory {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(level)
+        hasher.combine(memory)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreAutomationStep: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreAutomationStep {
+        return
+            try CoreAutomationStep(
+                level: FfiConverterOptionFloat.read(from: &buf), 
+                memory: FfiConverterTypeCoreAutomationMemory.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoreAutomationStep, into buf: inout [UInt8]) {
+        FfiConverterOptionFloat.write(value.level, into: &buf)
+        FfiConverterTypeCoreAutomationMemory.write(value.memory, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreAutomationStep_lift(_ buf: RustBuffer) throws -> CoreAutomationStep {
+    return try FfiConverterTypeCoreAutomationStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreAutomationStep_lower(_ value: CoreAutomationStep) -> RustBuffer {
+    return FfiConverterTypeCoreAutomationStep.lower(value)
+}
+
+
 nonisolated public struct CoreBuiltinDisplayState {
     public var present: Bool
     public var isTurnedOff: Bool
@@ -4492,6 +4639,131 @@ nonisolated public func FfiConverterTypeCoreSatechiHubState_lower(_ value: CoreS
 }
 
 
+/**
+ * What the Mac app observed about its screens; see `display_policy::ScreenObservation`.
+ */
+nonisolated public struct CoreScreenObservation {
+    public var builtinPresent: Bool
+    public var builtinOff: Bool
+    public var externalCount: UInt32
+    public var previousExternalCount: UInt32
+    public var externalAdded: Bool
+    public var knownExternalsRecorded: Bool
+    public var anyKnownExternalActive: Bool
+    public var virtualDisplayActive: Bool
+    public var transitioning: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(builtinPresent: Bool, builtinOff: Bool, externalCount: UInt32, previousExternalCount: UInt32, externalAdded: Bool, knownExternalsRecorded: Bool, anyKnownExternalActive: Bool, virtualDisplayActive: Bool, transitioning: Bool) {
+        self.builtinPresent = builtinPresent
+        self.builtinOff = builtinOff
+        self.externalCount = externalCount
+        self.previousExternalCount = previousExternalCount
+        self.externalAdded = externalAdded
+        self.knownExternalsRecorded = knownExternalsRecorded
+        self.anyKnownExternalActive = anyKnownExternalActive
+        self.virtualDisplayActive = virtualDisplayActive
+        self.transitioning = transitioning
+    }
+}
+
+
+
+nonisolated extension CoreScreenObservation: Equatable, Hashable {
+    public static func ==(lhs: CoreScreenObservation, rhs: CoreScreenObservation) -> Bool {
+        if lhs.builtinPresent != rhs.builtinPresent {
+            return false
+        }
+        if lhs.builtinOff != rhs.builtinOff {
+            return false
+        }
+        if lhs.externalCount != rhs.externalCount {
+            return false
+        }
+        if lhs.previousExternalCount != rhs.previousExternalCount {
+            return false
+        }
+        if lhs.externalAdded != rhs.externalAdded {
+            return false
+        }
+        if lhs.knownExternalsRecorded != rhs.knownExternalsRecorded {
+            return false
+        }
+        if lhs.anyKnownExternalActive != rhs.anyKnownExternalActive {
+            return false
+        }
+        if lhs.virtualDisplayActive != rhs.virtualDisplayActive {
+            return false
+        }
+        if lhs.transitioning != rhs.transitioning {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(builtinPresent)
+        hasher.combine(builtinOff)
+        hasher.combine(externalCount)
+        hasher.combine(previousExternalCount)
+        hasher.combine(externalAdded)
+        hasher.combine(knownExternalsRecorded)
+        hasher.combine(anyKnownExternalActive)
+        hasher.combine(virtualDisplayActive)
+        hasher.combine(transitioning)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreScreenObservation: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreScreenObservation {
+        return
+            try CoreScreenObservation(
+                builtinPresent: FfiConverterBool.read(from: &buf), 
+                builtinOff: FfiConverterBool.read(from: &buf), 
+                externalCount: FfiConverterUInt32.read(from: &buf), 
+                previousExternalCount: FfiConverterUInt32.read(from: &buf), 
+                externalAdded: FfiConverterBool.read(from: &buf), 
+                knownExternalsRecorded: FfiConverterBool.read(from: &buf), 
+                anyKnownExternalActive: FfiConverterBool.read(from: &buf), 
+                virtualDisplayActive: FfiConverterBool.read(from: &buf), 
+                transitioning: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoreScreenObservation, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.builtinPresent, into: &buf)
+        FfiConverterBool.write(value.builtinOff, into: &buf)
+        FfiConverterUInt32.write(value.externalCount, into: &buf)
+        FfiConverterUInt32.write(value.previousExternalCount, into: &buf)
+        FfiConverterBool.write(value.externalAdded, into: &buf)
+        FfiConverterBool.write(value.knownExternalsRecorded, into: &buf)
+        FfiConverterBool.write(value.anyKnownExternalActive, into: &buf)
+        FfiConverterBool.write(value.virtualDisplayActive, into: &buf)
+        FfiConverterBool.write(value.transitioning, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreScreenObservation_lift(_ buf: RustBuffer) throws -> CoreScreenObservation {
+    return try FfiConverterTypeCoreScreenObservation.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreScreenObservation_lower(_ value: CoreScreenObservation) -> RustBuffer {
+    return FfiConverterTypeCoreScreenObservation.lower(value)
+}
+
+
 nonisolated public struct CoreTelemetry {
     public var wattage: CoreWattageSnapshot
     public var thermals: CoreThermalSnapshot
@@ -5462,6 +5734,77 @@ nonisolated extension CoreBrightnessAutomation: Equatable, Hashable {}
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
+nonisolated public enum CoreBuiltinAction {
+    
+    case keep
+    case turnOff
+    case turnOn
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreBuiltinAction: FfiConverterRustBuffer {
+    typealias SwiftType = CoreBuiltinAction
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreBuiltinAction {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .keep
+        
+        case 2: return .turnOff
+        
+        case 3: return .turnOn
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreBuiltinAction, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .keep:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .turnOff:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .turnOn:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreBuiltinAction_lift(_ buf: RustBuffer) throws -> CoreBuiltinAction {
+    return try FfiConverterTypeCoreBuiltinAction.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreBuiltinAction_lower(_ value: CoreBuiltinAction) -> RustBuffer {
+    return FfiConverterTypeCoreBuiltinAction.lower(value)
+}
+
+
+
+nonisolated extension CoreBuiltinAction: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 nonisolated public enum CoreButtonAction {
     
     case systemDefault
@@ -5753,6 +6096,80 @@ nonisolated public func FfiConverterTypeCoreGameModePolicy_lower(_ value: CoreGa
 
 
 nonisolated extension CoreGameModePolicy: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+nonisolated public enum CoreInitialLevel {
+    
+    case set(level: Float
+    )
+    case readFromMonitor
+    case keep
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreInitialLevel: FfiConverterRustBuffer {
+    typealias SwiftType = CoreInitialLevel
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreInitialLevel {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .set(level: try FfiConverterFloat.read(from: &buf)
+        )
+        
+        case 2: return .readFromMonitor
+        
+        case 3: return .keep
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreInitialLevel, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .set(level):
+            writeInt(&buf, Int32(1))
+            FfiConverterFloat.write(level, into: &buf)
+            
+        
+        case .readFromMonitor:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .keep:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreInitialLevel_lift(_ buf: RustBuffer) throws -> CoreInitialLevel {
+    return try FfiConverterTypeCoreInitialLevel.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreInitialLevel_lower(_ value: CoreInitialLevel) -> RustBuffer {
+    return FfiConverterTypeCoreInitialLevel.lower(value)
+}
+
+
+
+nonisolated extension CoreInitialLevel: Equatable, Hashable {}
 
 
 
@@ -7317,6 +7734,68 @@ nonisolated public func ddcInputSourceName(code: UInt8) -> String {
     )
 })
 }
+/**
+ * The level brightness automation wants now given these settings, or nil when it's off.
+ */
+nonisolated public func displayAutomationLevel(prefs: CoreAppPreferences, builtinLevel: Float?, minuteOfDay: UInt16) -> Float? {
+    return try!  FfiConverterOptionFloat.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_func_display_automation_level(
+        FfiConverterTypeCoreAppPreferences.lower(prefs),
+        FfiConverterOptionFloat.lower(builtinLevel),
+        FfiConverterUInt16.lower(minuteOfDay),$0
+    )
+})
+}
+/**
+ * Brightness automation's next step. It acts only on a change: following the built-in screen on
+ * every 1% move, the schedule at day/night transitions.
+ */
+nonisolated public func displayAutomationStep(prefs: CoreAppPreferences, memory: CoreAutomationMemory, builtinLevel: Float?, minuteOfDay: UInt16, hasExternals: Bool) -> CoreAutomationStep {
+    return try!  FfiConverterTypeCoreAutomationStep.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_func_display_automation_step(
+        FfiConverterTypeCoreAppPreferences.lower(prefs),
+        FfiConverterTypeCoreAutomationMemory.lower(memory),
+        FfiConverterOptionFloat.lower(builtinLevel),
+        FfiConverterUInt16.lower(minuteOfDay),
+        FfiConverterBool.lower(hasExternals),$0
+    )
+})
+}
+/**
+ * Whether to turn the built-in screen off or back on.
+ */
+nonisolated public func displayBuiltinAction(observation: CoreScreenObservation, autoTurnOff: Bool) -> CoreBuiltinAction {
+    return try!  FfiConverterTypeCoreBuiltinAction.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_func_display_builtin_action(
+        FfiConverterTypeCoreScreenObservation.lower(observation),
+        FfiConverterBool.lower(autoTurnOff),$0
+    )
+})
+}
+/**
+ * A newly connected monitor's brightness: automation, then its saved level, then its own.
+ */
+nonisolated public func displayInitialBrightness(automation: Float?, saved: Float?, native: Bool, hasDdc: Bool) -> CoreInitialLevel {
+    return try!  FfiConverterTypeCoreInitialLevel.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_func_display_initial_brightness(
+        FfiConverterOptionFloat.lower(automation),
+        FfiConverterOptionFloat.lower(saved),
+        FfiConverterBool.lower(native),
+        FfiConverterBool.lower(hasDdc),$0
+    )
+})
+}
+/**
+ * A newly connected monitor's volume: its saved level, else its own.
+ */
+nonisolated public func displayInitialVolume(saved: Float?, hasDdc: Bool) -> CoreInitialLevel {
+    return try!  FfiConverterTypeCoreInitialLevel.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_func_display_initial_volume(
+        FfiConverterOptionFloat.lower(saved),
+        FfiConverterBool.lower(hasDdc),$0
+    )
+})
+}
 
 nonisolated private enum InitializationResult {
     case ok
@@ -7349,6 +7828,21 @@ nonisolated private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_func_ddc_input_source_name() != 35751) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aeron_ffi_checksum_func_display_automation_level() != 57871) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aeron_ffi_checksum_func_display_automation_step() != 358) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aeron_ffi_checksum_func_display_builtin_action() != 13105) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aeron_ffi_checksum_func_display_initial_brightness() != 2862) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aeron_ffi_checksum_func_display_initial_volume() != 825) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_accessories_snapshot() != 1959) {

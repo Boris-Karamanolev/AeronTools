@@ -18,6 +18,7 @@ use aeron_protocols::models::{
 use plist::Value as PlistValue;
 use tracing::{debug, info, warn};
 
+use crate::display_policy::{self, BuiltinAction, ScreenObservation};
 use crate::{DdcReader, PlatformBackend};
 
 // MARK: - CoreGraphics / IOKit / CoreFoundation FFI
@@ -1092,26 +1093,23 @@ impl MacosBackend {
     /// Unplugging the last external monitor makes macOS spawn a placeholder display,
     /// so we track real external IDs seen while the panel was on and restore immediately
     /// as soon as none of those real externals remain active.
-    fn restore_if_real_externals_gone(&mut self) -> bool {
-        let Some(panel_id) = self.saved_panel_id.or(self.builtin_display_id) else {
-            return false;
-        };
-        if is_display_active(panel_id) {
-            self.is_builtin_turned_off = false;
-            self.saved_panel_id = None;
-            return false;
+    /// What the shared display policy needs to decide about the built-in screen.
+    fn screen_observation(&self, externals: &[CGDirectDisplayID]) -> ScreenObservation {
+        let state = self.builtin_display_state();
+        let changed = externals != self.last_seen_external_ids.as_slice();
+        ScreenObservation {
+            builtin_present: state.present,
+            builtin_off: state.is_turned_off,
+            external_count: externals.len(),
+            // Only a change counts as an arrival, so a failed turn-off isn't retried every second.
+            previous_external_count: if changed { self.previous_external_count } else { externals.len() },
+            external_added: changed && externals.iter().any(|id| !self.last_seen_external_ids.contains(id)),
+            known_externals_recorded: !self.real_external_ids.is_empty(),
+            any_known_external_active: self.real_external_ids.iter().any(|&id| is_display_active(id)),
+            // The engine-driven app has no virtual display.
+            virtual_display_active: false,
+            transitioning: false,
         }
-        if !self.real_external_ids.is_empty()
-            && !self
-                .real_external_ids
-                .iter()
-                .any(|&id| is_display_active(id))
-        {
-            info!("All external displays disconnected; restoring built-in display");
-            let _ = self.turn_on_builtin_display();
-            return true;
-        }
-        false
     }
 
     fn discover_av_services(&self) -> Vec<AVServiceEntry> {
@@ -1363,33 +1361,24 @@ impl PlatformBackend for MacosBackend {
         if self.builtin_display_id.is_none() {
             self.builtin_display_id = self.find_builtin_display_id();
         }
-
-        // 1. If the built-in display is turned off, immediately restore it as soon as all real
-        //    external monitors disconnect (ignoring macOS's synthetic placeholder display).
-        if self.restore_if_real_externals_gone() {
-            self.refresh_displays();
-            return;
-        }
-
-        // 2. Cheaply inspect active external display IDs (zero DDC I2C overhead unless changed).
-        let current_externals = self.external_display_ids();
-        let is_off = self.builtin_display_state().is_turned_off;
-        self.is_builtin_turned_off = is_off;
-
-        if !is_off {
-            self.real_external_ids = current_externals.clone();
-        }
-
-        if current_externals != self.last_seen_external_ids {
-            let prev_count = self.previous_external_count;
-            let new_count = current_externals.len();
-            self.refresh_displays();
-
-            if auto_turn_off_builtin && prev_count == 0 && new_count > 0 && !is_off {
+        let externals = self.external_display_ids();
+        let changed = externals != self.last_seen_external_ids;
+        match display_policy::builtin_action(&self.screen_observation(&externals), auto_turn_off_builtin) {
+            BuiltinAction::TurnOn => {
+                info!("All external displays disconnected; restoring built-in display");
+                let _ = self.turn_on_builtin_display();
+                self.refresh_displays();
+            }
+            BuiltinAction::TurnOff => {
                 info!("External monitor connected; automatically turning off built-in display");
+                self.refresh_displays();
                 let _ = self.turn_off_builtin_display();
                 self.refresh_displays();
             }
+            BuiltinAction::Keep if changed => {
+                self.refresh_displays();
+            }
+            BuiltinAction::Keep => {}
         }
     }
 

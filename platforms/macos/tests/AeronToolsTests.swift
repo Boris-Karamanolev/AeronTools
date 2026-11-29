@@ -4,33 +4,6 @@ import Foundation
 import Testing
 @testable import AeronTools
 
-// MARK: - Brightness Schedule
-
-@Suite("Day and night brightness schedule")
-struct BrightnessScheduleTests {
-    @Test("Overnight window: 21:00 to 07:00 wraps across midnight")
-    func overnightWindow() {
-        let night = 21 * 60
-        let day = 7 * 60
-        #expect(BrightnessSchedule.isNight(minuteOfDay: 22 * 60, nightStart: night, dayStart: day))
-        #expect(BrightnessSchedule.isNight(minuteOfDay: 0, nightStart: night, dayStart: day))
-        #expect(BrightnessSchedule.isNight(minuteOfDay: 6 * 60 + 59, nightStart: night, dayStart: day))
-        #expect(!BrightnessSchedule.isNight(minuteOfDay: 7 * 60, nightStart: night, dayStart: day))
-        #expect(!BrightnessSchedule.isNight(minuteOfDay: 14 * 60, nightStart: night, dayStart: day))
-        #expect(BrightnessSchedule.isNight(minuteOfDay: 21 * 60, nightStart: night, dayStart: day))
-    }
-
-    @Test("Same-day window: 01:00 to 06:00 stays within one day")
-    func sameDayWindow() {
-        let night = 1 * 60
-        let day = 6 * 60
-        #expect(!BrightnessSchedule.isNight(minuteOfDay: 0, nightStart: night, dayStart: day))
-        #expect(BrightnessSchedule.isNight(minuteOfDay: 3 * 60, nightStart: night, dayStart: day))
-        #expect(!BrightnessSchedule.isNight(minuteOfDay: 6 * 60, nightStart: night, dayStart: day))
-        #expect(!BrightnessSchedule.isNight(minuteOfDay: 23 * 60, nightStart: night, dayStart: day))
-    }
-}
-
 // MARK: - Display Modes
 
 @Suite("Display mode deduplication and sorting")

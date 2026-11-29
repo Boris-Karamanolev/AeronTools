@@ -9,8 +9,7 @@ extension DisplayStateModel {
     // MARK: - Brightness Automation
 
     func resetBrightnessAutomation() {
-        lastMatchedBuiltinBrightness = nil
-        lastScheduleIsNight = nil
+        automationMemory = CoreAutomationMemory(lastMatched: nil, lastWasNight: nil)
         // Also runs on wake; re-register in case macOS dropped the notifications while asleep.
         for id in observedBrightnessIDs {
             DisplayHardwareManager.shared.stopObservingBrightness(of: id)
@@ -88,41 +87,28 @@ extension DisplayStateModel {
         }
     }
 
-    /// The level automation wants right now, or nil when it's off or has nothing to follow.
+    /// The built-in screen's brightness while it's on, which "match MacBook" follows.
+    var builtinLevelForAutomation: Float? {
+        guard let bID = builtinDisplayID, !isBuiltinTurnedOff else { return nil }
+        return DisplayHardwareManager.shared.nativeBrightness(for: bID)
+    }
+
+    /// The level automation wants right now, or nil when it's off or has nothing to follow. The engine decides.
     func automationBrightness() -> Float? {
-        switch brightnessAutomation {
-        case .off:
-            return nil
-        case .matchMacBook:
-            guard let bID = builtinDisplayID, !isBuiltinTurnedOff else { return nil }
-            return DisplayHardwareManager.shared.nativeBrightness(for: bID)
-        case .schedule:
-            return scheduleIsNight() ? scheduleNightBrightness : scheduleDayBrightness
-        }
+        displayAutomationLevel(prefs: prefs.values, builtinLevel: builtinLevelForAutomation,
+                               minuteOfDay: UInt16(BrightnessSchedule.minuteOfDay(Date())))
     }
 
-    func scheduleIsNight() -> Bool {
-        BrightnessSchedule.isNight(minuteOfDay: BrightnessSchedule.minuteOfDay(Date()),
-                                   nightStart: scheduleNightStart, dayStart: scheduleDayStart)
-    }
-
-    /// Following the MacBook applies every change; the schedule only acts at day/night transitions so manual
-    /// adjustments in between stick.
+    /// Applies automation's level to every external display when the engine says it changed: every 1% move
+    /// of the MacBook screen, or a day/night transition (so manual adjustments in between stick).
     func runBrightnessAutomation() {
-        guard hasExternalDisplays else { return }
-        switch brightnessAutomation {
-        case .off:
-            return
-        case .matchMacBook:
-            guard let level = automationBrightness() else { return }
-            if let last = lastMatchedBuiltinBrightness, abs(last - level) < 0.01 { return }
-            lastMatchedBuiltinBrightness = level
+        let step = displayAutomationStep(prefs: prefs.values, memory: automationMemory,
+                                         builtinLevel: builtinLevelForAutomation,
+                                         minuteOfDay: UInt16(BrightnessSchedule.minuteOfDay(Date())),
+                                         hasExternals: hasExternalDisplays)
+        automationMemory = step.memory
+        if let level = step.level {
             applyBrightnessToAll(level)
-        case .schedule:
-            let isNight = scheduleIsNight()
-            guard isNight != lastScheduleIsNight else { return }
-            lastScheduleIsNight = isNight
-            applyBrightnessToAll(isNight ? scheduleNightBrightness : scheduleDayBrightness)
         }
     }
 

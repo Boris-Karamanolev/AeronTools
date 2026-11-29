@@ -156,6 +156,27 @@ extension SettingsView {
     }
 
     // MARK: - Wireless Tab
+
+    func timeBinding(_ keyPath: ReferenceWritableKeyPath<DisplayStateModel, Int>) -> Binding<Date> {
+        Binding(
+            get: {
+                let minutes = model[keyPath: keyPath]
+                return Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
+            },
+            set: { model[keyPath: keyPath] = BrightnessSchedule.minuteOfDay($0) }
+        )
+    }
+
+    var brightnessAutomationFooter: String? {
+        switch model.brightnessAutomation {
+        case .off:
+            return nil
+        case .matchMacBook:
+            return "External displays follow the MacBook screen's brightness, including auto-brightness. Paused while the MacBook screen is off."
+        case .schedule:
+            return "Applied when night or day begins and when a monitor connects. You can still adjust brightness in between."
+        }
+    }
 }
 
 // MARK: - DisplayModePicker
