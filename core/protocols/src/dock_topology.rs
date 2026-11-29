@@ -1,6 +1,5 @@
 //! USB / Thunderbolt 4 dock port topology definitions and layout solver for the
 //! Razer Thunderbolt 4 Dock Chroma and Satechi Thunderbolt 4 Slim Hub Pro.
-//! Exact port of `platforms/macos/app/DockTopology.swift`.
 
 use std::collections::HashMap;
 
@@ -104,7 +103,7 @@ pub fn is_satechi_slim_hub_anchor(vid: u16, pid: u16) -> bool {
     vid == SATECHI_VENDOR_ID && pid == SATECHI_SLIM_HUB_PRO_ANCHOR_PID
 }
 
-// MARK: - Dock Model & Topology Solver (exact port of `DockTopology.swift`)
+// MARK: - Dock Model & Topology Solver
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UsbAPlacement {

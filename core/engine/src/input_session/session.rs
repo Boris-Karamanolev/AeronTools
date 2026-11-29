@@ -24,8 +24,9 @@ use crate::hid_input::InputEffect;
 use crate::hid_transport::HidTransport;
 use crate::host_actions;
 
-/// Battery isn't reported on its own reliably, so it is read on a timer.
-const BATTERY_REFRESH: Duration = Duration::from_secs(60);
+/// Battery isn't reported on its own reliably, so it is read on a timer, together with the rest
+/// of the telemetry.
+const TELEMETRY_REFRESH: Duration = Duration::from_secs(60);
 /// A device that didn't finish setting up is asked again this often. Waking on a receiver brings a
 /// link notification first, so this only backs that up.
 const DISCOVER_RETRY: Duration = Duration::from_secs(30);
@@ -180,7 +181,7 @@ fn reader(
         start(&dev, &mut live);
     }
     changed();
-    let mut last_battery = Instant::now();
+    let mut last_telemetry = Instant::now();
     let mut last_discover = Instant::now();
     let mut smoothing = false;
     while !stop.load(Ordering::Relaxed) {
@@ -202,7 +203,7 @@ fn reader(
         let timeout = if smoothing {
             SMOOTH_FRAME
         } else {
-            let mut due = last_battery + BATTERY_REFRESH;
+            let mut due = last_telemetry + TELEMETRY_REFRESH;
             if needs_discover {
                 due = due.min(last_discover + DISCOVER_RETRY);
             }
@@ -303,8 +304,8 @@ fn reader(
             state_changed = true;
         }
         dispatch(&effects);
-        if last_battery.elapsed() >= BATTERY_REFRESH {
-            last_battery = Instant::now();
+        if last_telemetry.elapsed() >= TELEMETRY_REFRESH {
+            last_telemetry = Instant::now();
             if let Ok(mut live) = runtime.lock() {
                 absorb_telemetry(&dev, &mut live);
             }

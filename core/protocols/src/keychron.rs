@@ -1,5 +1,4 @@
 //! Keychron M3 Mini 4K vendor HID protocol (collection 0xFF0A / 0x01).
-//! Ported directly from `platforms/macos/app/KeychronMouseProtocol.swift`.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +14,6 @@ pub const DPI_MIN: u16 = 100;
 pub const DPI_MAX: u16 = 26_000;
 pub const DPI_STEP: u16 = 50;
 pub const STAGE_COUNT: usize = 5;
-pub const REPORT_RATES: &[u16] = &[125, 500, 1000, 2000, 4000];
 pub const ROUTE_BIT: u8 = 0x40;
 pub const LINKED_STATE: u8 = 0x0A;
 
@@ -126,10 +124,6 @@ impl KeychronSettingsBlock {
 
     pub fn stage_count(&self) -> usize {
         (self.raw[6 - 4].count_ones() as usize).clamp(1, STAGE_COUNT)
-    }
-
-    pub fn active_stage(&self) -> u8 {
-        self.raw[7 - 4].min((self.stage_count() - 1) as u8)
     }
 
     pub fn set_active_stage(&mut self, stage: u8) {
@@ -247,7 +241,6 @@ mod replay_tests {
         let block = KeychronSettingsBlock::parse(trace.reply_to(&on_wire(settings_pkt)).unwrap()).unwrap();
         assert_eq!(block.stage_count(), 5);
         assert_eq!((0..5).map(|i| block.dpi(i)).collect::<Vec<_>>(), [400, 800, 1600, 3200, 6400]);
-        assert_eq!(block.active_stage(), 2);
         assert_eq!(block.report_rate_hz(), Some(1000));
         assert_eq!(block.lift_off_mm(), 1);
         assert!(block.motion_sync());

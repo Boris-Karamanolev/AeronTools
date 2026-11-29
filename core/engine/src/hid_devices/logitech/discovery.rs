@@ -479,7 +479,7 @@ impl HidManager {
                 continue;
             }
 
-            // 5. Fallback for pointing devices on Bolt/Unifying/BLE without SmartShift queried
+            // 5. A pointing device connected directly (Bluetooth or cable) that has no SmartShift.
             if is_pointing_kind && !is_receiver {
                 seen.mx_master = true;
                 self.mx_master_path = Some((path.to_string(), dev_idx));
@@ -504,6 +504,5 @@ fn is_mx_master_name(name: &str) -> bool {
 fn is_mx_keyboard_name(name: &str) -> bool {
     name.contains("mx mchncl")
         || name.contains("mx mechanical")
-        || name.contains("mx keys mini")
         || name.contains("mx keys")
 }

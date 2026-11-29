@@ -1,7 +1,5 @@
 //! HID++ 1.0 / 2.0 protocol packet builders and parsers for Logitech devices
 //! (BLE, Logi Bolt, Unifying, LIGHTSPEED, USB).
-//! Ported directly from `platforms/macos/app/HIDPPProtocol.swift`,
-//! `platforms/macos/app/HIDPPSession.swift`, and `platforms/macos/app/MXMasterModels.swift`.
 
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +22,6 @@ pub const READ_LONG_REGISTER: u8 = 0x83;
 pub const SOFTWARE_ID: u8 = 0x0A;
 
 // HID++ 2.0 Feature IDs
-pub const FEATURE_ROOT: u16 = 0x0000;
 pub const FEATURE_DEVICE_NAME: u16 = 0x0005;
 pub const FEATURE_BATTERY_STATUS: u16 = 0x1000;
 pub const FEATURE_UNIFIED_BATTERY: u16 = 0x1004;
@@ -385,12 +382,8 @@ pub fn parse_control_remap(reply: &[u8], control_id: u16) -> Option<u16> {
     Some(if target == 0 { control_id } else { target })
 }
 
-/// HID++ 1.0 receiver notification `0x41`. Link up when byte 4 does not have the disconnect bit.
-pub fn is_receiver_link_up(report: &[u8]) -> bool {
-    receiver_link_event(report).is_some_and(|(_, up)| up)
-}
-
-/// HID++ 1.0 receiver notification `0x41` as `(device index, link up)`.
+/// HID++ 1.0 receiver notification `0x41` as `(device index, link up)`. The link is up when byte 4
+/// does not have the disconnect bit.
 pub fn receiver_link_event(report: &[u8]) -> Option<(u8, bool)> {
     let norm = normalize_report(report)?;
     (norm.len() > 4 && norm[2] == 0x41).then(|| (norm[1], norm[4] & 0x40 == 0))
@@ -642,8 +635,6 @@ mod tests {
         let down = [SHORT_REPORT_ID, 0x03, 0x41, 0x04, 0x41, 0x10, 0x40];
         assert_eq!(receiver_link_event(&up), Some((0x03, true)));
         assert_eq!(receiver_link_event(&down), Some((0x03, false)));
-        assert!(is_receiver_link_up(&up));
-        assert!(!is_receiver_link_up(&down));
         assert_eq!(receiver_link_event(&[SHORT_REPORT_ID, 0x03, 0x40, 0, 0, 0, 0]), None);
     }
 

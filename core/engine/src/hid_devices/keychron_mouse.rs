@@ -167,7 +167,7 @@ impl HidManager {
         }
 
         // On the 4K Link receiver, first ask the receiver itself whether a mouse is linked
-        // (answers even while the mouse sleeps, matching KeychronM3MiniConnector.swift).
+        // (it answers even while the mouse sleeps).
         if routed {
             let link_pkt = keychron::packet(keychron::Command::POWER, false, &[]);
             let Some(link_rep) = self.keychron_send(path, &link_pkt) else {

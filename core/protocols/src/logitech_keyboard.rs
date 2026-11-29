@@ -1,6 +1,5 @@
 //! Logitech MX & G keyboard HID++ 2.0 features: Backlight2 (0x1982), FnInversion (0x40A3),
 //! ChangeHost (0x1814), RGB Effects (0x8071), Brightness Control (0x8040), Game Mode (0x4523).
-//! Ported directly from `platforms/macos/app/LogitechKeyboardProtocol.swift`.
 
 use serde::{Deserialize, Serialize};
 
