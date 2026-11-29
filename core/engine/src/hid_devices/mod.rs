@@ -38,6 +38,9 @@ use crate::input_session::{DeviceWrite, Interest, PathSession};
 mod keychron_mouse;
 pub(crate) mod logitech;
 mod razer;
+// Input sessions run only on macOS, so that is where their threads are tested.
+#[cfg(all(test, target_os = "macos"))]
+mod session_lock_tests;
 
 use keychron_mouse::KeychronLink;
 
