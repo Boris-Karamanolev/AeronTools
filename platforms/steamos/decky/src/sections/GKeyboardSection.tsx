@@ -1,11 +1,22 @@
 import { DropdownItem, PanelSection, PanelSectionRow, SliderField } from "@decky/ui";
+import {
+  gKeyboardLightingFields,
+  readGKeyboardLighting,
+  type GKeyboardLighting,
+} from "../../../../../ui/src/compositeSettings";
 import type { RgbEffect } from "../../../../../ui/src/types";
 import { RGB_EFFECT_LABELS, formatBatterySubtitle } from "../format";
 import type { SectionProps } from "./SectionProps";
 
+const LIGHTING_PATH = "/api/accessories/g-keyboard/lighting";
+
 /** Logitech G515 TKL: brightness and lighting effect. */
-export function GKeyboardSection({ state, sendImmediate, sendThrottled }: SectionProps) {
+export function GKeyboardSection({ state, compose, sendImmediate, sendThrottled }: SectionProps) {
   const acc = state.accessories;
+  // Brightness and effect go to the keyboard in one write, so each change sends both, merged
+  // with the changes still on their way.
+  const lightingBody = (patch: Partial<GKeyboardLighting>) =>
+    gKeyboardLightingFields(compose(LIGHTING_PATH, readGKeyboardLighting, patch));
   const gKeyboardEffects: RgbEffect[] =
     acc.logitechGKeyboard.supportedEffects.length > 0
       ? acc.logitechGKeyboard.supportedEffects
@@ -37,11 +48,8 @@ export function GKeyboardSection({ state, sendImmediate, sendThrottled }: Sectio
           onChange={(brightness) =>
             sendThrottled(
               "g-kb-br",
-              "/api/accessories/g-keyboard/lighting",
-              {
-                brightness,
-                lighting: acc.logitechGKeyboard.lighting,
-              },
+              LIGHTING_PATH,
+              lightingBody({ brightness }),
               (prev) => ({
                 ...prev,
                 accessories: {
@@ -67,11 +75,8 @@ export function GKeyboardSection({ state, sendImmediate, sendThrottled }: Sectio
           onChange={(opt) => {
             const lighting = { ...acc.logitechGKeyboard.lighting, effect: opt.data };
             sendImmediate(
-              "/api/accessories/g-keyboard/lighting",
-              {
-                brightness: acc.logitechGKeyboard.brightness,
-                lighting,
-              },
+              LIGHTING_PATH,
+              lightingBody({ effect: opt.data }),
               (prev) => ({
                 ...prev,
                 accessories: {

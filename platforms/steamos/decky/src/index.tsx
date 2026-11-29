@@ -13,10 +13,23 @@ import { useDaemonState } from "./useDaemonState";
 
 /** The Quick Access panel: one section per display and connected accessory. */
 function AeronDeckyPanel() {
-  const { state, error, refreshing, fetchState, sendImmediate, sendThrottled, handleRefreshAll } =
-    useDaemonState();
+  const {
+    state,
+    error,
+    lastError,
+    stale,
+    refreshing,
+    fetchState,
+    compose,
+    sendImmediate,
+    sendThrottled,
+    handleRefreshAll,
+    dismissError,
+  } = useDaemonState();
 
-  if (error || !state) {
+  // Nothing to show until the daemon has answered once. After that the panel stays up, with a
+  // notice over it when the daemon goes quiet.
+  if (!state) {
     return (
       <PanelSection title="Aeron Tools">
         <PanelSectionRow>
@@ -42,10 +55,38 @@ function AeronDeckyPanel() {
     acc.logitechGKeyboard.connected ||
     acc.razerDock.connected ||
     acc.satechiHub.connected;
-  const sectionProps = { state, sendImmediate, sendThrottled };
+  const sectionProps = { state, compose, sendImmediate, sendThrottled };
 
   return (
     <>
+      {/* ---------- A CHANGE THAT FAILED, OR A DAEMON THAT WENT QUIET ---------- */}
+      {lastError !== null && (
+        <PanelSection title="Change Not Applied">
+          <PanelSectionRow>
+            <div style={{ fontSize: "12px", opacity: 0.85 }}>{lastError}</div>
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <ButtonItem layout="below" onClick={dismissError}>
+              Dismiss
+            </ButtonItem>
+          </PanelSectionRow>
+        </PanelSection>
+      )}
+      {stale && lastError === null && (
+        <PanelSection title="Not Connected">
+          <PanelSectionRow>
+            <div style={{ fontSize: "12px", opacity: 0.85 }}>
+              Showing the last known state. {error}
+            </div>
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <ButtonItem layout="below" onClick={() => fetchState(false)}>
+              Retry Connection
+            </ButtonItem>
+          </PanelSectionRow>
+        </PanelSection>
+      )}
+
       <DisplaysSection {...sectionProps} />
 
       <SystemSection {...sectionProps} />

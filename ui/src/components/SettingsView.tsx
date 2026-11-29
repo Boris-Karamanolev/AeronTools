@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Info, Monitor, Settings, Sliders } from "lucide-react";
 import { aeronApi } from "../api";
-import { useRun } from "../snapshotStore";
+import { useWrite } from "../snapshotStore";
 import type { AppPreferences, AppSnapshot } from "../types";
 import { NO_CAPABILITIES } from "../types";
 import type { AccessoryKey } from "./AccessoriesSection";
@@ -18,6 +18,8 @@ interface SettingsViewProps {
   snapshot: AppSnapshot;
   initialTab?: SettingsTab;
   initialAccessory?: AccessoryKey | null;
+  /** Shown under the toolbar: the store's notice of a failed write or a lost backend. */
+  banner?: ReactNode;
 }
 
 /** The settings window: a toolbar of tabs over the selected tab's page. */
@@ -25,8 +27,9 @@ export function SettingsView({
   snapshot,
   initialTab = "general",
   initialAccessory = null,
+  banner,
 }: SettingsViewProps) {
-  const run = useRun();
+  const write = useWrite();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [userPickedAcc, setUserPickedAcc] = useState<boolean>(initialAccessory !== null);
   const [selectedAcc, setSelectedAcc] = useState<AccessoryKey>(
@@ -57,7 +60,13 @@ export function SettingsView({
   const acc = snapshot.accessories;
 
   const setPref = <K extends keyof AppPreferences>(key: K, value: AppPreferences[K]) => {
-    void run(aeronApi.updatePreferences({ ...prefs, [key]: value }));
+    // The preferences are saved whole, so a change is merged with any others still on their way.
+    void write(
+      "preferences",
+      (current) => current.preferences,
+      { [key]: value } as Partial<AppPreferences>,
+      aeronApi.updatePreferences
+    );
   };
 
   const page: SettingsPageProps = {
@@ -104,6 +113,8 @@ export function SettingsView({
           );
         })}
       </nav>
+
+      {banner && <div className="px-8 pt-3">{banner}</div>}
 
       {/* Scrollable Grouped Form Content */}
       <div className="flex-1 overflow-y-auto px-8 py-6">

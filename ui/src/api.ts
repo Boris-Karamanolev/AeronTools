@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
+import { createLatestQueue } from "./latestQueue";
 import type {
+  Action,
+  ActionFields,
   AppPreferences,
   AppSnapshot,
-  BacklightEffect,
-  MxWheelMode,
   RazerLighting,
   RgbLighting,
   TriggerSettings,
@@ -31,9 +32,6 @@ async function httpJson<T>(
   return (await res.json()) as T;
 }
 
-/** A change for the engine, as the `Action` enum in core/daemon/src/action.rs decodes it. */
-type Action = { type: string } & Record<string, unknown>;
-
 /** The Tauri app and the daemon take the same action, so each change is spelled once. */
 function send(action: Action): Promise<AppSnapshot> {
   return isTauriRuntime()
@@ -41,36 +39,11 @@ function send(action: Action): Promise<AppSnapshot> {
     : httpJson("/api/action", "POST", action);
 }
 
-const inFlight = new Map<string, Promise<AppSnapshot>>();
-const queued = new Map<
-  string,
-  { run: () => Promise<AppSnapshot>; waiters: Array<[(s: AppSnapshot) => void, (e: unknown) => void]> }
->();
-
 // Guard: one call in flight per setting, then only the newest value, so writes reach the device in order.
-function latest(key: string, run: () => Promise<AppSnapshot>): Promise<AppSnapshot> {
-  if (!inFlight.has(key)) {
-    const call = run().finally(() => {
-      inFlight.delete(key);
-      const next = queued.get(key);
-      if (next) {
-        queued.delete(key);
-        latest(key, next.run).then(
-          (snapshot) => next.waiters.forEach(([resolve]) => resolve(snapshot)),
-          (error) => next.waiters.forEach(([, reject]) => reject(error))
-        );
-      }
-    });
-    inFlight.set(key, call);
-    return call;
-  }
-  return new Promise((resolve, reject) => {
-    const next = queued.get(key) ?? { run, waiters: [] };
-    next.run = run;
-    next.waiters.push([resolve, reject]);
-    queued.set(key, next);
-  });
-}
+const latest = createLatestQueue<AppSnapshot>();
+
+/** The Razer dock write still waiting its turn behind one in flight. */
+let razerWaiting: ActionFields<"setRazerDockLighting"> | null = null;
 
 export const aeronApi = {
   getSnapshot(): Promise<AppSnapshot> {
@@ -115,14 +88,8 @@ export const aeronApi = {
     return latest("mx-dpi", () => send({ type: "setMxMasterDpi", dpi }));
   },
 
-  setMxMasterSmartShift(
-    wheelMode: MxWheelMode,
-    smartShiftEnabled: boolean,
-    threshold: number
-  ): Promise<AppSnapshot> {
-    return latest("mx-smart-shift", () =>
-      send({ type: "setMxMasterSmartShift", wheelMode, smartShiftEnabled, threshold })
-    );
+  setMxMasterSmartShift(settings: ActionFields<"setMxMasterSmartShift">): Promise<AppSnapshot> {
+    return latest("mx-smart-shift", () => send({ type: "setMxMasterSmartShift", ...settings }));
   },
 
   setLogitechGDpi(dpi: number): Promise<AppSnapshot> {
@@ -137,14 +104,9 @@ export const aeronApi = {
     return latest("g-triggers", () => send({ type: "setLogitechGTriggers", ...triggers }));
   },
 
-  setMxKeyboardBacklight(params: {
-    enabled: boolean;
-    autoBrightness: boolean;
-    batterySaving: boolean;
-    level: number;
-    durationSeconds: number;
-    effect: BacklightEffect;
-  }): Promise<AppSnapshot> {
+  setMxKeyboardBacklight(
+    params: Required<ActionFields<"setMxKeyboardBacklight">>
+  ): Promise<AppSnapshot> {
     return latest("mx-backlight", () => send({ type: "setMxKeyboardBacklight", ...params }));
   },
 
@@ -156,24 +118,26 @@ export const aeronApi = {
     return latest("g-lighting", () => send({ type: "setGKeyboardLighting", brightness, lighting }));
   },
 
-  setKeychronSettings(params: {
-    activeStage: number;
-    dpi: number;
-    reportRateHz: number;
-    liftOffMm: number;
-    motionSync: boolean;
-    angleSnapping: boolean;
-  }): Promise<AppSnapshot> {
+  setKeychronSettings(params: ActionFields<"setKeychronSettings">): Promise<AppSnapshot> {
     return latest("keychron", () => send({ type: "setKeychronSettings", ...params }));
   },
 
+  /** Null leaves that half as the dock has it. */
   setRazerDockLighting(
     brightness: number | null,
     lighting: RazerLighting | null
   ): Promise<AppSnapshot> {
-    return latest("razer-lighting", () =>
-      send({ type: "setRazerDockLighting", brightness, lighting })
-    );
+    // A half waiting behind the write in flight rides along with the call that replaces it, so a
+    // brightness isn't dropped by an effect change made right after it.
+    const merged = {
+      brightness: brightness ?? razerWaiting?.brightness ?? null,
+      lighting: lighting ?? razerWaiting?.lighting ?? null,
+    };
+    razerWaiting = merged;
+    return latest("razer-lighting", () => {
+      if (razerWaiting === merged) razerWaiting = null;
+      return send({ type: "setRazerDockLighting", ...merged });
+    });
   },
 
   openSettings(tab?: string, accessory?: string): Promise<void> {

@@ -1,9 +1,12 @@
 import { DropdownItem, PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
+import { readGTriggers } from "../../../../../ui/src/compositeSettings";
 import { formatBatterySubtitle, formatRateHz } from "../format";
 import type { SectionProps } from "./SectionProps";
 
+const TRIGGERS_PATH = "/api/accessories/logitech-g/triggers";
+
 /** Logitech G mouse: DPI, report rate and rapid trigger. */
-export function GMouseSection({ state, sendImmediate, sendThrottled }: SectionProps) {
+export function GMouseSection({ state, compose, sendImmediate, sendThrottled }: SectionProps) {
   const acc = state.accessories;
 
   return (
@@ -75,8 +78,11 @@ export function GMouseSection({ state, sendImmediate, sendThrottled }: SectionPr
             checked={acc.logitechGMouse.triggers.rapidTrigger > 0}
             onChange={(enabled) => {
               const cur = acc.logitechGMouse.triggers!;
-              const next = { ...cur, rapidTrigger: enabled ? Math.max(cur.rapidTrigger, 1) : 0 };
-              sendImmediate("/api/accessories/logitech-g/triggers", next, (prev) => ({
+              // The mouse takes its three trigger settings in one write.
+              const next = compose(TRIGGERS_PATH, readGTriggers, {
+                rapidTrigger: enabled ? Math.max(cur.rapidTrigger, 1) : 0,
+              });
+              sendImmediate(TRIGGERS_PATH, next, (prev) => ({
                 ...prev,
                 accessories: {
                   ...prev.accessories,

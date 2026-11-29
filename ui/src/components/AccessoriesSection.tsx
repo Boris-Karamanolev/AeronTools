@@ -10,14 +10,22 @@ import {
 } from "lucide-react";
 import type { AccessoriesSnapshot } from "../types";
 
-export type AccessoryKey =
-  | "mxMaster"
-  | "logitechGMouse"
-  | "keychronM3Mini"
-  | "mxKeyboard"
-  | "logitechGKeyboard"
-  | "razerDock"
-  | "satechiHub";
+export const ACCESSORY_KEYS = [
+  "mxMaster",
+  "logitechGMouse",
+  "keychronM3Mini",
+  "mxKeyboard",
+  "logitechGKeyboard",
+  "razerDock",
+  "satechiHub",
+] as const satisfies ReadonlyArray<keyof AccessoriesSnapshot>;
+
+export type AccessoryKey = (typeof ACCESSORY_KEYS)[number];
+
+/** For a key that arrives from outside the app's own types, such as an event's payload. */
+export function isAccessoryKey(value: unknown): value is AccessoryKey {
+  return typeof value === "string" && (ACCESSORY_KEYS as readonly string[]).includes(value);
+}
 
 interface AccessoriesSectionProps {
   accessories: AccessoriesSnapshot;

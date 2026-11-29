@@ -1,10 +1,14 @@
 import { PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
+import { readSmartShift } from "../../../../../ui/src/compositeSettings";
 import type { MxWheelMode } from "../../../../../ui/src/types";
 import { formatBatterySubtitle } from "../format";
 import type { SectionProps } from "./SectionProps";
 
+// The wheel mode and SmartShift go to the mouse in one write.
+const SMART_SHIFT_PATH = "/api/accessories/mx-master/smart-shift";
+
 /** MX Master: DPI and SmartShift. */
-export function MxMasterSection({ state, sendImmediate, sendThrottled }: SectionProps) {
+export function MxMasterSection({ state, compose, sendImmediate, sendThrottled }: SectionProps) {
   const acc = state.accessories;
 
   return (
@@ -47,12 +51,8 @@ export function MxMasterSection({ state, sendImmediate, sendThrottled }: Section
           onChange={(freeSpin) => {
             const wheelMode: MxWheelMode = freeSpin ? "freeSpin" : "ratchet";
             sendImmediate(
-              "/api/accessories/mx-master/smart-shift",
-              {
-                wheelMode,
-                smartShiftEnabled: acc.mxMaster.smartShiftEnabled,
-                threshold: acc.mxMaster.smartShiftThreshold,
-              },
+              SMART_SHIFT_PATH,
+              compose(SMART_SHIFT_PATH, readSmartShift, { wheelMode }),
               (prev) => ({
                 ...prev,
                 accessories: {
@@ -70,12 +70,8 @@ export function MxMasterSection({ state, sendImmediate, sendThrottled }: Section
           checked={acc.mxMaster.smartShiftEnabled}
           onChange={(smartShiftEnabled) =>
             sendImmediate(
-              "/api/accessories/mx-master/smart-shift",
-              {
-                wheelMode: acc.mxMaster.wheelMode,
-                smartShiftEnabled,
-                threshold: acc.mxMaster.smartShiftThreshold,
-              },
+              SMART_SHIFT_PATH,
+              compose(SMART_SHIFT_PATH, readSmartShift, { smartShiftEnabled }),
               (prev) => ({
                 ...prev,
                 accessories: {

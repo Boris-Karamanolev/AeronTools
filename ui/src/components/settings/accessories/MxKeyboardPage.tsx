@@ -1,29 +1,20 @@
 import { aeronApi } from "../../../api";
-import { useRun } from "../../../snapshotStore";
+import { MX_BACKLIGHT_KEY, readMxBacklight, type MxBacklight } from "../../../compositeSettings";
+import { useRun, useWrite } from "../../../snapshotStore";
 import type { BacklightEffect } from "../../../types";
 import { LabeledRow, LevelSliderRow, MacSelect, MacToggle, SettingsSection } from "../../SettingsPrimitives";
 import { MX_BACKLIGHT_DURATIONS, BACKLIGHT_EFFECT_LABELS, formatDuration } from "../format";
 import type { SettingsPageProps } from "../pageProps";
 
-type Backlight = Parameters<typeof aeronApi.setMxKeyboardBacklight>[0];
-
 /** MX keyboard: backlight and function keys. */
 export function MxKeyboardPage({ acc }: SettingsPageProps) {
   const run = useRun();
+  const write = useWrite();
 
-  // The keyboard takes its backlight settings in one write, so every change sends the full set.
-  const setBacklight = (patch: Partial<Backlight>) =>
-    run(
-      aeronApi.setMxKeyboardBacklight({
-        enabled: acc.mxKeyboard.backlightEnabled,
-        autoBrightness: acc.mxKeyboard.automaticBrightness,
-        batterySaving: acc.mxKeyboard.batterySaving,
-        level: acc.mxKeyboard.backlightLevel,
-        durationSeconds: acc.mxKeyboard.durationSeconds,
-        effect: acc.mxKeyboard.backlightEffect,
-        ...patch,
-      })
-    );
+  // The keyboard takes its backlight settings in one write, so every change sends the full set,
+  // merged with the changes still on their way.
+  const setBacklight = (patch: Partial<MxBacklight>) =>
+    write(MX_BACKLIGHT_KEY, readMxBacklight, patch, aeronApi.setMxKeyboardBacklight);
 
   return (
     <>
