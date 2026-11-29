@@ -1,6 +1,5 @@
 # macOS & Xcode
 .DS_Store
-*.xcuserdata/
 xcuserdata/
 DerivedData/
 build/
@@ -10,9 +9,13 @@ build/
 *.ipa
 *.moved-aside
 
+# Release staging (names used by .github/workflows/cross-platform.yml)
+/dist/
+/release-assets/
+/dmg-stage/
+
 # Node / Frontend
 node_modules/
-ui/node_modules/
 ui/dist/
 platforms/steamos/decky/dist/
 .vite/
