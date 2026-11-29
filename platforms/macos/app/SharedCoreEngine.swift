@@ -3,8 +3,9 @@ import Observation
 
 /// SwiftUI facade over the Rust `AeronEngine`.
 ///
-/// The menu-bar app starts this once. It owns HID input. Display schedules,
-/// media keys, and the OSD stay in `DisplayStateModel` and call the engine for the hardware write.
+/// The menu-bar app starts this once. It owns HID input, stores the app's preferences, and decides
+/// keep-awake. Display schedules, media keys, and the OSD stay in `DisplayStateModel` and call the
+/// engine for the hardware write.
 @Observable
 @MainActor
 public final class SharedCoreEngine {
@@ -13,6 +14,8 @@ public final class SharedCoreEngine {
     public private(set) var snapshot: CoreAppSnapshot?
     public private(set) var lastError: String?
     public private(set) var isInitialized: Bool = false
+    /// Keep-awake as the engine last reported it.
+    public private(set) var keepAwake = CoreCaffeineState(isActive: false, endsAtMs: nil, isAutomatic: false, isManual: false)
 
     public nonisolated static var version: String {
         aeronEngineVersion()
@@ -45,9 +48,12 @@ public final class SharedCoreEngine {
             await starting.value
             return
         }
+        // The engine loads the same file, but a setting changed since launch is only in this copy.
+        let prefs = AppPreferencesStore.shared.values
         let task = Task { @MainActor in
             let created = await Task.detached(priority: .userInitiated) { () -> (EngineBox, CoreAppSnapshot) in
                 let engine = AeronEngine()
+                _ = engine.setPreferences(prefs: prefs)
                 let initial = engine.snapshot()
                 return (EngineBox(engine), initial)
             }.value
@@ -225,18 +231,6 @@ public final class SharedCoreEngine {
         }
     }
 
-    public func setCaffeine(active: Bool, durationSeconds: UInt64? = nil) async {
-        await runThrowingMutation { engine in
-            try engine.setCaffeine(active: active, durationSeconds: durationSeconds)
-        }
-    }
-
-    public func toggleCaffeine() async {
-        await runThrowingMutation(key: nil) { engine in
-            try engine.toggleCaffeine()
-        }
-    }
-
     public func setGameModePolicy(_ policy: CoreGameModePolicy) async {
         await runThrowingMutation { engine in
             try engine.setGameModePolicy(policy: policy)
@@ -249,9 +243,86 @@ public final class SharedCoreEngine {
         }
     }
 
-    public func updatePreferences(_ prefs: CoreAppPreferences) async {
-        await runMutation { engine in
-            engine.updatePreferences(prefs: prefs)
+    // MARK: Preferences and keep-awake
+    // These run one after another in the order they were made, so the keep-awake state shown is
+    // never older than the last change.
+
+    @ObservationIgnored private var serialTail: Task<Void, Never>?
+    @ObservationIgnored private var pendingPreferences: CoreAppPreferences?
+    @ObservationIgnored private var lastConditions: (Bool, Bool, Bool)?
+    @ObservationIgnored private var keepAwakeExpiry: Task<Void, Never>?
+
+    /// Saves the preferences through the engine. While a save waits its turn, newer values replace it.
+    public func setPreferences(_ prefs: CoreAppPreferences) {
+        let queued = pendingPreferences != nil
+        pendingPreferences = prefs
+        guard !queued else { return }
+        enqueue { [weak self] in
+            guard let prefs = self?.pendingPreferences else { return nil }
+            self?.pendingPreferences = nil
+            return { $0.setPreferences(prefs: prefs) }
+        }
+    }
+
+    /// Manual keep-awake: on until turned off, or for `duration` seconds.
+    public func setKeepAwake(_ active: Bool, for duration: TimeInterval? = nil) {
+        let seconds = active ? duration.map { UInt64(max(0, $0)) } : nil
+        // Show the change at once; the engine's answer follows.
+        keepAwake.isManual = active
+        keepAwake.endsAtMs = seconds.map { UInt64(Date().timeIntervalSince1970 * 1000) + $0 * 1000 }
+        keepAwake.isActive = active || keepAwake.isAutomatic
+        enqueue {
+            { engine in (try? engine.setKeepAwake(active: active, durationSeconds: seconds)) ?? engine.keepAwakeState() }
+        }
+    }
+
+    public func toggleKeepAwake() {
+        setKeepAwake(!keepAwake.isManual)
+    }
+
+    /// Reports the facts the keep-awake rules need. Unchanged facts aren't sent again.
+    public func setKeepAwakeConditions(externalDisplayConnected: Bool, onPowerAdapter: Bool, wirelessDisplayStreaming: Bool) {
+        let conditions = (externalDisplayConnected, onPowerAdapter, wirelessDisplayStreaming)
+        if let lastConditions, lastConditions == conditions { return }
+        lastConditions = conditions
+        enqueue {
+            { engine in
+                (try? engine.setKeepAwakeConditions(
+                    externalDisplayConnected: externalDisplayConnected,
+                    onPowerAdapter: onPowerAdapter,
+                    wirelessDisplayStreaming: wirelessDisplayStreaming
+                )) ?? engine.keepAwakeState()
+            }
+        }
+    }
+
+    /// Queues an engine call behind the previous one. `makeWork` runs when its turn comes and may
+    /// return nil to skip it.
+    private func enqueue(_ makeWork: @escaping @MainActor () -> (@Sendable (AeronEngine) -> CoreCaffeineState)?) {
+        let previous = serialTail
+        serialTail = Task { @MainActor in
+            await previous?.value
+            await self.startIfNeeded()
+            guard let box = self.box, let work = makeWork() else { return }
+            let state = await Task.detached(priority: .userInitiated) { work(box.engine) }.value
+            self.showKeepAwake(state)
+        }
+    }
+
+    private func showKeepAwake(_ state: CoreCaffeineState) {
+        if state != keepAwake {
+            keepAwake = state
+        }
+        // The engine ends a timer on its own; this only updates what's shown when it does.
+        keepAwakeExpiry?.cancel()
+        keepAwakeExpiry = nil
+        guard let end = state.endsAtMs else { return }
+        let remaining = TimeInterval(end) / 1000 - Date().timeIntervalSince1970
+        keepAwakeExpiry = Task { [weak self] in
+            // Task.sleep runs on the continuous clock, so time spent asleep counts toward the timer.
+            try? await Task.sleep(for: .seconds(max(0, remaining) + 0.25))
+            guard !Task.isCancelled else { return }
+            self?.enqueue { { $0.keepAwakeState() } }
         }
     }
 
@@ -389,8 +460,18 @@ public final class SharedCoreEngine {
         }
     }
 
+    /// Saves a preference change still waiting its turn, then releases what the engine holds.
     public func prepareForTermination() {
-        box?.engine.prepareForTermination()
+        guard let engine = box?.engine else {
+            if let pendingPreferences {
+                aeronSavePreferences(prefs: pendingPreferences)
+            }
+            return
+        }
+        if let pendingPreferences {
+            _ = engine.setPreferences(prefs: pendingPreferences)
+        }
+        engine.prepareForTermination()
     }
 
     // MARK: - Helpers

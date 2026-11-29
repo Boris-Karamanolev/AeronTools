@@ -29,39 +29,31 @@ enum InputMonitoringPermission {
 final class AccessoryBatteryAlerts {
     static let shared = AccessoryBatteryAlerts()
 
-    private static let enabledKey = "accessoryLowBatteryAlert"
-    private static let thresholdKey = "accessoryLowBatteryThreshold"
-    private static let legacyMXOptionsKey = "mxMasterCardOptions"
+    @ObservationIgnored private let prefs = AppPreferencesStore.shared
 
+    /// Stored in the shared engine preferences.
     var isEnabled: Bool {
-        didSet {
-            UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey)
-            if isEnabled && !oldValue {
+        get { prefs.values.lowBatteryAlertEnabled }
+        set {
+            let wasEnabled = isEnabled
+            prefs.update { $0.lowBatteryAlertEnabled = newValue }
+            if newValue && !wasEnabled {
                 UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
             }
         }
     }
 
     var threshold: Int {
-        didSet {
-            UserDefaults.standard.set(threshold, forKey: Self.thresholdKey)
+        get { Int(prefs.values.lowBatteryThreshold) }
+        set {
+            prefs.update { $0.lowBatteryThreshold = UInt8(clamping: newValue) }
             alerted.removeAll()
         }
     }
 
     @ObservationIgnored private var alerted: Set<String> = []
 
-    private init() {
-        let defaults = UserDefaults.standard
-        struct LegacyOptions: Decodable {
-            var lowBatteryAlertEnabled: Bool?
-            var lowBatteryThreshold: Int?
-        }
-        let legacy = defaults.data(forKey: Self.legacyMXOptionsKey)
-            .flatMap { try? JSONDecoder().decode(LegacyOptions.self, from: $0) }
-        isEnabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? legacy?.lowBatteryAlertEnabled ?? true
-        threshold = defaults.object(forKey: Self.thresholdKey) as? Int ?? legacy?.lowBatteryThreshold ?? 15
-    }
+    private init() {}
 
     func report(id: String, name: String, percent: Int?, isCharging: Bool) {
         guard let percent else { return }

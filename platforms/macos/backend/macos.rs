@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -117,7 +117,18 @@ extern "C" {
         timeout: i64,
     ) -> CFTypeRef;
     fn IOHIDEventGetFloatValue(event: CFTypeRef, field: u32) -> f64;
+
+    fn IOPMAssertionCreateWithName(
+        assertion_type: CFStringRef,
+        level: u32,
+        name: CFStringRef,
+        assertion_id: *mut u32,
+    ) -> KernReturn;
+    fn IOPMAssertionRelease(assertion_id: u32) -> KernReturn;
 }
+
+/// `kIOPMAssertionLevelOn`.
+const IOPM_ASSERTION_LEVEL_ON: u32 = 255;
 
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
@@ -876,7 +887,9 @@ pub struct MacosBackend {
     real_external_ids: Vec<CGDirectDisplayID>,
     last_seen_external_ids: Vec<CGDirectDisplayID>,
     previous_external_count: usize,
-    caffeinate_child: Option<Child>,
+    /// The `IOPMAssertion` keeping the Mac awake, while keep-awake is on. The system drops it if
+    /// the app quits or crashes.
+    keep_awake_assertion: Option<u32>,
     game_mode_policy: GameModePolicy,
 }
 
@@ -906,7 +919,7 @@ impl MacosBackend {
             real_external_ids: Vec::new(),
             last_seen_external_ids: Vec::new(),
             previous_external_count: 0,
-            caffeinate_child: None,
+            keep_awake_assertion: None,
             game_mode_policy: GameModePolicy::Automatic,
         };
         backend.refresh_displays();
@@ -1207,9 +1220,8 @@ impl Drop for MacosBackend {
         if self.is_builtin_turned_off {
             let _ = self.turn_on_builtin_display();
         }
-        if let Some(mut child) = self.caffeinate_child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(id) = self.keep_awake_assertion.take() {
+            unsafe { IOPMAssertionRelease(id) };
         }
     }
 }
@@ -1448,21 +1460,35 @@ impl PlatformBackend for MacosBackend {
     }
 
     fn set_caffeine_active(&mut self, active: bool) -> Result<(), String> {
-        if active {
-            if self.caffeinate_child.is_none() {
-                let child = Command::new("/usr/bin/caffeinate")
-                    .args(["-di"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .map_err(|e| format!("Failed starting caffeinate: {e}"))?;
-                self.caffeinate_child = Some(child);
+        if !active {
+            if let Some(id) = self.keep_awake_assertion.take() {
+                unsafe { IOPMAssertionRelease(id) };
             }
-        } else if let Some(mut child) = self.caffeinate_child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            return Ok(());
         }
+        if self.keep_awake_assertion.is_some() {
+            return Ok(());
+        }
+        // Preventing display sleep also prevents idle system sleep.
+        let (kind, name) = unsafe {
+            (
+                CFStringCreateWithCString(std::ptr::null(), c"PreventUserIdleDisplaySleep".as_ptr(), K_CF_STRING_ENCODING_UTF8),
+                CFStringCreateWithCString(std::ptr::null(), c"Aeron Tools Caffeine".as_ptr(), K_CF_STRING_ENCODING_UTF8),
+            )
+        };
+        if kind.is_null() || name.is_null() {
+            return Err("Failed to create the keep-awake assertion".into());
+        }
+        let mut id: u32 = 0;
+        let result = unsafe { IOPMAssertionCreateWithName(kind, IOPM_ASSERTION_LEVEL_ON, name, &mut id) };
+        unsafe {
+            CFRelease(kind);
+            CFRelease(name);
+        }
+        if result != 0 {
+            return Err(format!("Failed to create the keep-awake assertion: {result:#x}"));
+        }
+        self.keep_awake_assertion = Some(id);
         Ok(())
     }
 

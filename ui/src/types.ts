@@ -103,6 +103,8 @@ export interface CaffeineState {
   isActive: boolean;
   endsAtMs: number | null;
   isAutomatic: boolean;
+  /** Turned on by hand. Missing from an older daemon. */
+  isManual?: boolean;
 }
 
 export interface DockAttachedDevice {
@@ -305,6 +307,26 @@ export interface AppPreferences {
   lowBatteryThreshold: number;
   caffeineWithExternalDisplay: boolean;
   caffeineOnPowerAdapter: boolean;
+  // Mac-only settings. The engine keeps them in the shared file; this app passes them through
+  // unchanged. Missing from an older daemon.
+  caffeineWhileStreaming?: boolean;
+  turnOffKeyboardWithScreen?: boolean;
+  quitAppOnLastWindowClosed?: boolean;
+  switchAudioToMonitor?: boolean;
+  showMenuBarIcon?: boolean;
+  showDockIcon?: boolean;
+  showWirelessDisplayCard?: boolean;
+  showResolutionMenu?: boolean;
+  menuBarStat?: "none" | "watts" | "cpuTemperature" | "wattsAndTemperature";
+  brightnessAutomation?: "off" | "matchMacBook" | "schedule";
+  scheduleNightStart?: number;
+  scheduleDayStart?: number;
+  scheduleDayBrightness?: number;
+  scheduleNightBrightness?: number;
+  /** The Mac app's global shortcuts, as Carbon key codes. */
+  macHotkeys?: unknown[];
+  /** The Mac app's Wireless Display settings. */
+  wirelessDisplay?: Record<string, unknown>;
   daemonPort: number;
   hotkeys: HotkeyBinding[];
   monitorSettings: Record<string, unknown>;

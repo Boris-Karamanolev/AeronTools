@@ -1,7 +1,8 @@
 //! Shared cross-platform application state, telemetry, display, caffeine, game mode,
 //! and hotkey models mirroring AeronTools (excluding macOS-only Wireless Display).
 
-use serde::{Deserialize, Serialize};
+use serde::de::{DeserializeOwned, IntoDeserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 
 use crate::dock_topology::DockLayout;
@@ -27,6 +28,44 @@ fn default_true() -> bool {
 
 fn default_low_battery_threshold() -> u8 {
     15
+}
+
+/// Reads a unit enum, taking its default for a value this build doesn't know (one written by a
+/// newer version), so one unknown setting doesn't throw away the whole file.
+fn lenient<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
+    let name = String::deserialize(deserializer)?;
+    let value: serde::de::value::StringDeserializer<serde::de::value::Error> = name.into_deserializer();
+    Ok(T::deserialize(value).unwrap_or_default())
+}
+
+fn default_mac_hotkeys() -> Vec<MacHotkey> {
+    vec![MacHotkey {
+        action: "restoreBuiltinScreen".into(),
+        // ⇧⌘D: kVK_ANSI_D, shiftKey | cmdKey.
+        key_code: 0x02,
+        carbon_modifiers: 0x0200 | 0x0100,
+        key_label: "D".into(),
+    }]
+}
+
+fn default_schedule_night_start() -> u16 {
+    21 * 60
+}
+
+fn default_schedule_day_start() -> u16 {
+    7 * 60
+}
+
+fn default_schedule_day_brightness() -> f32 {
+    0.8
+}
+
+fn default_schedule_night_brightness() -> f32 {
+    0.3
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -132,10 +171,15 @@ pub struct GameModeState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaffeineState {
+    /// Keep-awake is on, by hand or by a rule. This is what holds the system awake.
     pub is_active: bool,
     /// Unix timestamp in milliseconds when timed caffeine ends (`None` = indefinite).
     pub ends_at_ms: Option<u64>,
+    /// A keep-awake rule applies right now (an external display, the power adapter, streaming).
     pub is_automatic: bool,
+    /// Turned on by hand, optionally until `ends_at_ms`.
+    #[serde(default)]
+    pub is_manual: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -398,8 +442,126 @@ pub struct HotkeyBinding {
     pub accelerator: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// What the Mac menu bar item shows next to its icon.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum MenuBarStat {
+    #[default]
+    None,
+    Watts,
+    CpuTemperature,
+    WattsAndTemperature,
+}
+
+/// How external monitor brightness follows something else on the Mac.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BrightnessAutomation {
+    #[default]
+    Off,
+    /// Follow the MacBook screen's brightness.
+    MatchMacBook,
+    /// Day and night levels at set times.
+    Schedule,
+}
+
+/// A global shortcut in the Mac app: a Carbon virtual key code and modifier flags.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacHotkey {
+    /// The Mac app's `HotKeyAction` raw value, e.g. `toggleCaffeine`.
+    pub action: String,
+    pub key_code: u32,
+    pub carbon_modifiers: u32,
+    /// The key as printed on the user's keyboard layout when it was recorded.
+    pub key_label: String,
+}
+
+/// How a device reaches the Mac's Wireless Display stream.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WirelessConnectionMode {
+    #[default]
+    SameNetwork,
+    HotspotSharedInternet,
+    /// A hotspot that answers captive portal checks, for screen streaming only.
+    HotspotScreenOnly,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WirelessDisplaySource {
+    /// A virtual display that extends the desktop.
+    #[default]
+    VirtualExtended,
+    MainDisplayMirror,
+}
+
+/// Resolution presets for the virtual display.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WirelessDisplayPreset {
+    #[default]
+    TeslaModel3Y,
+    TeslaFullBrowser,
+    IpadPro13,
+    IpadAir11,
+    Fhd16x9,
+    Qhd16x9,
+    Wuxga16x10,
+    Hd720p,
+    Ultrawide,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WirelessDisplayScale {
+    Compact,
+    #[default]
+    Standard,
+    Crisp,
+    Retina,
+}
+
+/// The Mac app's Wireless Display settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WirelessDisplaySettings {
+    #[serde(deserialize_with = "lenient")]
+    pub connection_mode: WirelessConnectionMode,
+    pub server_port: u16,
+    /// Answer captive portal checks so a client stays on the hotspot.
+    pub captive_portal_bypass: bool,
+    #[serde(deserialize_with = "lenient")]
+    pub source: WirelessDisplaySource,
+    #[serde(deserialize_with = "lenient")]
+    pub preset: WirelessDisplayPreset,
+    #[serde(deserialize_with = "lenient")]
+    pub scale: WirelessDisplayScale,
+    pub fps: u32,
+    pub jpeg_quality: f64,
+    pub allow_touch: bool,
+}
+
+impl Default for WirelessDisplaySettings {
+    fn default() -> Self {
+        Self {
+            connection_mode: WirelessConnectionMode::SameNetwork,
+            server_port: 8080,
+            captive_portal_bypass: true,
+            source: WirelessDisplaySource::VirtualExtended,
+            preset: WirelessDisplayPreset::TeslaModel3Y,
+            scale: WirelessDisplayScale::Standard,
+            fps: 30,
+            jpeg_quality: 0.72,
+            allow_touch: true,
+        }
+    }
+}
+
+/// A field missing from a saved file takes its default, so older files and other platforms' files load.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct AppPreferences {
     #[serde(default = "default_true")]
     pub show_accessories_card: bool,
@@ -425,6 +587,43 @@ pub struct AppPreferences {
     pub caffeine_with_external_display: bool,
     #[serde(default)]
     pub caffeine_on_power_adapter: bool,
+    /// Keep awake while Wireless Display streams. Mac only.
+    #[serde(default = "default_true")]
+    pub caffeine_while_streaming: bool,
+    // Mac-only settings. The Mac app reads and writes them here; other platforms ignore them.
+    #[serde(default)]
+    pub turn_off_keyboard_with_screen: bool,
+    #[serde(default)]
+    pub quit_app_on_last_window_closed: bool,
+    #[serde(default = "default_true")]
+    pub switch_audio_to_monitor: bool,
+    #[serde(default = "default_true")]
+    pub show_menu_bar_icon: bool,
+    #[serde(default)]
+    pub show_dock_icon: bool,
+    #[serde(default = "default_true")]
+    pub show_wireless_display_card: bool,
+    #[serde(default = "default_true")]
+    pub show_resolution_menu: bool,
+    #[serde(default, deserialize_with = "lenient")]
+    pub menu_bar_stat: MenuBarStat,
+    #[serde(default, deserialize_with = "lenient")]
+    pub brightness_automation: BrightnessAutomation,
+    /// Minutes after midnight.
+    #[serde(default = "default_schedule_night_start")]
+    pub schedule_night_start: u16,
+    /// Minutes after midnight.
+    #[serde(default = "default_schedule_day_start")]
+    pub schedule_day_start: u16,
+    #[serde(default = "default_schedule_day_brightness")]
+    pub schedule_day_brightness: f32,
+    #[serde(default = "default_schedule_night_brightness")]
+    pub schedule_night_brightness: f32,
+    /// The Mac app's global shortcuts. `hotkeys` holds the Windows and Linux app's, as accelerators.
+    #[serde(default = "default_mac_hotkeys")]
+    pub mac_hotkeys: Vec<MacHotkey>,
+    #[serde(default)]
+    pub wireless_display: WirelessDisplaySettings,
     pub daemon_port: u16,
     pub hotkeys: Vec<HotkeyBinding>,
     pub monitor_settings: HashMap<String, MonitorSettings>,
@@ -445,6 +644,22 @@ impl Default for AppPreferences {
             low_battery_threshold: 15,
             caffeine_with_external_display: false,
             caffeine_on_power_adapter: false,
+            caffeine_while_streaming: true,
+            turn_off_keyboard_with_screen: false,
+            quit_app_on_last_window_closed: false,
+            switch_audio_to_monitor: true,
+            show_menu_bar_icon: true,
+            show_dock_icon: false,
+            show_wireless_display_card: true,
+            show_resolution_menu: true,
+            menu_bar_stat: MenuBarStat::None,
+            brightness_automation: BrightnessAutomation::Off,
+            schedule_night_start: default_schedule_night_start(),
+            schedule_day_start: default_schedule_day_start(),
+            schedule_day_brightness: default_schedule_day_brightness(),
+            schedule_night_brightness: default_schedule_night_brightness(),
+            mac_hotkeys: default_mac_hotkeys(),
+            wireless_display: WirelessDisplaySettings::default(),
             daemon_port: 47620,
             hotkeys: vec![
                 HotkeyBinding {
@@ -506,7 +721,8 @@ pub struct PlatformCapabilities {
     /// Brightness keys or shortcuts act on the display under the pointer. Linux can't read the
     /// pointer position under Wayland.
     pub supports_media_keys_follow_pointer: bool,
-    /// Keep awake automatically while an external display or the power adapter is connected.
+    /// Keep awake automatically while an external display or the power adapter is connected, or
+    /// Wireless Display streams.
     pub supports_caffeine_rules: bool,
     /// Notify when an accessory's battery runs low.
     pub supports_battery_alerts: bool,
@@ -534,5 +750,63 @@ pub fn default_rgb_lighting() -> RgbLighting {
         effect: RgbEffect::Fixed,
         color: RgbColor::WHITE,
         speed: 5,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_preferences_file_loads_with_defaults_for_new_fields() {
+        let saved = r#"{"showThermals": false, "caffeineOnPowerAdapter": true}"#;
+        let prefs: AppPreferences = serde_json::from_str(saved).unwrap();
+        assert!(!prefs.show_thermals);
+        assert!(prefs.caffeine_on_power_adapter);
+        assert!(prefs.caffeine_while_streaming);
+        assert!(prefs.show_menu_bar_icon);
+        assert_eq!(prefs.menu_bar_stat, MenuBarStat::None);
+        assert_eq!(prefs.brightness_automation, BrightnessAutomation::Off);
+        assert_eq!(prefs.schedule_night_start, 21 * 60);
+        assert_eq!(prefs.daemon_port, 47620);
+        assert!(!prefs.hotkeys.is_empty());
+        assert_eq!(prefs.mac_hotkeys, default_mac_hotkeys());
+        assert_eq!(prefs.wireless_display, WirelessDisplaySettings::default());
+    }
+
+    #[test]
+    fn an_unknown_setting_value_falls_back_without_losing_the_rest() {
+        let saved = r#"{
+            "showThermals": false,
+            "menuBarStat": "batteryPercent",
+            "wirelessDisplay": {"preset": "visionPro", "fps": 60, "serverPort": 9090}
+        }"#;
+        let prefs: AppPreferences = serde_json::from_str(saved).unwrap();
+        assert!(!prefs.show_thermals);
+        assert_eq!(prefs.menu_bar_stat, MenuBarStat::None);
+        assert_eq!(prefs.wireless_display.preset, WirelessDisplayPreset::TeslaModel3Y);
+        assert_eq!(prefs.wireless_display.fps, 60);
+        assert_eq!(prefs.wireless_display.server_port, 9090);
+        assert!(prefs.wireless_display.captive_portal_bypass);
+    }
+
+    #[test]
+    fn cleared_mac_hotkeys_stay_cleared() {
+        let prefs: AppPreferences = serde_json::from_str(r#"{"macHotkeys": []}"#).unwrap();
+        assert!(prefs.mac_hotkeys.is_empty());
+    }
+
+    #[test]
+    fn mac_settings_use_the_swift_raw_values() {
+        let prefs = AppPreferences {
+            menu_bar_stat: MenuBarStat::WattsAndTemperature,
+            brightness_automation: BrightnessAutomation::MatchMacBook,
+            ..AppPreferences::default()
+        };
+        let json = serde_json::to_value(&prefs).unwrap();
+        assert_eq!(json["menuBarStat"], "wattsAndTemperature");
+        assert_eq!(json["brightnessAutomation"], "matchMacBook");
+        let back: AppPreferences = serde_json::from_value(json).unwrap();
+        assert_eq!(back, prefs);
     }
 }

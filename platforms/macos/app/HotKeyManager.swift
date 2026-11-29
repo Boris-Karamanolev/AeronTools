@@ -5,7 +5,7 @@ import Observation
 // MARK: - KeyboardShortcut
 
 /// A global shortcut stored as a virtual key code plus Carbon modifier flags.
-struct KeyboardShortcut: Codable, Equatable, Sendable {
+nonisolated struct KeyboardShortcut: Codable, Equatable, Sendable {
     let keyCode: UInt32
     let carbonModifiers: UInt32
     /// Key label captured when the shortcut was recorded, so it matches the user's keyboard layout.
@@ -80,7 +80,7 @@ struct KeyboardShortcut: Codable, Equatable, Sendable {
 
 // MARK: - HotKeyAction
 
-enum HotKeyAction: String, CaseIterable, Codable, Identifiable {
+nonisolated enum HotKeyAction: String, CaseIterable, Codable, Identifiable {
     case restoreBuiltinScreen
     case toggleBuiltinScreen
     case toggleCaffeine
@@ -122,10 +122,14 @@ enum HotKeyAction: String, CaseIterable, Codable, Identifiable {
 final class HotKeyManager {
     static let shared = HotKeyManager()
 
-    private static let defaultsKey = "hotKeys"
     private static let signature = OSType(0x6944_5350) // 'iDSP'
 
-    private(set) var shortcuts: [HotKeyAction: KeyboardShortcut] = [:]
+    @ObservationIgnored private let prefs = AppPreferencesStore.shared
+
+    /// Stored in the shared engine preferences (`macHotkeys`, see AppPreferencesStore).
+    var shortcuts: [HotKeyAction: KeyboardShortcut] {
+        Self.shortcuts(from: prefs.values.macHotkeys)
+    }
     /// Actions whose shortcut couldn't be registered, usually because another app already owns it.
     private(set) var conflicts: Set<HotKeyAction> = []
 
@@ -133,16 +137,26 @@ final class HotKeyManager {
     @ObservationIgnored private var handlerInstalled = false
     @ObservationIgnored private var isSuspended = false
 
-    private init() {
-        if let data = UserDefaults.standard.data(forKey: Self.defaultsKey),
-           let decoded = try? JSONDecoder().decode([String: KeyboardShortcut].self, from: data) {
-            for (rawAction, shortcut) in decoded {
-                if let action = HotKeyAction(rawValue: rawAction) {
-                    shortcuts[action] = shortcut
-                }
+    private init() {}
+
+    /// Shortcuts for the actions this build knows; others (from a newer build) are ignored.
+    nonisolated static func shortcuts(from hotkeys: [CoreMacHotkey]) -> [HotKeyAction: KeyboardShortcut] {
+        var result: [HotKeyAction: KeyboardShortcut] = [:]
+        for hotkey in hotkeys {
+            guard let action = HotKeyAction(rawValue: hotkey.action) else { continue }
+            result[action] = KeyboardShortcut(keyCode: hotkey.keyCode, carbonModifiers: hotkey.carbonModifiers,
+                                              keyLabel: hotkey.keyLabel)
+        }
+        return result
+    }
+
+    /// In action order, so the saved file doesn't reorder itself.
+    nonisolated static func hotkeys(from shortcuts: [HotKeyAction: KeyboardShortcut]) -> [CoreMacHotkey] {
+        HotKeyAction.allCases.compactMap { action in
+            shortcuts[action].map {
+                CoreMacHotkey(action: action.rawValue, keyCode: $0.keyCode, carbonModifiers: $0.carbonModifiers,
+                              keyLabel: $0.keyLabel)
             }
-        } else {
-            shortcuts[.restoreBuiltinScreen] = .defaultRestoreScreen
         }
     }
 
@@ -157,15 +171,16 @@ final class HotKeyManager {
 
     /// Pass nil to clear the shortcut.
     func setShortcut(_ shortcut: KeyboardShortcut?, for action: HotKeyAction) {
+        var updated = shortcuts
         if let shortcut {
             // A key combination can only trigger one action.
-            for (other, existing) in shortcuts where other != action && existing.keyCode == shortcut.keyCode
+            for (other, existing) in updated where other != action && existing.keyCode == shortcut.keyCode
                 && existing.carbonModifiers == shortcut.carbonModifiers {
-                shortcuts[other] = nil
+                updated[other] = nil
             }
         }
-        shortcuts[action] = shortcut
-        save()
+        updated[action] = shortcut
+        prefs.update { $0.macHotkeys = Self.hotkeys(from: updated) }
         registerAll()
     }
 
@@ -178,13 +193,6 @@ final class HotKeyManager {
     func resume() {
         isSuspended = false
         registerAll()
-    }
-
-    private func save() {
-        let encodable = Dictionary(uniqueKeysWithValues: shortcuts.map { ($0.key.rawValue, $0.value) })
-        if let data = try? JSONEncoder().encode(encodable) {
-            UserDefaults.standard.set(data, forKey: Self.defaultsKey)
-        }
     }
 
     private func registerAll() {
