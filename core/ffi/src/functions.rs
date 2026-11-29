@@ -4,8 +4,7 @@
 use aeron_protocols::models::AppPreferences;
 
 use crate::{
-    CoreAppPreferences, CoreAutomationMemory, CoreAutomationStep, CoreBuiltinAction,
-    CoreInitialLevel, CoreScreenObservation,
+    CoreAutomationMemory, CoreAutomationStep, CoreBuiltinAction, CoreInitialLevel, CoreScreenObservation,
 };
 
 // MARK: - Free helpers (no hardware side-effects; ideal for version checks & tests)
@@ -16,22 +15,22 @@ pub fn aeron_engine_version() -> String {
 }
 
 #[uniffi::export]
-pub fn aeron_default_preferences() -> CoreAppPreferences {
-    AppPreferences::default().into()
+pub fn aeron_default_preferences() -> AppPreferences {
+    AppPreferences::default()
 }
 
 /// The saved preferences, read from disk without starting an engine. The app reads them at
 /// launch, before the engine (which opens HID devices) is up.
 #[uniffi::export]
-pub fn aeron_load_preferences() -> CoreAppPreferences {
-    aeron_platform::load_preferences().into()
+pub fn aeron_load_preferences() -> AppPreferences {
+    aeron_platform::load_preferences()
 }
 
 /// Writes the preferences file at once, without an engine. Once an engine runs, change
 /// preferences through `AeronEngine::set_preferences` so its copy stays current.
 #[uniffi::export]
-pub fn aeron_save_preferences(prefs: CoreAppPreferences) {
-    aeron_platform::save_preferences(&prefs.into());
+pub fn aeron_save_preferences(prefs: AppPreferences) {
+    aeron_platform::save_preferences(&prefs);
 }
 
 /// The MCCS name of a display input source (VCP 0x60 value), e.g. "HDMI 1".
@@ -80,15 +79,15 @@ pub fn display_initial_brightness(automation: Option<f32>, saved: Option<f32>, n
 
 /// The level brightness automation wants now given these settings, or nil when it's off.
 #[uniffi::export]
-pub fn display_automation_level(prefs: CoreAppPreferences, builtin_level: Option<f32>, minute_of_day: u16) -> Option<f32> {
-    aeron_platform::display_policy::automation_level(&prefs.into(), builtin_level, minute_of_day)
+pub fn display_automation_level(prefs: AppPreferences, builtin_level: Option<f32>, minute_of_day: u16) -> Option<f32> {
+    aeron_platform::display_policy::automation_level(&prefs, builtin_level, minute_of_day)
 }
 
 /// Brightness automation's next step. It acts only on a change: following the built-in screen on
 /// every 1% move, the schedule at day/night transitions.
 #[uniffi::export]
 pub fn display_automation_step(
-    prefs: CoreAppPreferences,
+    prefs: AppPreferences,
     memory: CoreAutomationMemory,
     builtin_level: Option<f32>,
     minute_of_day: u16,
@@ -98,7 +97,7 @@ pub fn display_automation_step(
         last_matched: memory.last_matched,
         last_was_night: memory.last_was_night,
     };
-    let level = aeron_platform::display_policy::automation_step(&prefs.into(), &mut kept, builtin_level, minute_of_day, has_externals);
+    let level = aeron_platform::display_policy::automation_step(&prefs, &mut kept, builtin_level, minute_of_day, has_externals);
     CoreAutomationStep {
         level,
         memory: CoreAutomationMemory { last_matched: kept.last_matched, last_was_night: kept.last_was_night },

@@ -31,3 +31,4 @@ platforms/macos/ffi/build/
 platforms/macos/ffi/AeronCoreFFI.xcframework/
 platforms/macos/ffi/AeronCoreKit/.build/
 platforms/macos/ffi/AeronCoreKit/Sources/AeronCoreKit/aeron_ffi.swift
+platforms/macos/ffi/AeronCoreKit/Sources/AeronCoreKit/aeron_protocols.swift

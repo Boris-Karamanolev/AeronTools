@@ -79,50 +79,100 @@ cargo run -p aeron-ffi --bin uniffi-bindgen -- \
   --language swift \
   --out-dir "${BINDGEN_OUT}"
 
-# Opt generated UniFFI declarations out of Swift 6.2 default MainActor isolation
-# so FFI calls run safely off the main thread without actor-isolation warnings.
-python3 - "${BINDGEN_OUT}/aeron_ffi.swift" <<'PY'
+# The protocol models derive their records in `aeron-protocols`, so bindgen writes one Swift file,
+# header and modulemap per crate. Two fixes to the Swift:
+#
+# 1. Opt generated UniFFI declarations out of Swift 6.2 default MainActor isolation
+#    so FFI calls run safely off the main thread without actor-isolation warnings.
+# 2. Give each model its `Core` name. UniFFI 0.28 can't rename an exported type, and the models'
+#    own names (`MenuBarStat`, `AccessoryButtonAction`, ...) belong to the app's Swift types.
+python3 - "${BINDGEN_OUT}/aeron_protocols.swift" "${BINDGEN_OUT}/aeron_ffi.swift" <<'PY'
 import re
 import sys
 
-path = sys.argv[1]
-with open(path, "r", encoding="utf-8") as f:
-    lines = f.readlines()
+protocols_path, ffi_path = sys.argv[1], sys.argv[2]
+
+# Swift names that aren't just `Core` + the Rust name.
+SWIFT_NAMES = {
+    "AccessoryButtonAction": "CoreButtonAction",
+    "MxThumbwheelAction": "CoreThumbwheelAction",
+    "MxWheelMode": "CoreWheelMode",
+}
 
 decl_re = re.compile(
     r"^(?:(?:public|open|private|fileprivate|internal)\s+)?(?:final\s+)?(?:struct|enum|class|protocol|extension|func|let)\b"
 )
 
-depth = 0
-out = []
-for line in lines:
-    if depth == 0:
-        if line.startswith("private var initializationResult:"):
-            line = line.replace(
-                "private var initializationResult:",
-                "nonisolated private let initializationResult:",
-                1,
-            )
-        elif not line.startswith("nonisolated ") and decl_re.match(line):
-            line = "nonisolated " + line
 
-    # Strip line comments and quoted strings for accurate brace depth tracking.
-    code = re.sub(r"//.*", "", line)
-    code = re.sub(r'"(?:\\.|[^"\\])*"', "", code)
-    depth += code.count("{") - code.count("}")
-    if depth < 0:
-        depth = 0
-    out.append(line)
+def nonisolated(lines):
+    depth = 0
+    out = []
+    for line in lines:
+        if depth == 0:
+            if line.startswith("private var initializationResult:"):
+                line = line.replace(
+                    "private var initializationResult:",
+                    "nonisolated private let initializationResult:",
+                    1,
+                )
+            elif not line.startswith("nonisolated ") and decl_re.match(line):
+                line = "nonisolated " + line
 
-with open(path, "w", encoding="utf-8") as f:
-    f.writelines(out)
+        # Strip line comments and quoted strings for accurate brace depth tracking.
+        code = re.sub(r"//.*", "", line)
+        code = re.sub(r'"(?:\\.|[^"\\])*"', "", code)
+        depth += code.count("{") - code.count("}")
+        if depth < 0:
+            depth = 0
+        out.append(line)
+    return out
+
+
+def read(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return f.readlines()
+
+
+sources = {path: read(path) for path in (protocols_path, ffi_path)}
+
+# Every record and enum the protocols crate exports, by its Rust name.
+models = re.findall(r"^public (?:struct|enum) (?!FfiConverter)(\w+)", "".join(sources[protocols_path]), re.M)
+if not models:
+    sys.exit("no model types found in " + protocols_path)
+renames = {name: SWIFT_NAMES.get(name, "Core" + name) for name in models}
+name_re = re.compile(r"\b(" + "|".join(map(re.escape, models)) + r")\b")
+
+
+def renamed(line):
+    # Doc comments keep the Rust names. A comment's last line can end in code (`*/field: Type`).
+    start = line.lstrip()
+    if start.startswith("*/"):
+        comment, code = line.split("*/", 1)
+        return comment + "*/" + renamed(code)
+    if start.startswith(("//", "/*", "*")):
+        return line
+    return name_re.sub(lambda m: renames[m.group(1)], line)
+
+
+for path, lines in sources.items():
+    lines = [renamed(line) for line in lines]
+    with open(path, "w", encoding="utf-8") as f:
+        f.writelines(nonisolated(lines))
 PY
 
-cp "${BINDGEN_OUT}/aeron_ffiFFI.h" "${INCLUDE_DIR}/aeron_ffiFFI.h"
-cp "${BINDGEN_OUT}/aeron_ffiFFI.modulemap" "${INCLUDE_DIR}/module.modulemap"
+cp "${BINDGEN_OUT}/aeron_ffiFFI.h" "${BINDGEN_OUT}/aeron_protocolsFFI.h" "${INCLUDE_DIR}/"
+# One C module for both headers (`core/protocols/uniffi.toml` points the models' Swift at it).
+cat > "${INCLUDE_DIR}/module.modulemap" <<'MODULEMAP'
+module aeron_ffiFFI {
+    header "aeron_ffiFFI.h"
+    header "aeron_protocolsFFI.h"
+    export *
+}
+MODULEMAP
 
-cp "${BINDGEN_OUT}/aeron_ffi.swift" "${SPM_SOURCES_DIR}/aeron_ffi.swift"
+cp "${BINDGEN_OUT}/aeron_ffi.swift" "${BINDGEN_OUT}/aeron_protocols.swift" "${SPM_SOURCES_DIR}/"
 cp "${BINDGEN_OUT}/aeron_ffi.swift" "${XCODE_GENERATED_DIR}/AeronCoreFFI.swift"
+cp "${BINDGEN_OUT}/aeron_protocols.swift" "${XCODE_GENERATED_DIR}/AeronCoreModels.swift"
 
 echo "==> Packaging AeronCoreFFI.xcframework..."
 xcodebuild -create-xcframework \
@@ -135,4 +185,4 @@ popd >/dev/null
 echo "==> Done!"
 echo "    Static lib:   ${BUILD_DIR}/libaeron_ffi.a"
 echo "    XCFramework:  ${XCFRAMEWORK_OUT}"
-echo "    Swift source: ${XCODE_GENERATED_DIR}/AeronCoreFFI.swift"
+echo "    Swift source: ${XCODE_GENERATED_DIR}/AeronCoreFFI.swift, AeronCoreModels.swift"
