@@ -117,7 +117,10 @@ struct PreferencesMigrationTests {
     @Test("With no saved shortcuts, ⇧⌘D still turns the MacBook screen on")
     func defaultRestoreShortcut() {
         let shortcuts = HotKeyManager.shortcuts(from: SharedCoreEngine.defaultPreferences.macHotkeys)
-        #expect(shortcuts == [.restoreBuiltinScreen: .defaultRestoreScreen])
+        let shiftCommandD = KeyboardShortcut(
+            keyCode: UInt32(kVK_ANSI_D), carbonModifiers: UInt32(cmdKey | shiftKey), keyLabel: "D"
+        )
+        #expect(shortcuts == [.restoreBuiltinScreen: shiftCommandD])
     }
 
     @Test("Wireless Display settings carry over")

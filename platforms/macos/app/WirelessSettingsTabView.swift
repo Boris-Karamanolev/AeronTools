@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import ServiceManagement
 
 // Settings ▸ Wireless Display, and its Tesla hotspot setup guide.
 

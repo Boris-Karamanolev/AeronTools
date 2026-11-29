@@ -72,10 +72,6 @@ nonisolated struct KeyboardShortcut: Codable, Equatable, Sendable {
             return label.isEmpty ? "Key \(keyCode)" : label
         }
     }
-
-    static let defaultRestoreScreen = KeyboardShortcut(
-        keyCode: UInt32(kVK_ANSI_D), carbonModifiers: UInt32(cmdKey | shiftKey), keyLabel: "D"
-    )
 }
 
 // MARK: - HotKeyAction

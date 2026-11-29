@@ -48,7 +48,10 @@ struct KeyboardShortcutTests {
         let all = UInt32(cmdKey | shiftKey | optionKey | controlKey)
         let shortcut = KeyboardShortcut(keyCode: UInt32(kVK_ANSI_D), carbonModifiers: all, keyLabel: "D")
         #expect(shortcut.displayString == "⌃⌥⇧⌘D")
-        #expect(KeyboardShortcut.defaultRestoreScreen.displayString == "⇧⌘D")
+        let shiftCommandD = KeyboardShortcut(
+            keyCode: UInt32(kVK_ANSI_D), carbonModifiers: UInt32(cmdKey | shiftKey), keyLabel: "D"
+        )
+        #expect(shiftCommandD.displayString == "⇧⌘D")
     }
 
     @Test("Shift alone is not a valid global shortcut modifier")
