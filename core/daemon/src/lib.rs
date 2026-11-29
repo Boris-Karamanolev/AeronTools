@@ -195,168 +195,174 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
         .expect("aeron-daemon blocking task panicked")
 }
 
+/// Makes a change and answers with the state after it.
+async fn change<T>(core: AeronCore, work: impl FnOnce(&AeronCore) -> T + Send + 'static) -> Json<AppSnapshot> {
+    Json(blocking(move || {
+        work(&core);
+        core.snapshot()
+    })
+    .await)
+}
+
+/// Like `change`, for a change the OS can refuse.
+async fn try_change<T>(
+    core: AeronCore,
+    work: impl FnOnce(&AeronCore) -> Result<T, String> + Send + 'static,
+) -> Result<Json<AppSnapshot>, (StatusCode, String)> {
+    blocking(move || work(&core).map(|_| core.snapshot()))
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
 async fn get_state(State(core): State<AeronCore>) -> Json<AppSnapshot> {
     Json(core.snapshot())
 }
 
 async fn refresh_all(State(core): State<AeronCore>) -> Json<AppSnapshot> {
-    // Waits for the hardware watcher's scan; don't hold a runtime worker meanwhile.
-    let blocking = core.clone();
-    match tokio::task::spawn_blocking(move || blocking.refresh_all()).await {
-        Ok(snapshot) => Json(snapshot),
-        Err(_) => Json(core.snapshot()),
-    }
+    // Waits for the hardware watcher's scan.
+    change(core, |core| core.refresh_all()).await
 }
 
 async fn set_brightness(
     State(core): State<AeronCore>,
     Path(id): Path<String>,
     Json(body): Json<LevelPayload>,
-) -> Result<Json<AppSnapshot>, (StatusCode, String)> {
-    blocking(move || core.set_display_brightness(&id, body.level))
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+) -> Json<AppSnapshot> {
+    change(core, move |core| core.set_display_brightness(&id, body.level)).await
 }
 
 async fn set_volume(
     State(core): State<AeronCore>,
     Path(id): Path<String>,
     Json(body): Json<LevelPayload>,
-) -> Result<Json<AppSnapshot>, (StatusCode, String)> {
-    blocking(move || core.set_display_volume(&id, body.level))
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+) -> Json<AppSnapshot> {
+    change(core, move |core| core.set_display_volume(&id, body.level)).await
 }
 
 async fn set_mute(
     State(core): State<AeronCore>,
     Path(id): Path<String>,
     Json(body): Json<MutePayload>,
-) -> Result<Json<AppSnapshot>, (StatusCode, String)> {
-    blocking(move || core.set_display_muted(&id, body.muted))
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+) -> Json<AppSnapshot> {
+    change(core, move |core| core.set_display_muted(&id, body.muted)).await
 }
 
 async fn set_input(
     State(core): State<AeronCore>,
     Path(id): Path<String>,
     Json(body): Json<InputPayload>,
-) -> Result<Json<AppSnapshot>, (StatusCode, String)> {
-    blocking(move || core.set_display_input(&id, body.code))
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+) -> Json<AppSnapshot> {
+    change(core, move |core| core.set_display_input(&id, body.code)).await
 }
 
 async fn set_caffeine(
     State(core): State<AeronCore>,
     Json(body): Json<CaffeinePayload>,
 ) -> Result<Json<AppSnapshot>, (StatusCode, String)> {
-    core.set_caffeine(body.active, body.duration_seconds)
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+    try_change(core, move |core| core.set_keep_awake(body.active, body.duration_seconds)).await
 }
 
 async fn set_game_mode(
     State(core): State<AeronCore>,
     Json(body): Json<GameModePayload>,
 ) -> Result<Json<AppSnapshot>, (StatusCode, String)> {
-    core.set_game_mode_policy(body.policy)
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+    try_change(core, move |core| core.set_game_mode(body.policy)).await
 }
 
 async fn update_preferences(
     State(core): State<AeronCore>,
     Json(prefs): Json<AppPreferences>,
 ) -> Json<AppSnapshot> {
-    Json(blocking(move || core.update_preferences(prefs)).await)
+    change(core, move |core| core.update_preferences(prefs)).await
 }
 
 async fn set_mx_master_dpi(
     State(core): State<AeronCore>,
     Json(body): Json<DpiPayload>,
 ) -> Json<AppSnapshot> {
-    Json(blocking(move || core.set_mx_master_dpi(body.dpi)).await)
+    change(core, move |core| core.set_mx_master_dpi(body.dpi)).await
 }
 
 async fn set_mx_master_smart_shift(
     State(core): State<AeronCore>,
     Json(body): Json<SmartShiftPayload>,
 ) -> Json<AppSnapshot> {
-    Json(blocking(move || core.set_mx_master_smart_shift(body.wheel_mode, body.smart_shift_enabled, body.threshold)).await)
+    change(core, move |core| core.set_mx_master_smart_shift(body.wheel_mode, body.smart_shift_enabled, body.threshold)).await
 }
 
 async fn set_logitech_g_dpi(
     State(core): State<AeronCore>,
     Json(body): Json<DpiPayload>,
 ) -> Json<AppSnapshot> {
-    Json(blocking(move || core.set_logitech_g_dpi(body.dpi)).await)
+    change(core, move |core| core.set_logitech_g_dpi(body.dpi)).await
 }
 
 async fn set_logitech_g_report_rate(
     State(core): State<AeronCore>,
     Json(body): Json<ReportRatePayload>,
 ) -> Json<AppSnapshot> {
-    Json(blocking(move || core.set_logitech_g_report_rate(body.hz)).await)
+    change(core, move |core| core.set_logitech_g_report_rate(body.hz)).await
 }
 
 async fn set_logitech_g_triggers(
     State(core): State<AeronCore>,
     Json(body): Json<TriggerSettings>,
 ) -> Json<AppSnapshot> {
-    Json(blocking(move || core.set_logitech_g_triggers(body)).await)
+    change(core, move |core| core.set_logitech_g_triggers(body)).await
 }
 
 async fn set_mx_keyboard_backlight(
     State(core): State<AeronCore>,
     Json(body): Json<MxKeyboardPayload>,
 ) -> Json<AppSnapshot> {
-    Json(blocking(move || core.set_mx_keyboard_backlight(
-        body.enabled,
-        body.auto_brightness,
-        body.battery_saving,
-        body.level,
-        body.duration_seconds,
-        body.effect,
-    )).await)
+    change(core, move |core| {
+        core.set_mx_keyboard_backlight(
+            body.enabled,
+            body.auto_brightness,
+            body.battery_saving,
+            body.level,
+            body.duration_seconds,
+            body.effect,
+        );
+    })
+    .await
 }
 
 async fn set_mx_keyboard_fn_inversion(
     State(core): State<AeronCore>,
     Json(body): Json<FnInversionPayload>,
 ) -> Json<AppSnapshot> {
-    Json(blocking(move || core.set_mx_keyboard_fn_inversion(body.standard_fn)).await)
+    change(core, move |core| core.set_mx_keyboard_fn_inversion(body.standard_fn)).await
 }
 
 async fn set_g_keyboard_lighting(
     State(core): State<AeronCore>,
     Json(body): Json<GKeyboardPayload>,
 ) -> Json<AppSnapshot> {
-    Json(blocking(move || core.set_g_keyboard_lighting(body.brightness, body.lighting)).await)
+    change(core, move |core| core.set_g_keyboard_lighting(body.brightness, body.lighting)).await
 }
 
 async fn set_keychron(
     State(core): State<AeronCore>,
     Json(body): Json<KeychronPayload>,
 ) -> Json<AppSnapshot> {
-    Json(blocking(move || core.set_keychron_settings(
-        body.active_stage,
-        body.dpi,
-        body.report_rate_hz,
-        body.lift_off_mm,
-        body.motion_sync,
-        body.angle_snapping,
-    )).await)
+    change(core, move |core| {
+        core.set_keychron_settings(
+            body.active_stage,
+            body.dpi,
+            body.report_rate_hz,
+            body.lift_off_mm,
+            body.motion_sync,
+            body.angle_snapping,
+        );
+    })
+    .await
 }
 
 async fn set_razer_dock(
     State(core): State<AeronCore>,
     Json(body): Json<RazerDockPayload>,
 ) -> Json<AppSnapshot> {
-    Json(blocking(move || core.set_razer_dock_lighting(body.brightness, body.lighting)).await)
+    change(core, move |core| core.set_razer_dock_lighting(body.brightness, body.lighting)).await
 }

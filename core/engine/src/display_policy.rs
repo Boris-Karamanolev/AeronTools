@@ -2,7 +2,7 @@
 //! levels a newly connected monitor gets, and what brightness automation wants.
 //!
 //! These are pure functions of what the platform observed. The platform makes the OS calls: the
-//! Mac app through CoreGraphics and DisplayServices, the engine's backends through their own APIs.
+//! Mac app watches the screens through CoreGraphics and switches the built-in one through the engine.
 
 use aeron_protocols::models::{AppPreferences, BrightnessAutomation};
 

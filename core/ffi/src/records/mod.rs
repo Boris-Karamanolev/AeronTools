@@ -5,12 +5,12 @@ mod accessories;
 mod display_policy;
 mod displays;
 mod preferences;
-mod snapshot;
+mod state;
 mod telemetry;
 
 pub use accessories::*;
 pub use display_policy::*;
 pub use displays::*;
 pub use preferences::*;
-pub use snapshot::*;
+pub use state::*;
 pub use telemetry::*;

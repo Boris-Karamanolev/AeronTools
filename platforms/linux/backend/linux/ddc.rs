@@ -1,112 +1,28 @@
-//! DDC/CI to external monitors over `/dev/i2c-*` with a `ddcutil` fallback, and the coalescing
-//! background write queue.
+//! DDC/CI to external monitors over `/dev/i2c-*` with a `ddcutil` fallback, and the write queue.
 
-use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use aeron_protocols::ddc;
 use tracing::{debug, warn};
 
+use crate::ddc_queue::{DdcWriteQueue, Spacing};
+
 const I2C_SLAVE: libc::c_ulong = 0x0703;
 
-struct LinuxDdcQueueState {
-    pending: HashMap<(String, u8), u16>,
-    last_sent: HashMap<(String, u8), u16>,
-    shutdown: bool,
-}
+/// Writes wait this long after one another (MCCS inter-command spacing), or monitors drop them.
+const WRITE_SPACING: Duration = Duration::from_millis(30);
 
-/// Non-blocking coalescing background DDC/I2C write queue for Linux & SteamOS.
-/// Rapid slider drags collapse into only the newest value per `(bus, vcp)` so UI sliders
-/// glide smoothly without queuing a lag backlog of `ddcutil` or I2C sleeps.
-pub(super) struct LinuxDdcWriteQueue {
-    state: Arc<(Mutex<LinuxDdcQueueState>, Condvar)>,
-}
-
-impl LinuxDdcWriteQueue {
-    pub(super) fn new() -> Self {
-        let state = Arc::new((
-            Mutex::new(LinuxDdcQueueState {
-                pending: HashMap::new(),
-                last_sent: HashMap::new(),
-                shutdown: false,
-            }),
-            Condvar::new(),
-        ));
-        let worker_state = Arc::clone(&state);
-        let _ = thread::Builder::new()
-            .name("aeron-ddc-writer".into())
-            .spawn(move || {
-                let (lock, cvar) = &*worker_state;
-                loop {
-                    let next_job = {
-                        let mut guard = match lock.lock() {
-                            Ok(g) => g,
-                            Err(_) => break,
-                        };
-                        while guard.pending.is_empty() && !guard.shutdown {
-                            guard = match cvar.wait(guard) {
-                                Ok(g) => g,
-                                Err(_) => return,
-                            };
-                        }
-                        if guard.shutdown {
-                            break;
-                        }
-                        let key = guard.pending.keys().next().unwrap().clone();
-                        let val = guard.pending.remove(&key).unwrap();
-                        guard.last_sent.insert(key.clone(), val);
-                        (key, val)
-                    };
-
-                    let ((bus, vcp), val) = next_job;
-                    if let Err(err) = linux_set_vcp(&bus, vcp, val) {
-                        debug!("Linux DDC write failed (bus={bus}, vcp=0x{vcp:02X}): {err}");
-                    }
-                    // MCCS inter-command spacing so monitors don't drop rapid I2C writes.
-                    thread::sleep(Duration::from_millis(30));
-                }
-            });
-        Self { state }
-    }
-
-    pub(super) fn enqueue(&self, bus: String, vcp: u8, value: u16) {
-        let (lock, cvar) = &*self.state;
-        if let Ok(mut guard) = lock.lock() {
-            let key = (bus, vcp);
-            if guard.pending.get(&key) == Some(&value) {
-                return;
-            }
-            if !guard.pending.contains_key(&key) && guard.last_sent.get(&key) == Some(&value) {
-                return;
-            }
-            guard.pending.insert(key, value);
-            cvar.notify_one();
+pub(super) fn write_queue() -> DdcWriteQueue<String, ()> {
+    DdcWriteQueue::new(Spacing::AfterEveryWrite(WRITE_SPACING), |bus: &String, _: &(), vcp, value| {
+        if let Err(err) = linux_set_vcp(bus, vcp, value) {
+            debug!("Linux DDC write failed (bus={bus}, vcp=0x{vcp:02X}): {err}");
         }
-    }
-
-    pub(super) fn clear_cache(&self) {
-        let (lock, _) = &*self.state;
-        if let Ok(mut guard) = lock.lock() {
-            guard.last_sent.clear();
-        }
-    }
-}
-
-impl Drop for LinuxDdcWriteQueue {
-    fn drop(&mut self) {
-        let (lock, cvar) = &*self.state;
-        if let Ok(mut guard) = lock.lock() {
-            guard.shutdown = true;
-            guard.pending.clear();
-            cvar.notify_all();
-        }
-    }
+    })
 }
 
 // MARK: - Native `/dev/i2c-*` DDC/CI + `ddcutil` fallback

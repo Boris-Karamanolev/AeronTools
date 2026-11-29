@@ -22,10 +22,10 @@ use std::fs;
 use std::path::Path;
 use std::process::Child;
 
-use aeron_protocols::models::{ExternalDisplayInfo, GameModePolicy};
+use aeron_protocols::models::GameModePolicy;
 
-use crate::PlatformBackend;
-use ddc::LinuxDdcWriteQueue;
+use crate::ddc_queue::DdcWriteQueue;
+use crate::{DisplayList, PlatformBackend};
 
 pub(crate) use docks::scan_sysfs_usb_docks;
 
@@ -33,9 +33,10 @@ pub struct LinuxBackend {
     is_steamos: bool,
     inhibit_child: Option<Child>,
     game_mode_policy: GameModePolicy,
-    cached_displays: Vec<ExternalDisplayInfo>,
+    displays: DisplayList,
     ddc_bus_map: Vec<(String, String)>, // (display_id, i2c bus number)
-    ddc_queue: LinuxDdcWriteQueue,
+    /// Writes by I2C bus number.
+    ddc_queue: DdcWriteQueue<String, ()>,
 }
 
 impl Default for LinuxBackend {
@@ -51,9 +52,9 @@ impl LinuxBackend {
             is_steamos,
             inhibit_child: None,
             game_mode_policy: GameModePolicy::Automatic,
-            cached_displays: Vec::new(),
+            displays: DisplayList::default(),
             ddc_bus_map: Vec::new(),
-            ddc_queue: LinuxDdcWriteQueue::new(),
+            ddc_queue: ddc::write_queue(),
         };
         backend.refresh_displays();
         backend

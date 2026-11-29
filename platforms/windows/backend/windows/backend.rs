@@ -1,101 +1,42 @@
 //! The `PlatformBackend` impl for Windows. Display writes and keep-awake are handled here; the
-//! display list, thermals, power, Game Mode and docks come from their own files.
+//! display list, thermals, power and Game Mode come from their own files.
 
-use aeron_protocols::ddc;
-use aeron_protocols::dock_topology::DockLayout;
-use aeron_protocols::models::{
-    ExternalDisplayInfo, GameModePolicy, GameModeState, ThermalSnapshot, WattageSnapshot,
-};
+use aeron_protocols::models::{GameModePolicy, GameModeState, ThermalSnapshot, WattageSnapshot};
 use windows_sys::Win32::System::Power::{
     SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
 };
 
-use super::docks::scan_windows_usb_docks;
 use super::game_mode::write_game_mode_enabled;
 use super::power::read_system_power_status;
 use super::WindowsBackend;
-use crate::PlatformBackend;
+use crate::{DisplayList, PlatformBackend};
 
 impl PlatformBackend for WindowsBackend {
     fn platform_name(&self) -> &'static str {
         "windows"
     }
 
-    fn is_steamos(&self) -> bool {
-        false
+    fn refresh_displays(&mut self) {
+        self.read_displays();
     }
 
-    fn refresh_displays(&mut self) -> Vec<ExternalDisplayInfo> {
-        self.read_displays()
+    fn displays(&self) -> &DisplayList {
+        &self.displays
+    }
+
+    fn displays_mut(&mut self) -> &mut DisplayList {
+        &mut self.displays
+    }
+
+    fn write_display_vcp(&mut self, display_id: &str, vcp: u8, value: u16) {
+        let index = display_id.strip_prefix("win-").and_then(|s| s.parse::<usize>().ok());
+        if let Some(index) = index {
+            self.ddc_queue.enqueue(index, (), vcp, value);
+        }
     }
 
     fn display_under_pointer(&self) -> Option<String> {
         self.pointer_display()
-    }
-
-    fn displays(&self) -> Vec<ExternalDisplayInfo> {
-        self.cached_displays.clone()
-    }
-
-    fn set_display_brightness(&mut self, display_id: &str, level: f32) -> Result<(), String> {
-        let clamped = level.clamp(0.0, 1.0);
-        if let Some(idx) = display_id
-            .strip_prefix("win-")
-            .and_then(|s| s.parse::<usize>().ok())
-        {
-            let max = self.vcp_max_brightness.get(&idx).copied().unwrap_or(100);
-            let val = (clamped * max as f32).round() as u32;
-            self.ddc_queue.enqueue(idx, ddc::vcp::BRIGHTNESS, val);
-        }
-        if let Some(d) = self.cached_displays.iter_mut().find(|d| d.id == display_id) {
-            d.brightness = clamped;
-        }
-        Ok(())
-    }
-
-    fn set_display_volume(&mut self, display_id: &str, level: f32) -> Result<(), String> {
-        let clamped = level.clamp(0.0, 1.0);
-        if let Some(idx) = display_id
-            .strip_prefix("win-")
-            .and_then(|s| s.parse::<usize>().ok())
-        {
-            let max = self.vcp_max_volume.get(&idx).copied().unwrap_or(100);
-            let val = (clamped * max as f32).round() as u32;
-            self.ddc_queue
-                .enqueue(idx, ddc::vcp::AUDIO_SPEAKER_VOLUME, val);
-        }
-        if let Some(d) = self.cached_displays.iter_mut().find(|d| d.id == display_id) {
-            d.volume = clamped;
-        }
-        Ok(())
-    }
-
-    fn set_display_muted(&mut self, display_id: &str, muted: bool) -> Result<(), String> {
-        if let Some(idx) = display_id
-            .strip_prefix("win-")
-            .and_then(|s| s.parse::<usize>().ok())
-        {
-            let val = if muted { 1 } else { 2 };
-            self.ddc_queue.enqueue(idx, ddc::vcp::AUDIO_MUTE, val);
-        }
-        if let Some(d) = self.cached_displays.iter_mut().find(|d| d.id == display_id) {
-            d.is_muted = muted;
-        }
-        Ok(())
-    }
-
-    fn set_display_input(&mut self, display_id: &str, input_code: u8) -> Result<(), String> {
-        if let Some(idx) = display_id
-            .strip_prefix("win-")
-            .and_then(|s| s.parse::<usize>().ok())
-        {
-            self.ddc_queue
-                .enqueue(idx, ddc::vcp::INPUT_SOURCE, input_code as u32);
-        }
-        if let Some(d) = self.cached_displays.iter_mut().find(|d| d.id == display_id) {
-            d.current_input = Some(input_code);
-        }
-        Ok(())
     }
 
     fn set_caffeine_active(&mut self, active: bool) -> Result<(), String> {
@@ -132,9 +73,5 @@ impl PlatformBackend for WindowsBackend {
         self.game_mode_policy = policy;
         write_game_mode_enabled(policy != GameModePolicy::ForcedOff)?;
         Ok(self.read_game_mode())
-    }
-
-    fn read_dock_layouts(&self) -> (DockLayout, DockLayout) {
-        scan_windows_usb_docks()
     }
 }

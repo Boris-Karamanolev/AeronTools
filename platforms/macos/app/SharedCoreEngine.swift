@@ -11,9 +11,14 @@ import Observation
 public final class SharedCoreEngine {
     public static let shared = SharedCoreEngine()
 
-    public private(set) var snapshot: CoreAppSnapshot?
-    public private(set) var lastError: String?
-    public private(set) var isInitialized: Bool = false
+    /// What the engine last published. The Mac UI takes only accessories from the engine this way;
+    /// displays, sensors and Game Mode have their own managers.
+    public struct Snapshot {
+        public var accessories: CoreAccessoriesSnapshot
+    }
+
+    /// Nil until the engine has started.
+    public private(set) var snapshot: Snapshot?
     /// Keep-awake as the engine last reported it.
     public private(set) var keepAwake = CoreCaffeineState(isActive: false, endsAtMs: nil, isAutomatic: false, isManual: false)
 
@@ -38,7 +43,7 @@ public final class SharedCoreEngine {
     public init() {}
 
     /// Lazily initializes the underlying Rust `AeronCore` instance off the main thread
-    /// and publishes the initial snapshot.
+    /// and publishes the accessories it starts with.
     ///
     /// Callers that arrive while the engine is being built wait for that same build. Building a
     /// second engine would drop the first one and two watchers would fight over the HID devices.
@@ -51,15 +56,13 @@ public final class SharedCoreEngine {
         // The engine loads the same file, but a setting changed since launch is only in this copy.
         let prefs = AppPreferencesStore.shared.values
         let task = Task { @MainActor in
-            let created = await Task.detached(priority: .userInitiated) { () -> (EngineBox, CoreAppSnapshot) in
+            let created = await Task.detached(priority: .userInitiated) { () -> (EngineBox, CoreAccessoriesSnapshot) in
                 let engine = AeronEngine()
                 _ = engine.setPreferences(prefs: prefs)
-                let initial = engine.snapshot()
-                return (EngineBox(engine), initial)
+                return (EngineBox(engine), engine.accessoriesSnapshot())
             }.value
             self.box = created.0
-            self.snapshot = created.1
-            self.isInitialized = true
+            self.snapshot = Snapshot(accessories: created.1)
             self.reportBatteryAlerts()
         }
         starting = task
@@ -88,17 +91,14 @@ public final class SharedCoreEngine {
         }
     }
 
-    /// Only accessories are read here: the Mac UI gets displays, sensors and Game Mode from its own
-    /// managers, and a full engine snapshot spawns helper processes and reads the SMC.
     private func pullSnapshot() async {
         guard let box, snapshot != nil else { return }
         let accessories = await Task.detached(priority: .utility) {
             box.engine.accessoriesSnapshot()
         }.value
-        // Re-read after the await: a mutation may have published a newer snapshot meanwhile.
-        guard var updated = snapshot, accessories != updated.accessories else { return }
-        updated.accessories = accessories
-        self.snapshot = updated
+        // Compared after the await: a mutation may have published a newer snapshot meanwhile.
+        guard accessories != snapshot?.accessories else { return }
+        self.snapshot = Snapshot(accessories: accessories)
         reportBatteryAlerts()
     }
 
@@ -110,12 +110,6 @@ public final class SharedCoreEngine {
             for alert in due {
                 AccessoryBatteryAlerts.shared.show(alert)
             }
-        }
-    }
-
-    public func refreshAll() async {
-        await runMutation { engine in
-            engine.refreshAll()
         }
     }
 
@@ -188,63 +182,51 @@ public final class SharedCoreEngine {
     public func refreshAccessoriesAndDocks() async {
         await startIfNeeded()
         guard let box else { return }
-        let updated = await Task.detached(priority: .utility) { () -> CoreAppSnapshot in
+        let updated = await Task.detached(priority: .utility) { () -> CoreAccessoriesSnapshot in
             box.engine.refreshAccessoriesAndDocks()
-            return box.engine.snapshot()
+            return box.engine.accessoriesSnapshot()
         }.value
-        self.snapshot = updated
+        self.snapshot = Snapshot(accessories: updated)
     }
 
     /// Wake re-probes HID on the watcher thread, including devices that reconnected while the Mac slept.
     public func systemDidWake() async {
         await startIfNeeded()
         guard let box else { return }
-        let updated = await Task.detached(priority: .utility) { () -> CoreAppSnapshot in
+        let updated = await Task.detached(priority: .utility) { () -> CoreAccessoriesSnapshot in
             box.engine.systemDidWake()
-            return box.engine.snapshot()
+            return box.engine.accessoriesSnapshot()
         }.value
-        self.snapshot = updated
+        self.snapshot = Snapshot(accessories: updated)
     }
+
+    // MARK: Display writes. The engine queues the DDC/CI write and returns nothing to publish.
 
     public func setDisplayBrightness(displayId: String, level: Float) async {
-        await runThrowingMutation(key: "setDisplayBrightness.\(displayId)") { engine in
-            try engine.setDisplayBrightness(displayId: displayId, level: level)
-        }
-    }
-
-    public func stepAllBrightness(delta: Float) async {
-        await runThrowingMutation(key: nil) { engine in
-            try engine.stepAllBrightness(delta: delta)
+        await runMutation(key: "setDisplayBrightness.\(displayId)") { engine in
+            engine.setDisplayBrightness(displayId: displayId, level: level)
+            return nil
         }
     }
 
     public func setDisplayVolume(displayId: String, level: Float) async {
-        await runThrowingMutation(key: "setDisplayVolume.\(displayId)") { engine in
-            try engine.setDisplayVolume(displayId: displayId, level: level)
+        await runMutation(key: "setDisplayVolume.\(displayId)") { engine in
+            engine.setDisplayVolume(displayId: displayId, level: level)
+            return nil
         }
     }
 
     public func setDisplayMuted(displayId: String, muted: Bool) async {
-        await runThrowingMutation(key: "setDisplayMuted.\(displayId)") { engine in
-            try engine.setDisplayMuted(displayId: displayId, muted: muted)
+        await runMutation(key: "setDisplayMuted.\(displayId)") { engine in
+            engine.setDisplayMuted(displayId: displayId, muted: muted)
+            return nil
         }
     }
 
     public func setDisplayInput(displayId: String, inputCode: UInt8) async {
-        await runThrowingMutation(key: "setDisplayInput.\(displayId)") { engine in
-            try engine.setDisplayInput(displayId: displayId, inputCode: inputCode)
-        }
-    }
-
-    public func setGameModePolicy(_ policy: CoreGameModePolicy) async {
-        await runThrowingMutation { engine in
-            try engine.setGameModePolicy(policy: policy)
-        }
-    }
-
-    public func toggleGameModeForced() async {
-        await runThrowingMutation(key: nil) { engine in
-            try engine.toggleGameModeForced()
+        await runMutation(key: "setDisplayInput.\(displayId)") { engine in
+            engine.setDisplayInput(displayId: displayId, inputCode: inputCode)
+            return nil
         }
     }
 
@@ -481,14 +463,15 @@ public final class SharedCoreEngine {
 
     // MARK: - Helpers
 
-    @ObservationIgnored private var pendingMutations: [String: @Sendable (AeronEngine) -> CoreAppSnapshot] = [:]
+    @ObservationIgnored private var pendingMutations: [String: @Sendable (AeronEngine) -> CoreAccessoriesSnapshot?] = [:]
     @ObservationIgnored private var runningMutations: Set<String> = []
 
-    /// Runs accessory writes one at a time per setter, newest value wins. Sliders and colour pickers fire many
+    /// Runs engine writes one at a time per key, newest value wins. Sliders and colour pickers fire many
     /// changes a second; detached tasks would reach the device in any order and could leave it on a stale value.
+    /// An accessory write returns the accessories after it, which are published.
     private func runMutation(
         key: String = #function,
-        _ work: @escaping @Sendable (AeronEngine) -> CoreAppSnapshot
+        _ work: @escaping @Sendable (AeronEngine) -> CoreAccessoriesSnapshot?
     ) async {
         await startIfNeeded()
         guard let box else { return }
@@ -497,58 +480,12 @@ public final class SharedCoreEngine {
         runningMutations.insert(key)
         defer { runningMutations.remove(key) }
         while let next = pendingMutations.removeValue(forKey: key) {
-            let updated = await Task.detached(priority: .userInitiated) {
+            let accessories = await Task.detached(priority: .userInitiated) {
                 next(box.engine)
             }.value
-            self.snapshot = updated
-            self.lastError = nil
-        }
-    }
-
-    @ObservationIgnored private var pendingThrowing: [String: @Sendable (AeronEngine) throws -> CoreAppSnapshot] = [:]
-    @ObservationIgnored private var runningThrowing: Set<String> = []
-
-    /// Like `runMutation`, for engine calls that can fail. Pass `key: nil` for calls that must all run
-    /// (relative steps); otherwise only the newest pending value per key is sent.
-    private func runThrowingMutation(
-        key: String? = #function,
-        _ work: @escaping @Sendable (AeronEngine) throws -> CoreAppSnapshot
-    ) async {
-        await startIfNeeded()
-        guard let box else { return }
-        guard let key else {
-            apply(await Self.run(work, on: box))
-            return
-        }
-        pendingThrowing[key] = work
-        guard !runningThrowing.contains(key) else { return }
-        runningThrowing.insert(key)
-        defer { runningThrowing.remove(key) }
-        while let next = pendingThrowing.removeValue(forKey: key) {
-            apply(await Self.run(next, on: box))
-        }
-    }
-
-    private static func run(
-        _ work: @escaping @Sendable (AeronEngine) throws -> CoreAppSnapshot,
-        on box: EngineBox
-    ) async -> Result<CoreAppSnapshot, Error> {
-        await Task.detached(priority: .userInitiated) { () -> Result<CoreAppSnapshot, Error> in
-            do {
-                return .success(try work(box.engine))
-            } catch {
-                return .failure(error)
+            if let accessories {
+                self.snapshot = Snapshot(accessories: accessories)
             }
-        }.value
-    }
-
-    private func apply(_ result: Result<CoreAppSnapshot, Error>) {
-        switch result {
-        case .success(let updated):
-            self.snapshot = updated
-            self.lastError = nil
-        case .failure(let error):
-            self.lastError = error.localizedDescription
         }
     }
 }

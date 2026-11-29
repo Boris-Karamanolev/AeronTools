@@ -1,20 +1,19 @@
 //! Display enumeration and the built-in screen: which displays are online and active, turning the
 //! panel off and on, and display names from the IORegistry.
 
-use super::builtin_state;
 use std::collections::HashMap;
 use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
+use aeron_protocols::ddc::MonitorIdentity;
 use plist::Value as PlistValue;
 use tracing::{info, warn};
 
+use super::builtin_state;
 use super::ffi::*;
 use super::power::dict_i64;
 use super::MacosBackend;
-use crate::display_policy::ScreenObservation;
-use crate::PlatformBackend;
 
 /// `CGDisplayIsActive` returns -1 for a disabled panel once macOS's placeholder display takes over,
 /// so only `1` means actively displaying (exact match to Swift `DisplayHardwareManager.swift`).
@@ -110,8 +109,7 @@ impl MacosBackend {
         };
         self.builtin_display_id = Some(panel_id);
 
-        let externals = self.external_display_ids();
-        if externals.is_empty() {
+        if self.external_display_ids().is_empty() {
             return Err(
                 "Cannot turn off built-in display when no external monitor is active".to_string(),
             );
@@ -125,13 +123,11 @@ impl MacosBackend {
             }
         }
 
-        self.real_external_ids = externals;
-
         if self.set_display_enabled(panel_id, false) {
             self.saved_panel_id = Some(panel_id);
             // Saved before anything else can fail, so a crash still knows which panel to turn on.
             builtin_state::store_panel_id(Some(panel_id));
-            self.is_builtin_turned_off = true;
+            self.turned_off_builtin = true;
             Ok(())
         } else {
             Err("macOS rejected disabling the built-in display".to_string())
@@ -154,7 +150,7 @@ impl MacosBackend {
         }
 
         if candidates.is_empty() {
-            self.is_builtin_turned_off = false;
+            self.turned_off_builtin = false;
             return Ok(());
         }
 
@@ -181,36 +177,29 @@ impl MacosBackend {
 
         self.saved_panel_id = None;
         builtin_state::store_panel_id(None);
-        self.is_builtin_turned_off = false;
+        self.turned_off_builtin = false;
         if ok {
             Ok(())
         } else {
             Err("Failed re-enabling built-in display".to_string())
         }
     }
-
-    /// What the shared display policy needs to decide about the built-in screen.
-    pub(super) fn screen_observation(&self, externals: &[CGDirectDisplayID]) -> ScreenObservation {
-        let state = self.builtin_display_state();
-        let changed = externals != self.last_seen_external_ids.as_slice();
-        ScreenObservation {
-            builtin_present: state.present,
-            builtin_off: state.is_turned_off,
-            external_count: externals.len(),
-            // Only a change counts as an arrival, so a failed turn-off isn't retried every second.
-            previous_external_count: if changed { self.previous_external_count } else { externals.len() },
-            external_added: changed && externals.iter().any(|id| !self.last_seen_external_ids.contains(id)),
-            known_externals_recorded: !self.real_external_ids.is_empty(),
-            any_known_external_active: self.real_external_ids.iter().any(|&id| is_display_active(id)),
-            // The engine-driven app has no virtual display.
-            virtual_display_active: false,
-            transitioning: false,
-        }
-    }
 }
 
 pub(super) fn parse_cg_id(display_id: &str) -> Option<CGDirectDisplayID> {
     display_id.strip_prefix("cg-")?.parse::<u32>().ok()
+}
+
+/// The monitor behind a display ID, as its EDID names it.
+pub(super) fn monitor_identity(display_id: CGDirectDisplayID) -> MonitorIdentity {
+    // SAFETY: plain value calls; an unknown ID yields CoreGraphics' "unknown" numbers.
+    unsafe {
+        MonitorIdentity {
+            vendor: CGDisplayVendorNumber(display_id),
+            model: CGDisplayModelNumber(display_id),
+            serial: CGDisplaySerialNumber(display_id),
+        }
+    }
 }
 
 pub(super) fn discover_macos_display_names() -> HashMap<(u32, u32), String> {

@@ -3,9 +3,12 @@
 //!
 //! This file declares the modules, the `PlatformBackend` and `DdcReader` traits, and the
 //! re-exports. `AeronCore` lives in `aeron_core`, the hardware watcher in `watcher`, the published
-//! accessories snapshot in `accessories_cell`, and preferences on disk in `preferences`.
+//! accessories snapshot in `accessories_cell`, and preferences on disk in `preferences`. What the
+//! backends share is in `display_list`, `ddc_queue` and `platform_shared`.
 
 pub mod battery_alerts;
+mod ddc_queue;
+mod display_list;
 pub mod display_policy;
 mod device_events;
 pub mod hid_devices;
@@ -41,13 +44,12 @@ pub mod windows;
 compile_error!("aeron-platform has backends for macOS, Linux and Windows only");
 
 use aeron_protocols::ddc::VcpValue;
-use aeron_protocols::dock_topology::DockLayout;
 use aeron_protocols::models::{
-    BuiltinDisplayState, ExternalDisplayInfo, GameModePolicy, GameModeState, ThermalSnapshot,
-    WattageSnapshot,
+    BuiltinDisplayState, GameModePolicy, GameModeState, ThermalSnapshot, WattageSnapshot,
 };
 
 pub use aeron_core::AeronCore;
+pub use display_list::DisplayList;
 pub use preferences::{load_preferences, save_preferences};
 
 /// Reads DDC/CI values from one external display. It works without the engine lock: a value takes
@@ -59,20 +61,24 @@ pub trait DdcReader: Send {
 }
 
 pub trait PlatformBackend: Send {
+    /// "macos", "windows", "linux" or "steamos".
     fn platform_name(&self) -> &'static str;
-    fn is_steamos(&self) -> bool;
-    fn refresh_displays(&mut self) -> Vec<ExternalDisplayInfo>;
-    fn displays(&self) -> Vec<ExternalDisplayInfo>;
-    fn set_display_brightness(&mut self, display_id: &str, level: f32) -> Result<(), String>;
-    fn set_display_volume(&mut self, display_id: &str, level: f32) -> Result<(), String>;
-    fn set_display_muted(&mut self, display_id: &str, muted: bool) -> Result<(), String>;
-    fn set_display_input(&mut self, display_id: &str, input_code: u8) -> Result<(), String>;
+    /// Reads the external displays again, into the list `displays` returns.
+    fn refresh_displays(&mut self);
+    fn displays(&self) -> &DisplayList;
+    fn displays_mut(&mut self) -> &mut DisplayList;
+    /// Queues a DDC/CI write to a display and returns at once. A display without DDC/CI is skipped.
+    fn write_display_vcp(&mut self, display_id: &str, vcp: u8, value: u16);
+    /// What a monitor's DDC/CI range is remembered under. Override it where a display id can come
+    /// to mean a different monitor.
+    fn monitor_key(&self, display_id: &str) -> String {
+        display_id.to_string()
+    }
     fn set_caffeine_active(&mut self, active: bool) -> Result<(), String>;
     fn read_thermals(&self) -> ThermalSnapshot;
     fn read_wattage(&self) -> WattageSnapshot;
     fn read_game_mode(&self) -> GameModeState;
     fn set_game_mode_policy(&mut self, policy: GameModePolicy) -> Result<GameModeState, String>;
-    fn read_dock_layouts(&self) -> (DockLayout, DockLayout);
     fn builtin_display_state(&self) -> BuiltinDisplayState {
         BuiltinDisplayState::default()
     }
@@ -81,11 +87,6 @@ pub trait PlatformBackend: Send {
     fn switch_builtin_display(&mut self, _enabled: bool) -> Result<(), String> {
         Err("Built-in display control is not supported on this platform".to_string())
     }
-    fn set_builtin_display_enabled(&mut self, _enabled: bool) -> Result<(), String> {
-        Err("Built-in display control is not supported on this platform".to_string())
-    }
-    fn apply_auto_turn_off_preference(&mut self, _auto_turn_off_builtin: bool) {}
-    fn poll_display_topology(&mut self, _auto_turn_off_builtin: bool) {}
     /// The id of the external display under the pointer, where the platform can tell.
     fn display_under_pointer(&self) -> Option<String> {
         None

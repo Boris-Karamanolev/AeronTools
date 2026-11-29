@@ -41,11 +41,9 @@ const FALLBACK_SCAN: Duration = Duration::from_secs(4);
 const FALLBACK_LINK_CHECK: Duration = Duration::from_secs(5);
 /// A hub or dock brings a burst of attach events; they're collected into one scan.
 const DEVICE_SETTLE: Duration = Duration::from_millis(300);
-/// The full app's display policy still watches the display topology on a timer.
-const DISPLAY_POLICY_TICK: Duration = Duration::from_secs(1);
 
 /// OS dock walk. Must not run while `AeronCore.inner` is held.
-fn scan_host_docks() -> (DockLayout, DockLayout) {
+pub(crate) fn scan_host_docks() -> (DockLayout, DockLayout) {
     #[cfg(target_os = "macos")]
     {
         macos::scan_macos_usb_docks()
@@ -66,12 +64,12 @@ fn scan_host_docks() -> (DockLayout, DockLayout) {
 /// - an input session changed device state: republish the snapshot,
 /// - a rescan was requested (settings opened, system wake),
 /// - a timed job is due: a keep-awake timer ending, devices that only answer when asked.
+///
 /// Scans run outside the `inner` lock.
 pub(crate) fn start(
     inner: &Arc<Mutex<InnerState>>,
     hid: &Arc<Mutex<HidManager>>,
     hid_snapshot: &Arc<AccessoriesCell>,
-    drive_display_policy: bool,
 ) -> Arc<(Mutex<WatchWake>, Condvar)> {
     let watcher_inner = Arc::downgrade(inner);
     let watcher_hid = Arc::downgrade(hid);
@@ -115,7 +113,6 @@ pub(crate) fn start(
     if !sources.devices {
         warn!("No device notifications on this system; scanning every {FALLBACK_SCAN:?}");
     }
-    let display_tick = cfg!(target_os = "macos") && drive_display_policy;
 
     let (hid_ready_tx, hid_ready_rx) = mpsc::channel();
     let _ = thread::Builder::new()
@@ -165,9 +162,6 @@ pub(crate) fn start(
                 }
                 if let Some(ends_at) = caffeine_ends {
                     consider(now + Duration::from_millis(ends_at.saturating_sub(now_ms())));
-                }
-                if display_tick {
-                    consider(now + DISPLAY_POLICY_TICK);
                 }
 
                 let (force, woke, devices_changed, network_changed, republish, replies) = {
@@ -242,12 +236,6 @@ pub(crate) fn start(
                 if let Ok(mut guard) = inner_arc.lock() {
                     // A timed keep-awake ends on time even while no UI is open.
                     let _ = AeronCore::apply_keep_awake(&mut guard);
-                    // The menu-bar process doesn't watch displays: Swift owns display state there,
-                    // and writes find their DDC service on demand.
-                    if guard.drive_display_policy {
-                        let auto_off = guard.preferences.auto_turn_off_builtin;
-                        guard.backend.poll_display_topology(auto_off);
-                    }
                 }
 
                 let now = Instant::now();

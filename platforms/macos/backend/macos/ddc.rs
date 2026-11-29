@@ -1,17 +1,18 @@
-//! DDC/CI to external displays: finding each display's IOAVService, the reader, the coalescing
-//! write queue, and the bus lock that keeps their traffic apart.
+//! DDC/CI to external displays: finding each display's IOAVService, the reader, the write queue,
+//! and the bus lock that keeps their traffic apart.
 
-use std::collections::HashMap;
 use std::ffi::{c_void, CString};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
 use aeron_protocols::ddc;
 
+use super::displays::monitor_identity;
 use super::ffi::*;
 use super::private_fns::IOAVServiceI2CFn;
 use super::MacosBackend;
+use crate::ddc_queue::{DdcWriteQueue, Spacing};
 use crate::DdcReader;
 
 pub(super) struct AVServiceEntry {
@@ -29,12 +30,12 @@ impl Drop for AVServiceEntry {
     }
 }
 
-struct RetainedCF(CFTypeRef);
+pub(super) struct RetainedCF(CFTypeRef);
 
 unsafe impl Send for RetainedCF {}
 
 impl RetainedCF {
-    fn retain(ptr: CFTypeRef) -> Option<Self> {
+    pub(super) fn retain(ptr: CFTypeRef) -> Option<Self> {
         if ptr.is_null() {
             return None;
         }
@@ -133,113 +134,32 @@ impl DdcReader for MacDdcReader {
     }
 }
 
-struct DdcQueueState {
-    pending: HashMap<(CGDirectDisplayID, u8), (RetainedCF, u16)>,
-    last_sent: HashMap<(CGDirectDisplayID, u8), u16>,
-    shutdown: bool,
-}
+/// Writes wait this long after one another (MCCS inter-command spacing), or monitors drop them.
+const WRITE_SPACING: Duration = Duration::from_millis(32);
 
-/// Non-blocking coalescing background DDC/I2C write queue (mirrors Swift `DDCController.swift`).
-/// Rapid slider drags collapse into only the latest value per `(display_id, vcp)` so callers
-/// return in microseconds and the monitor smoothly tracks the slider without building a lag backlog.
-pub(super) struct DdcWriteQueue {
-    state: Arc<(Mutex<DdcQueueState>, Condvar)>,
-}
+/// The write queue, by display. Each write carries the display's service, retained, because the
+/// backend may rediscover its services before the worker gets to it.
+pub(super) type MacDdcWriteQueue = DdcWriteQueue<CGDirectDisplayID, RetainedCF>;
 
-impl DdcWriteQueue {
-    pub(super) fn new(av_write: Option<IOAVServiceI2CFn>) -> Self {
-        let state = Arc::new((
-            Mutex::new(DdcQueueState {
-                pending: HashMap::new(),
-                last_sent: HashMap::new(),
-                shutdown: false,
-            }),
-            Condvar::new(),
-        ));
-        let worker_state = Arc::clone(&state);
-        let _ = thread::Builder::new()
-            .name("aeron-ddc-writer".into())
-            .spawn(move || {
-                let (lock, cvar) = &*worker_state;
-                loop {
-                    let next_job = {
-                        let mut guard = match lock.lock() {
-                            Ok(g) => g,
-                            Err(_) => break,
-                        };
-                        while guard.pending.is_empty() && !guard.shutdown {
-                            guard = match cvar.wait(guard) {
-                                Ok(g) => g,
-                                Err(_) => return,
-                            };
-                        }
-                        if guard.shutdown {
-                            break;
-                        }
-                        let key = *guard.pending.keys().next().unwrap();
-                        let (svc, val) = guard.pending.remove(&key).unwrap();
-                        guard.last_sent.insert(key, val);
-                        (key, svc, val)
-                    };
-
-                    let ((_display_id, vcp), svc, val) = next_job;
-                    let _bus = DDC_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    if let Some(write_fn) = av_write {
-                        let mut pkt = ddc::set_vcp_packet(vcp, val);
-                        unsafe {
-                            let _ = write_fn(
-                                svc.0,
-                                ddc::CHIP_ADDRESS as u32,
-                                ddc::DATA_ADDRESS as u32,
-                                pkt.as_mut_ptr() as *mut c_void,
-                                pkt.len() as u32,
-                            );
-                        }
-                    }
-                    // MCCS inter-command spacing so monitors don't drop rapid I2C writes.
-                    // Because newer values coalesce into `pending`, we never build a backlog.
-                    thread::sleep(Duration::from_millis(32));
-                }
-            });
-        Self { state }
-    }
-
-    pub(super) fn enqueue(&self, display_id: CGDirectDisplayID, service: CFTypeRef, vcp: u8, value: u16) {
-        let Some(retained) = RetainedCF::retain(service) else {
-            return;
-        };
-        let (lock, cvar) = &*self.state;
-        if let Ok(mut guard) = lock.lock() {
-            let key = (display_id, vcp);
-            // Skip duplicate writes when the quantized integer VCP value didn't change
-            if guard.pending.get(&key).map(|(_, v)| *v) == Some(value) {
-                return;
+pub(super) fn write_queue(av_write: Option<IOAVServiceI2CFn>) -> MacDdcWriteQueue {
+    DdcWriteQueue::new(Spacing::AfterEveryWrite(WRITE_SPACING), move |_, service: &RetainedCF, vcp, value| {
+        // Returned so the bus stays held through the spacing: a read can't follow too closely.
+        let bus = DDC_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(write_fn) = av_write {
+            let mut pkt = ddc::set_vcp_packet(vcp, value);
+            // SAFETY: the service is retained, and the packet outlives the call.
+            unsafe {
+                let _ = write_fn(
+                    service.0,
+                    ddc::CHIP_ADDRESS as u32,
+                    ddc::DATA_ADDRESS as u32,
+                    pkt.as_mut_ptr() as *mut c_void,
+                    pkt.len() as u32,
+                );
             }
-            if !guard.pending.contains_key(&key) && guard.last_sent.get(&key) == Some(&value) {
-                return;
-            }
-            guard.pending.insert(key, (retained, value));
-            cvar.notify_one();
         }
-    }
-
-    pub(super) fn clear_cache(&self) {
-        let (lock, _) = &*self.state;
-        if let Ok(mut guard) = lock.lock() {
-            guard.last_sent.clear();
-        }
-    }
-}
-
-impl Drop for DdcWriteQueue {
-    fn drop(&mut self) {
-        let (lock, cvar) = &*self.state;
-        if let Ok(mut guard) = lock.lock() {
-            guard.shutdown = true;
-            guard.pending.clear();
-            cvar.notify_all();
-        }
-    }
+        bus
+    })
 }
 
 impl MacosBackend {
@@ -303,7 +223,7 @@ impl MacosBackend {
             .is_none_or(|at| at.elapsed() > Duration::from_secs(3));
         if changed || stale {
             self.rediscover_av_services();
-            self.ddc_queue.clear_cache();
+            self.ddc_queue.forget_sent();
         }
         self.av_service_for(display_id)
     }
@@ -312,11 +232,7 @@ impl MacosBackend {
         if self.av_services.is_empty() {
             return None;
         }
-        let identity = ddc::MonitorIdentity {
-            vendor: unsafe { CGDisplayVendorNumber(display_id) },
-            model: unsafe { CGDisplayModelNumber(display_id) },
-            serial: unsafe { CGDisplaySerialNumber(display_id) },
-        };
+        let identity = monitor_identity(display_id);
         let matches: Vec<&AVServiceEntry> = self
             .av_services
             .iter()
@@ -341,6 +257,13 @@ impl MacosBackend {
 
     pub(super) fn ddc_read(&self, service: CFTypeRef, vcp: u8) -> Option<ddc::VcpValue> {
         self.ddc_reader_for(service)?.read(vcp)
+    }
+
+    /// A 0-1 level read from the monitor. Its maximum is remembered for scaling writes.
+    pub(super) fn read_level(&mut self, service: Option<CFTypeRef>, monitor_key: &str, vcp: u8) -> Option<f32> {
+        let value = self.ddc_read(service?, vcp)?;
+        self.displays.record_max(monitor_key, vcp, value.max);
+        (value.max > 0).then(|| (f32::from(value.current) / f32::from(value.max)).clamp(0.0, 1.0))
     }
 }
 

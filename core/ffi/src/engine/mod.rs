@@ -1,4 +1,4 @@
-//! The `AeronEngine` object Swift holds: construction, snapshots, displays, Game Mode and
+//! The `AeronEngine` object Swift holds: construction, telemetry, displays, Game Mode and
 //! preferences. Keep-awake and accessory methods are in `keep_awake` and `accessories`.
 
 mod accessories;
@@ -10,7 +10,7 @@ use std::sync::Arc;
 use aeron_platform::AeronCore;
 
 use crate::{
-    AeronEngineError, CoreAccessoriesSnapshot, CoreAppPreferences, CoreAppSnapshot, CoreBuiltinDisplayState,
+    AeronEngineError, CoreAccessoriesSnapshot, CoreAppPreferences, CoreBuiltinDisplayState,
     CoreCaffeineState, CoreGameModePolicy, CoreGameModeState, CoreLowBatteryAlert, CoreTelemetry,
     CoreVcpValue, EXPORTED_HOST_ACTION, KEEP_HOST_ACTION_EXPORT,
 };
@@ -31,11 +31,6 @@ impl AeronEngine {
         })
     }
 
-    pub fn snapshot(&self) -> CoreAppSnapshot {
-        self.core.snapshot().into()
-    }
-
-    /// Accessory state only. `snapshot` also reads displays and sensors.
     /// Power and temperatures only, for the sensor cards and menu bar stats.
     pub fn telemetry(&self) -> CoreTelemetry {
         let (wattage, thermals) = self.core.telemetry();
@@ -45,6 +40,7 @@ impl AeronEngine {
         }
     }
 
+    /// Accessory state: a cheap read of what the hardware watcher last published.
     pub fn accessories_snapshot(&self) -> CoreAccessoriesSnapshot {
         self.core.accessories_snapshot().into()
     }
@@ -55,17 +51,6 @@ impl AeronEngine {
         self.core.wait_for_accessories_change(seen)
     }
 
-    pub fn snapshot_json(&self) -> Result<String, AeronEngineError> {
-        serde_json::to_string(&self.core.snapshot())
-            .map_err(|err| AeronEngineError::OperationFailed {
-                message: err.to_string(),
-            })
-    }
-
-    pub fn refresh_all(&self) -> CoreAppSnapshot {
-        self.core.refresh_all().into()
-    }
-
     pub fn refresh_accessories_and_docks(&self) {
         self.core.refresh_accessories_and_docks();
     }
@@ -74,55 +59,22 @@ impl AeronEngine {
         self.core.system_did_wake();
     }
 
-    pub fn set_display_brightness(
-        &self,
-        display_id: String,
-        level: f32,
-    ) -> Result<CoreAppSnapshot, AeronEngineError> {
-        self.core
-            .set_display_brightness(&display_id, level)
-            .map(Into::into)
-            .map_err(Into::into)
+    // The display setters queue a DDC/CI write and return at once.
+
+    pub fn set_display_brightness(&self, display_id: String, level: f32) {
+        self.core.set_display_brightness(&display_id, level);
     }
 
-    pub fn step_all_brightness(&self, delta: f32) -> Result<CoreAppSnapshot, AeronEngineError> {
-        self.core
-            .step_all_brightness(delta)
-            .map(Into::into)
-            .map_err(Into::into)
+    pub fn set_display_volume(&self, display_id: String, level: f32) {
+        self.core.set_display_volume(&display_id, level);
     }
 
-    pub fn set_display_volume(
-        &self,
-        display_id: String,
-        level: f32,
-    ) -> Result<CoreAppSnapshot, AeronEngineError> {
-        self.core
-            .set_display_volume(&display_id, level)
-            .map(Into::into)
-            .map_err(Into::into)
+    pub fn set_display_muted(&self, display_id: String, muted: bool) {
+        self.core.set_display_muted(&display_id, muted);
     }
 
-    pub fn set_display_muted(
-        &self,
-        display_id: String,
-        muted: bool,
-    ) -> Result<CoreAppSnapshot, AeronEngineError> {
-        self.core
-            .set_display_muted(&display_id, muted)
-            .map(Into::into)
-            .map_err(Into::into)
-    }
-
-    pub fn set_display_input(
-        &self,
-        display_id: String,
-        input_code: u8,
-    ) -> Result<CoreAppSnapshot, AeronEngineError> {
-        self.core
-            .set_display_input(&display_id, input_code)
-            .map(Into::into)
-            .map_err(Into::into)
+    pub fn set_display_input(&self, display_id: String, input_code: u8) {
+        self.core.set_display_input(&display_id, input_code);
     }
 
     /// Turns the built-in screen off (only with an external monitor active) or back on. Quick: it
@@ -139,57 +91,13 @@ impl AeronEngine {
         self.core.builtin_display_state().into()
     }
 
-    pub fn set_builtin_display_enabled(
-        &self,
-        enabled: bool,
-    ) -> Result<CoreAppSnapshot, AeronEngineError> {
-        self.core
-            .set_builtin_display_enabled(enabled)
-            .map(Into::into)
-            .map_err(Into::into)
-    }
-
-    pub fn toggle_builtin_display(&self) -> Result<CoreAppSnapshot, AeronEngineError> {
-        self.core
-            .toggle_builtin_display()
-            .map(Into::into)
-            .map_err(Into::into)
-    }
-
-    pub fn set_caffeine(
-        &self,
-        active: bool,
-        duration_seconds: Option<u64>,
-    ) -> Result<CoreAppSnapshot, AeronEngineError> {
-        self.core
-            .set_caffeine(active, duration_seconds)
-            .map(Into::into)
-            .map_err(Into::into)
-    }
-
-    pub fn toggle_caffeine(&self) -> Result<CoreAppSnapshot, AeronEngineError> {
-        self.core
-            .toggle_caffeine()
-            .map(Into::into)
-            .map_err(Into::into)
-    }
-
-    pub fn set_game_mode_policy(
-        &self,
-        policy: CoreGameModePolicy,
-    ) -> Result<CoreAppSnapshot, AeronEngineError> {
-        self.core
-            .set_game_mode_policy(policy.into())
-            .map(Into::into)
-            .map_err(Into::into)
-    }
-
     /// Whether the display answers DDC/CI. Blocks briefly; call off the main thread.
     pub fn display_has_ddc(&self, display_id: String) -> bool {
         self.core.display_has_ddc(&display_id)
     }
 
-    /// Reads one DDC/CI value. Blocks for tens of milliseconds; call off the main thread.
+    /// Reads one DDC/CI value. Blocks for tens of milliseconds; call off the main thread. Level
+    /// writes are scaled to the maximum read here, so read a level before setting it where possible.
     pub fn read_display_vcp(&self, display_id: String, vcp: u8) -> Option<CoreVcpValue> {
         self.core
             .read_display_vcp(&display_id, vcp)
@@ -214,7 +122,7 @@ impl AeronEngine {
             .collect()
     }
 
-    /// Game Mode alone, without a full snapshot. `refresh` skips the short cache.
+    /// Game Mode state. `refresh` skips the short cache.
     pub fn game_mode(&self, refresh: bool) -> CoreGameModeState {
         self.core.game_mode_state(refresh).into()
     }
@@ -224,21 +132,6 @@ impl AeronEngine {
             .set_game_mode(policy.into())
             .map(Into::into)
             .map_err(Into::into)
-    }
-
-    pub fn toggle_game_mode_forced(&self) -> Result<CoreAppSnapshot, AeronEngineError> {
-        self.core
-            .toggle_game_mode_forced()
-            .map(Into::into)
-            .map_err(Into::into)
-    }
-
-    pub fn update_preferences(&self, prefs: CoreAppPreferences) -> CoreAppSnapshot {
-        self.core.update_preferences(prefs.into()).into()
-    }
-
-    pub fn preferences(&self) -> CoreAppPreferences {
-        self.core.preferences().into()
     }
 
     /// Replaces the preferences and returns the keep-awake state they lead to. The file is

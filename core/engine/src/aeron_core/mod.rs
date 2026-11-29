@@ -56,10 +56,10 @@ pub(crate) struct InnerState {
     pub(crate) caffeine: CaffeineState,
     pub(crate) preferences: AppPreferences,
     pub(crate) cached_telemetry: Option<(Instant, WattageSnapshot, ThermalSnapshot)>,
-    /// Reading Game Mode runs a helper process (gamepolicyctl, reg, gamemoded) on every platform.
+    /// Reading Game Mode runs a helper process on macOS (gamepolicyctl) and Linux (gamemoded).
     pub(crate) cached_game_mode: Option<(Instant, GameModeState)>,
-    /// The menu-bar app keeps brightness schedules and auto-off.
-    /// The engine still performs the DDC write when asked, and does not toggle the panel itself.
+    /// Whether the engine remembers each monitor's levels in the preferences. The menu-bar app
+    /// keeps its own display state, and asks the engine only for the DDC write.
     pub(crate) drive_display_policy: bool,
 }
 
@@ -96,18 +96,13 @@ impl AeronCore {
     }
 
     fn build(drive_display_policy: bool) -> Self {
-        let mut backend = create_platform_backend();
+        let backend = create_platform_backend();
         let mut hid_mgr = HidManager::new();
-        let (razer_ports, satechi_ports) = backend.read_dock_layouts();
+        let (razer_ports, satechi_ports) = watcher::scan_host_docks();
         hid_mgr.set_dock_layouts(razer_ports, satechi_ports);
         // HID enumeration is started on the watcher thread. Doing it here would
         // pin IOHIDManager to this thread and crash the next scan.
         let initial_hid_snapshot = hid_mgr.snapshot();
-
-        let preferences = load_preferences();
-        if drive_display_policy && preferences.auto_turn_off_builtin {
-            backend.apply_auto_turn_off_preference(true);
-        }
 
         let inner = Arc::new(Mutex::new(InnerState {
             backend,
@@ -118,7 +113,7 @@ impl AeronCore {
                 is_automatic: false,
                 is_manual: false,
             },
-            preferences,
+            preferences: load_preferences(),
             cached_telemetry: None,
             cached_game_mode: None,
             drive_display_policy,
@@ -127,7 +122,7 @@ impl AeronCore {
         let hid_snapshot = Arc::new(AccessoriesCell::new(initial_hid_snapshot));
 
         let prefs_saver = preferences::start_saver();
-        let watch = watcher::start(&inner, &hid, &hid_snapshot, drive_display_policy);
+        let watch = watcher::start(&inner, &hid, &hid_snapshot);
 
         Self {
             inner,
@@ -157,14 +152,13 @@ impl AeronCore {
         let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
         let _ = Self::apply_keep_awake(&mut guard);
 
-        let displays = guard.backend.displays();
+        let displays = guard.backend.displays().all().to_vec();
         let builtin_display = guard.backend.builtin_display_state();
         let game_mode = Self::game_mode(&mut guard);
 
         let (wattage, thermals) = Self::read_telemetry(&mut guard);
 
         let platform = guard.backend.platform_name().to_string();
-        let is_steamos = guard.backend.is_steamos();
         let caffeine = guard.caffeine.clone();
         let preferences = guard.preferences.clone();
         drop(guard);
@@ -172,8 +166,8 @@ impl AeronCore {
         let accessories = self.hid_snapshot.get();
 
         AppSnapshot {
+            is_steamos: platform == "steamos",
             platform,
-            is_steamos,
             displays,
             builtin_display,
             accessories,
@@ -186,14 +180,14 @@ impl AeronCore {
         }
     }
 
-    pub fn refresh_all(&self) -> AppSnapshot {
+    /// Reads the displays again and rescans accessories and docks. Waits for the scan.
+    pub fn refresh_all(&self) {
         {
             let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
             guard.backend.refresh_displays();
             guard.cached_telemetry = None;
         }
         self.request_hid_refresh(false);
-        self.snapshot()
     }
 
     /// The saved preferences, without the cost of a full snapshot.
@@ -202,14 +196,13 @@ impl AeronCore {
     }
 
     /// Replaces the preferences and saves them at once.
-    pub fn update_preferences(&self, prefs: AppPreferences) -> AppSnapshot {
+    pub fn update_preferences(&self, prefs: AppPreferences) {
         self.apply_preferences(prefs.clone());
         save_preferences(&prefs);
-        self.snapshot()
     }
 
-    /// Replaces the preferences without building a snapshot. The file is written shortly after,
-    /// so a slider dragged through many values writes once.
+    /// Replaces the preferences. The file is written shortly after, so a slider dragged through
+    /// many values writes once.
     pub fn set_preferences(&self, prefs: AppPreferences) {
         self.apply_preferences(prefs.clone());
         self.schedule_preferences_save(prefs);
@@ -217,12 +210,7 @@ impl AeronCore {
 
     fn apply_preferences(&self, prefs: AppPreferences) {
         let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
-        let prev_auto = guard.preferences.auto_turn_off_builtin;
-        let next_auto = prefs.auto_turn_off_builtin;
         guard.preferences = prefs;
-        if prev_auto != next_auto && guard.drive_display_policy {
-            guard.backend.apply_auto_turn_off_preference(next_auto);
-        }
         // A keep-awake rule may have been turned on or off.
         let _ = Self::apply_keep_awake(&mut guard);
     }
@@ -249,9 +237,6 @@ impl AeronCore {
             hid.shutdown();
         }
         if let Ok(mut guard) = self.inner.lock() {
-            if guard.drive_display_policy && guard.backend.builtin_display_state().is_turned_off {
-                let _ = guard.backend.set_builtin_display_enabled(true);
-            }
             guard.keep_awake = KeepAwake::default();
             if guard.caffeine.is_active {
                 let _ = guard.backend.set_caffeine_active(false);
@@ -261,7 +246,7 @@ impl AeronCore {
     }
 
     /// Power and temperatures, read at most once per `TELEMETRY_CACHE_TTL`. A UI that only shows
-    /// sensors calls this instead of `snapshot`, which also reads displays and Game Mode.
+    /// sensors calls this instead of `snapshot`, which also reads Game Mode.
     pub fn telemetry(&self) -> (WattageSnapshot, ThermalSnapshot) {
         let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
         Self::read_telemetry(&mut guard)

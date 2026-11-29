@@ -15,6 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use super::ddc::read_vcp;
 use super::WindowsBackend;
+use crate::display_list::common_input_sources;
 
 struct EnumContext {
     hmonitors: Vec<HMONITOR>,
@@ -47,13 +48,11 @@ pub(super) fn enumerate_hmonitors() -> Vec<HMONITOR> {
 }
 
 impl WindowsBackend {
-    /// Enumerates the physical monitors and reads their DDC/CI state.
-    pub(super) fn read_displays(&mut self) -> Vec<ExternalDisplayInfo> {
-        self.ddc_queue.clear_cache();
-        self.vcp_max_brightness.clear();
-        self.vcp_max_volume.clear();
+    /// Enumerates the physical monitors and reads their DDC/CI state into `displays`.
+    pub(super) fn read_displays(&mut self) {
+        self.ddc_queue.forget_sent();
+        self.displays.clear();
 
-        let mut out = Vec::new();
         let mut display_monitors = Vec::new();
         let monitors = enumerate_hmonitors();
         let mut index = 0usize;
@@ -87,24 +86,15 @@ impl WindowsBackend {
                     raw_name.trim().to_string()
                 };
 
+                let id = format!("win-{index}");
                 let br = read_vcp(pm.hPhysicalMonitor, ddc::vcp::BRIGHTNESS);
                 let has_hw = br.is_some();
-                let (brightness, br_max) = br
-                    .map(|(c, m)| {
-                        let max = if m > 0 { m } else { 100 };
-                        ((c as f32 / max as f32).clamp(0.0, 1.0), max)
-                    })
-                    .unwrap_or((0.75, 100));
-                self.vcp_max_brightness.insert(index, br_max);
-
-                let vol = read_vcp(pm.hPhysicalMonitor, ddc::vcp::AUDIO_SPEAKER_VOLUME);
-                let (volume, vol_max) = vol
-                    .map(|(c, m)| {
-                        let max = if m > 0 { m } else { 100 };
-                        ((c as f32 / max as f32).clamp(0.0, 1.0), max)
-                    })
-                    .unwrap_or((0.5, 100));
-                self.vcp_max_volume.insert(index, vol_max);
+                let brightness = br
+                    .map(|reading| self.level(&id, ddc::vcp::BRIGHTNESS, reading))
+                    .unwrap_or(0.75);
+                let volume = read_vcp(pm.hPhysicalMonitor, ddc::vcp::AUDIO_SPEAKER_VOLUME)
+                    .map(|reading| self.level(&id, ddc::vcp::AUDIO_SPEAKER_VOLUME, reading))
+                    .unwrap_or(0.5);
 
                 let is_muted = read_vcp(pm.hPhysicalMonitor, ddc::vcp::AUDIO_MUTE)
                     .map(|(c, _)| c == 1)
@@ -112,29 +102,22 @@ impl WindowsBackend {
                 let current_input =
                     read_vcp(pm.hPhysicalMonitor, ddc::vcp::INPUT_SOURCE).map(|(c, _)| c as u8);
 
-                let mut input_codes = vec![0x0F, 0x10, 0x11, 0x12, 0x1B];
-                if let Some(cur) = current_input {
-                    if !input_codes.contains(&cur) {
-                        input_codes.push(cur);
+                let mut input_sources = common_input_sources();
+                if let Some(code) = current_input {
+                    if !input_sources.iter().any(|source| source.code == code) {
+                        input_sources.push(InputSourceOption { code, name: ddc::input_source_name(code) });
                     }
                 }
-                let default_inputs = input_codes
-                    .into_iter()
-                    .map(|code| InputSourceOption {
-                        code,
-                        name: ddc::input_source_name(code),
-                    })
-                    .collect();
 
-                display_monitors.push((hmon as isize, format!("win-{index}")));
-                out.push(ExternalDisplayInfo {
-                    id: format!("win-{index}"),
+                display_monitors.push((hmon as isize, id.clone()));
+                self.displays.push(ExternalDisplayInfo {
                     settings_key: format!("win-{index}-{name}"),
+                    id,
                     name,
                     brightness,
                     volume,
                     is_muted,
-                    input_sources: default_inputs,
+                    input_sources,
                     current_input,
                     has_hardware_control: has_hw,
                     is_builtin: false,
@@ -148,9 +131,15 @@ impl WindowsBackend {
             }
         }
 
-        self.cached_displays = out.clone();
         self.display_monitors = display_monitors;
-        out
+    }
+
+    /// The 0-1 level of a DDC/CI reading. Its maximum is remembered for scaling writes; a monitor
+    /// that reports none is taken to use 0-100.
+    fn level(&mut self, display_id: &str, vcp: u8, (current, max): (u32, u32)) -> f32 {
+        self.displays.record_max(display_id, vcp, u16::try_from(max).unwrap_or(u16::MAX));
+        let max = if max > 0 { max } else { 100 };
+        (current as f32 / max as f32).clamp(0.0, 1.0)
     }
 
     /// The id of the display under the pointer, from the monitor that contains it.

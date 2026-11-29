@@ -1,8 +1,5 @@
 mod commands;
 mod desktop_integration;
-#[cfg(target_os = "macos")]
-#[path = "../../../platforms/macos/shell/macos_panel.rs"]
-mod macos_panel;
 
 use aeron_platform::AeronCore;
 use std::sync::Mutex;
@@ -31,7 +28,7 @@ pub fn run() {
     let api_core = core.clone();
     let shortcut_core = core.clone();
     let battery_core = core.clone();
-    let daemon_port = core.snapshot().preferences.daemon_port;
+    let daemon_port = core.preferences().daemon_port;
 
     tauri::Builder::default()
         .manage(core)
@@ -44,17 +41,13 @@ pub fn run() {
                     info!("Global shortcut pressed: {shortcut}");
                     match shortcut.key {
                         Code::KeyC => {
-                            let _ = shortcut_core.toggle_caffeine();
+                            let _ = shortcut_core.toggle_keep_awake();
                         }
                         Code::KeyG => {
                             let _ = shortcut_core.toggle_game_mode_forced();
                         }
-                        Code::F2 => {
-                            let _ = shortcut_core.step_brightness(0.1);
-                        }
-                        Code::F1 => {
-                            let _ = shortcut_core.step_brightness(-0.1);
-                        }
+                        Code::F2 => shortcut_core.step_brightness(0.1),
+                        Code::F1 => shortcut_core.step_brightness(-0.1),
                         _ => {}
                     }
                 })
@@ -129,7 +122,7 @@ pub fn run() {
                     "show" => toggle_main_window(app, true, None),
                     "settings" => commands::open_settings(app.clone(), Some("general".into()), None),
                     "caffeine" => {
-                        let _ = app.state::<AeronCore>().toggle_caffeine();
+                        let _ = app.state::<AeronCore>().toggle_keep_awake();
                     }
                     "gamemode" => {
                         let _ = app.state::<AeronCore>().toggle_game_mode_forced();
@@ -137,9 +130,7 @@ pub fn run() {
                     "refresh" => {
                         // Blocks until the watcher's scan finishes; keep it off the event loop.
                         let core = app.state::<AeronCore>().inner().clone();
-                        std::thread::spawn(move || {
-                            let _ = core.refresh_all();
-                        });
+                        std::thread::spawn(move || core.refresh_all());
                     }
                     "quit" => {
                         app.state::<AeronCore>().prepare_for_termination();
@@ -172,10 +163,7 @@ pub fn run() {
             }
             tray_builder.build(app)?;
 
-            // Convert `"main"` into a true non-activating NSPanel (macOS) BEFORE its first display
-            // so WindowServer registers it as a FullScreenAuxiliary panel that overlays fullscreen apps.
             if let Some(win) = app.get_webview_window("main") {
-                init_popover_window(&win);
                 if let Ok(Some(monitor)) = win.current_monitor() {
                     let scale = monitor.scale_factor();
                     let mon_pos = monitor.position();
@@ -199,7 +187,7 @@ pub fn run() {
                 api.prevent_close();
             }
             WindowEvent::Focused(false) => {
-                // Transient NSPopover feel: hide main popover when clicking outside
+                // Transient popover feel: hide main popover when clicking outside
                 if window.label() == "main" {
                     if let Ok(mut guard) = LAST_POPOVER_BLUR.lock() {
                         *guard = Some(Instant::now());
@@ -239,41 +227,12 @@ pub fn run() {
         .expect("error while running Aeron Tools Tauri application");
 }
 
-fn init_popover_window(win: &tauri::WebviewWindow) {
+fn show_popover_window(win: &tauri::WebviewWindow) {
     let _ = win.set_always_on_top(true);
     let _ = win.set_visible_on_all_workspaces(true);
-    #[cfg(target_os = "macos")]
-    {
-        macos_panel::init_popover_panel(win);
-    }
-}
-
-fn show_popover_window(win: &tauri::WebviewWindow) {
-    #[cfg(target_os = "macos")]
-    {
-        // Show via NSPanel::orderFrontRegardless + makeKeyWindow WITHOUT activating NSApp,
-        // which keeps macOS inside the current Fullscreen Space and renders directly on top.
-        macos_panel::show_popover_panel(win);
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = win.set_always_on_top(true);
-        let _ = win.set_visible_on_all_workspaces(true);
-        let _ = win.show();
-        let _ = win.unminimize();
-        let _ = win.set_focus();
-    }
-}
-
-fn hide_popover_window(win: &tauri::WebviewWindow) {
-    #[cfg(target_os = "macos")]
-    {
-        macos_panel::hide_popover_panel(win);
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = win.hide();
-    }
+    let _ = win.show();
+    let _ = win.unminimize();
+    let _ = win.set_focus();
 }
 
 fn toggle_main_window(app: &tauri::AppHandle, force_show: bool, tray_rect: Option<Rect>) {
@@ -282,7 +241,7 @@ fn toggle_main_window(app: &tauri::AppHandle, force_show: bool, tray_rect: Optio
     };
     let visible = win.is_visible().unwrap_or(false);
     if visible && !force_show {
-        hide_popover_window(&win);
+        let _ = win.hide();
         return;
     }
 
