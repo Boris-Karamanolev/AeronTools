@@ -11,6 +11,12 @@ serde_json = { workspace = true }
 tracing = { workspace = true }
 hidapi = { workspace = true }
 dirs = { workspace = true }
+uniffi = { version = "0.33", optional = true }
+
+[features]
+# Derives the UniFFI records and enums Swift sees on the display policy types. Only `aeron-ffi`
+# turns it on.
+ffi = ["dep:uniffi"]
 
 [dev-dependencies]
 aeron-protocols = { path = "../protocols", features = ["trace"] }

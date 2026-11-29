@@ -1,0 +1,6 @@
+# Read by `uniffi-bindgen` when `aeron-ffi` generates the Swift bindings. The display policy
+# types' Swift file imports the same C module as `aeron-ffi`'s, so both share one `RustBuffer`.
+# The header keeps its own name; `build-xcframework.sh` lists every header in that module.
+[bindings.swift]
+ffi_module_name = "aeron_ffiFFI"
+ffi_module_filename = "aeron_platformFFI"

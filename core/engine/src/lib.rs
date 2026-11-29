@@ -43,6 +43,11 @@ pub mod windows;
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 compile_error!("aeron-platform has backends for macOS, Linux and Windows only");
 
+// The display policy types derive their UniFFI records and enums here, so this crate carries its
+// own scaffolding.
+#[cfg(feature = "ffi")]
+uniffi::setup_scaffolding!();
+
 use aeron_protocols::ddc::VcpValue;
 use aeron_protocols::models::{
     BuiltinDisplayState, GameModePolicy, GameModeState, ThermalSnapshot, WattageSnapshot,

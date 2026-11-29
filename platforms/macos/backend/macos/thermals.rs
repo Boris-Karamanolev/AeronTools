@@ -38,7 +38,7 @@ impl MacosBackend {
             gpu_celsius = avg(smc, &self.sensor_keys.gpu);
             smc_battery_celsius = avg(smc, &["TB0T", "TB1T", "TB2T"]);
 
-            let fan_count = smc.read_value("FNum").unwrap_or(0.0).round() as usize;
+            let fan_count = smc.read_value("FNum").unwrap_or(0.0).round() as u32;
             for i in 0..fan_count {
                 if let Some(rpm) = smc.read_value(&format!("F{i}Ac")) {
                     let max_rpm = smc

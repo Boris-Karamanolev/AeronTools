@@ -13,7 +13,7 @@ use crate::razer_chroma::RazerLighting;
 
 /// Persisted per-monitor settings keyed by EDID identity.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreMonitorSettings"))]
 #[serde(rename_all = "camelCase")]
 pub struct MonitorSettings {
     pub brightness: Option<f32>,
@@ -93,7 +93,7 @@ pub struct ExternalDisplayInfo {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreBuiltinDisplayState"))]
 #[serde(rename_all = "camelCase")]
 pub struct BuiltinDisplayState {
     pub present: bool,
@@ -102,7 +102,7 @@ pub struct BuiltinDisplayState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreThermalPressure"))]
 #[serde(rename_all = "camelCase")]
 pub enum ThermalPressure {
     Nominal,
@@ -112,9 +112,10 @@ pub enum ThermalPressure {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreFanReading"))]
 #[serde(rename_all = "camelCase")]
 pub struct FanReading {
-    pub index: usize,
+    pub index: u32,
     pub name: String,
     pub rpm: u32,
     pub max_rpm: Option<u32>,
@@ -124,6 +125,7 @@ pub struct FanReading {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreThermalSnapshot"))]
 #[serde(rename_all = "camelCase")]
 pub struct ThermalSnapshot {
     pub supported: bool,
@@ -135,7 +137,7 @@ pub struct ThermalSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreWattageSnapshot"))]
 #[serde(rename_all = "camelCase")]
 pub struct WattageSnapshot {
     pub supported: bool,
@@ -156,7 +158,7 @@ pub struct WattageSnapshot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreGameModePolicy"))]
 #[serde(rename_all = "camelCase")]
 pub enum GameModePolicy {
     Automatic,
@@ -165,7 +167,7 @@ pub enum GameModePolicy {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreGameModeState"))]
 #[serde(rename_all = "camelCase")]
 pub struct GameModeState {
     pub supported: bool,
@@ -175,7 +177,7 @@ pub struct GameModeState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreCaffeineState"))]
 #[serde(rename_all = "camelCase")]
 pub struct CaffeineState {
     /// Keep-awake is on, by hand or by a rule. This is what holds the system awake.
@@ -190,7 +192,7 @@ pub struct CaffeineState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreAccessoryConnection"))]
 #[serde(rename_all = "camelCase")]
 pub enum AccessoryConnection {
     BluetoothLe,
@@ -205,7 +207,7 @@ pub enum AccessoryConnection {
 /// Action assignable to an accessory's buttons, keyboard F-keys, or MX Master gestures.
 /// Matches `AccessoryButtonAction` in `platforms/macos/app/AccessoryActions.swift`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreButtonAction"))]
 #[serde(rename_all = "camelCase")]
 pub enum AccessoryButtonAction {
     SystemDefault,
@@ -252,7 +254,7 @@ impl AccessoryButtonAction {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreThumbwheelAction"))]
 #[serde(rename_all = "camelCase")]
 pub enum MxThumbwheelAction {
     HorizontalScroll,
@@ -265,7 +267,7 @@ pub enum MxThumbwheelAction {
 
 /// Editable MX Master behavioral settings (scrolling, thumbwheel, buttons, gestures, onboard memory).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreMxMasterOptions"))]
 #[serde(rename_all = "camelCase")]
 pub struct MxMasterOptions {
     pub standard_vertical_scroll: bool,
@@ -288,6 +290,7 @@ pub struct MxMasterOptions {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreMxMasterState"))]
 #[serde(rename_all = "camelCase")]
 pub struct MxMasterState {
     pub connected: bool,
@@ -308,7 +311,7 @@ pub struct MxMasterState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreMxKeyboardState"))]
 #[serde(rename_all = "camelCase")]
 pub struct MxKeyboardState {
     pub connected: bool,
@@ -338,7 +341,7 @@ pub struct MxKeyboardState {
 
 /// One F-row key: what's printed on it (its task ID) and whether it can be remapped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreMxKeyboardKey"))]
 #[serde(rename_all = "camelCase")]
 pub struct MxKeyboardKey {
     /// 1-based F-key position.
@@ -348,7 +351,7 @@ pub struct MxKeyboardKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreLogitechGMouseState"))]
 #[serde(rename_all = "camelCase")]
 pub struct LogitechGMouseState {
     pub connected: bool,
@@ -369,7 +372,7 @@ pub struct LogitechGMouseState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreLogitechGKeyboardState"))]
 #[serde(rename_all = "camelCase")]
 pub struct LogitechGKeyboardState {
     pub connected: bool,
@@ -385,7 +388,7 @@ pub struct LogitechGKeyboardState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreKeychronM3MiniState"))]
 #[serde(rename_all = "camelCase")]
 pub struct KeychronM3MiniState {
     pub connected: bool,
@@ -405,7 +408,7 @@ pub struct KeychronM3MiniState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreRazerDockState"))]
 #[serde(rename_all = "camelCase")]
 pub struct RazerDockState {
     pub connected: bool,
@@ -418,7 +421,7 @@ pub struct RazerDockState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreSatechiHubState"))]
 #[serde(rename_all = "camelCase")]
 pub struct SatechiHubState {
     pub connected: bool,
@@ -427,6 +430,7 @@ pub struct SatechiHubState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreAccessoriesSnapshot"))]
 #[serde(rename_all = "camelCase")]
 pub struct AccessoriesSnapshot {
     pub mx_master: MxMasterState,
@@ -439,7 +443,7 @@ pub struct AccessoriesSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreHotkeyBinding"))]
 #[serde(rename_all = "camelCase")]
 pub struct HotkeyBinding {
     pub action: String,
@@ -449,7 +453,7 @@ pub struct HotkeyBinding {
 
 /// What the Mac menu bar item shows next to its icon.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreMenuBarStat"))]
 #[serde(rename_all = "camelCase")]
 pub enum MenuBarStat {
     #[default]
@@ -461,7 +465,7 @@ pub enum MenuBarStat {
 
 /// How external monitor brightness follows something else on the Mac.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreBrightnessAutomation"))]
 #[serde(rename_all = "camelCase")]
 pub enum BrightnessAutomation {
     #[default]
@@ -474,7 +478,7 @@ pub enum BrightnessAutomation {
 
 /// A global shortcut in the Mac app: a Carbon virtual key code and modifier flags.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreMacHotkey"))]
 #[serde(rename_all = "camelCase")]
 pub struct MacHotkey {
     /// The Mac app's `HotKeyAction` raw value, e.g. `toggleCaffeine`.
@@ -487,7 +491,7 @@ pub struct MacHotkey {
 
 /// How a device reaches the Mac's Wireless Display stream.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreWirelessConnectionMode"))]
 #[serde(rename_all = "camelCase")]
 pub enum WirelessConnectionMode {
     #[default]
@@ -498,7 +502,7 @@ pub enum WirelessConnectionMode {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreWirelessDisplaySource"))]
 #[serde(rename_all = "camelCase")]
 pub enum WirelessDisplaySource {
     /// A virtual display that extends the desktop.
@@ -509,7 +513,7 @@ pub enum WirelessDisplaySource {
 
 /// Resolution presets for the virtual display.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreWirelessDisplayPreset"))]
 #[serde(rename_all = "camelCase")]
 pub enum WirelessDisplayPreset {
     #[default]
@@ -525,7 +529,7 @@ pub enum WirelessDisplayPreset {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreWirelessDisplayScale"))]
 #[serde(rename_all = "camelCase")]
 pub enum WirelessDisplayScale {
     Compact,
@@ -537,7 +541,7 @@ pub enum WirelessDisplayScale {
 
 /// The Mac app's Wireless Display settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreWirelessDisplaySettings"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct WirelessDisplaySettings {
     #[serde(deserialize_with = "lenient")]
@@ -574,7 +578,7 @@ impl Default for WirelessDisplaySettings {
 
 /// A field missing from a saved file takes its default, so older files and other platforms' files load.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record), uniffi(name = "CoreAppPreferences"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppPreferences {
     #[serde(default = "default_true")]
