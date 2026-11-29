@@ -37,7 +37,8 @@ public final class DisplayStateModel {
     }
 
     // MARK: Settings
-    // Stored in the shared engine preferences (see AppPreferencesStore).
+    // Only the settings that must do something when they change. Views bind the rest straight to
+    // `AppPreferencesStore`, where all of them are stored.
 
     @ObservationIgnored let prefs = AppPreferencesStore.shared
 
@@ -50,11 +51,6 @@ public final class DisplayStateModel {
                 applyBuiltinPolicy(externalAdded: false, previousExternalCount: 0)
             }
         }
-    }
-
-    public var turnOffKeyboardWithScreen: Bool {
-        get { prefs.values.turnOffKeyboardWithScreen }
-        set { prefs.update { $0.turnOffKeyboardWithScreen = newValue } }
     }
 
     public var mediaKeysControlPointerDisplay: Bool {
@@ -73,11 +69,6 @@ public final class DisplayStateModel {
         }
     }
 
-    public var switchAudioToMonitor: Bool {
-        get { prefs.values.switchAudioToMonitor }
-        set { prefs.update { $0.switchAudioToMonitor = newValue } }
-    }
-
     public var showMenuBarIcon: Bool {
         get { prefs.values.showMenuBarIcon }
         set {
@@ -92,46 +83,6 @@ public final class DisplayStateModel {
             prefs.update { $0.showDockIcon = newValue }
             updateDockVisibility()
         }
-    }
-
-    public var showWattageMeter: Bool {
-        get { prefs.values.showWattageMeter }
-        set { prefs.update { $0.showWattageMeter = newValue } }
-    }
-
-    public var showBatteryHealth: Bool {
-        get { prefs.values.showBatteryHealth }
-        set { prefs.update { $0.showBatteryHealth = newValue } }
-    }
-
-    public var showThermals: Bool {
-        get { prefs.values.showThermals }
-        set { prefs.update { $0.showThermals = newValue } }
-    }
-
-    public var showWirelessDisplayCard: Bool {
-        get { prefs.values.showWirelessDisplayCard }
-        set { prefs.update { $0.showWirelessDisplayCard = newValue } }
-    }
-
-    public var showAccessoriesCard: Bool {
-        get { prefs.values.showAccessoriesCard }
-        set { prefs.update { $0.showAccessoriesCard = newValue } }
-    }
-
-    public var menuBarStat: CoreMenuBarStat {
-        get { prefs.values.menuBarStat }
-        set { prefs.update { $0.menuBarStat = newValue } }
-    }
-
-    public var showInputSwitching: Bool {
-        get { prefs.values.showInputSwitching }
-        set { prefs.update { $0.showInputSwitching = newValue } }
-    }
-
-    public var showResolutionMenu: Bool {
-        get { prefs.values.showResolutionMenu }
-        set { prefs.update { $0.showResolutionMenu = newValue } }
     }
 
     public var brightnessAutomation: CoreBrightnessAutomation {
@@ -173,23 +124,6 @@ public final class DisplayStateModel {
             prefs.update { $0.scheduleNightBrightness = newValue }
             resetBrightnessAutomation()
         }
-    }
-
-    // Keep-awake rules. The engine applies them; changing one re-evaluates keep-awake there.
-
-    public var caffeineWithExternalDisplay: Bool {
-        get { prefs.values.caffeineWithExternalDisplay }
-        set { prefs.update { $0.caffeineWithExternalDisplay = newValue } }
-    }
-
-    public var caffeineOnPowerAdapter: Bool {
-        get { prefs.values.caffeineOnPowerAdapter }
-        set { prefs.update { $0.caffeineOnPowerAdapter = newValue } }
-    }
-
-    public var caffeineWhileStreaming: Bool {
-        get { prefs.values.caffeineWhileStreaming }
-        set { prefs.update { $0.caffeineWhileStreaming = newValue } }
     }
 
     public func updateDockVisibility() {

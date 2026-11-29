@@ -5,6 +5,7 @@ import AppKit
 
 public struct ContentView: View {
     @Bindable var model = DisplayStateModel.shared
+    var prefs: AppPreferencesStore { .shared }
     @Bindable var wireless = WirelessDisplayManager.shared
     @Bindable var gameMode = GameModeManager.shared
 
@@ -122,22 +123,22 @@ public struct ContentView: View {
             }
 
             // Wireless Virtual Display & Web Stream Card
-            if model.showWirelessDisplayCard {
+            if prefs.values.showWirelessDisplayCard {
                 WirelessDisplayCardView()
             }
 
             // One card per connected accessory; each appears and disappears as its device connects
-            if model.showAccessoriesCard {
+            if prefs.values.showAccessoriesCard {
                 AccessoryCardsView()
             }
 
             // Wattage Meter Card
-            if model.showWattageMeter {
+            if prefs.values.showWattageMeter {
                 WattageCardView()
             }
 
             // Thermals Card
-            if model.showThermals {
+            if prefs.values.showThermals {
                 ThermalsCardView()
             }
 

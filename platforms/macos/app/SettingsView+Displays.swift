@@ -23,7 +23,7 @@ extension SettingsView {
                         }
                         Toggle("Turn off automatically when an external screen is connected", isOn: $model.autoTurnOffBuiltin)
                             .disabled(!model.hasExternalDisplays)
-                        Toggle("Also turn off keyboard backlight", isOn: $model.turnOffKeyboardWithScreen)
+                        Toggle("Also turn off keyboard backlight", isOn: prefs.binding(\.turnOffKeyboardWithScreen))
                     }
 
                     if let builtinID = model.activeBuiltinDisplayID {
@@ -47,8 +47,8 @@ extension SettingsView {
             }
 
             SettingsSection(title: "Monitor Controls", footer: "Each monitor's brightness and volume are remembered and reapplied when it reconnects.") {
-                Toggle("Show input switching in the menu bar popover", isOn: $model.showInputSwitching)
-                Toggle("Show resolution menu in the menu bar popover", isOn: $model.showResolutionMenu)
+                Toggle("Show input switching in the menu bar popover", isOn: prefs.binding(\.showInputSwitching))
+                Toggle("Show resolution menu in the menu bar popover", isOn: prefs.binding(\.showResolutionMenu))
             }
 
             SettingsSection(title: "Media Keys", footer: "Brightness keys adjust the monitor under the pointer. Volume keys adjust the monitor sound is playing through.") {
@@ -63,7 +63,7 @@ extension SettingsView {
             }
 
             SettingsSection(title: "Sound", footer: "Only switches when sound is playing through the MacBook speakers, never from headphones or external speakers.") {
-                Toggle("Play sound through monitor when connected", isOn: $model.switchAudioToMonitor)
+                Toggle("Play sound through monitor when connected", isOn: prefs.binding(\.switchAudioToMonitor))
             }
 
             if !model.externalDisplays.isEmpty {

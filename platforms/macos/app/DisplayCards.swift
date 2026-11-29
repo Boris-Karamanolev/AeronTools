@@ -5,6 +5,7 @@ import SwiftUI
 struct ExternalDisplayCard: View {
     let display: ExternalDisplayInfo
     @Bindable var model: DisplayStateModel
+    private var prefs: AppPreferencesStore { .shared }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -20,7 +21,7 @@ struct ExternalDisplayCard: View {
 
                 Spacer()
 
-                if (model.showInputSwitching && display.hasHardwareControl) || model.showResolutionMenu {
+                if (prefs.values.showInputSwitching && display.hasHardwareControl) || prefs.values.showResolutionMenu {
                     DisplayOptionsMenu(display: display, model: model)
                 }
             }
@@ -44,11 +45,12 @@ struct ExternalDisplayCard: View {
 private struct DisplayOptionsMenu: View {
     let display: ExternalDisplayInfo
     let model: DisplayStateModel
+    private var prefs: AppPreferencesStore { .shared }
 
     var body: some View {
         DisplayModeLoader(displayID: display.id, model: model) { modes, currentModeID, selectMode in
             Menu {
-                if model.showInputSwitching && display.hasHardwareControl {
+                if prefs.values.showInputSwitching && display.hasHardwareControl {
                     Section("Input") {
                         ForEach(model.inputChoices(for: display), id: \.self) { code in
                             Toggle(ddcInputSourceName(code: code), isOn: Binding(
@@ -62,7 +64,7 @@ private struct DisplayOptionsMenu: View {
                         }
                     }
                 }
-                if model.showResolutionMenu && !modes.isEmpty {
+                if prefs.values.showResolutionMenu && !modes.isEmpty {
                     Menu("Resolution") {
                         ForEach(modes) { mode in
                             Toggle(mode.title, isOn: Binding(

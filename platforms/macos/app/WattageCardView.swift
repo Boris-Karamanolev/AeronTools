@@ -4,7 +4,7 @@ import SwiftUI
 
 struct WattageCardView: View {
     private var telemetry: TelemetryManager { .shared }
-    var model = DisplayStateModel.shared
+    private var prefs: AppPreferencesStore { .shared }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -107,7 +107,7 @@ struct WattageCardView: View {
                         }
 
                         // Battery Health Row
-                        if model.showBatteryHealth, let health = healthString(for: snapshot) {
+                        if prefs.values.showBatteryHealth, let health = healthString(for: snapshot) {
                             HStack(spacing: 8) {
                                 Image(systemName: "heart.fill")
                                     .font(.system(size: 11))

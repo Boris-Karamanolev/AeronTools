@@ -123,7 +123,7 @@ extension DisplayStateModel {
     /// Routes sound to a newly connected monitor when it's currently playing through the MacBook speakers.
     /// The monitor's audio device can show up a few seconds after the display, so keep retrying briefly.
     func switchAudioToNewMonitors(_ added: Set<CGDirectDisplayID>) {
-        guard switchAudioToMonitor, !added.isEmpty else { return }
+        guard prefs.values.switchAudioToMonitor, !added.isEmpty else { return }
         audioSwitchTask?.cancel()
         audioSwitchTask = Task { @MainActor in
             for _ in 0..<20 {
