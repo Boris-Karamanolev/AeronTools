@@ -11,9 +11,14 @@ struct SettingsNavPayload {
     accessory: Option<String>,
 }
 
-#[tauri::command(async)]
-pub fn get_snapshot(core: State<'_, AeronCore>) -> AppSnapshot {
-    core.snapshot()
+/// The snapshot takes the engine's lock, which a hardware scan can hold for seconds, and reads
+/// the sensors, so it runs on a blocking thread and not on an async worker.
+#[tauri::command]
+pub async fn get_snapshot(core: State<'_, AeronCore>) -> Result<AppSnapshot, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.snapshot())
+        .await
+        .map_err(|err| err.to_string())
 }
 
 /// Makes one change and answers with the state after it. Device I/O blocks (the hardware scan
