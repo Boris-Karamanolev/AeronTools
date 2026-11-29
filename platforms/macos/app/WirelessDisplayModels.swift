@@ -201,6 +201,115 @@ nonisolated struct WirelessDisplayConfig: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Stored in the shared engine preferences
+
+nonisolated extension ConnectionMode {
+    init(_ core: CoreWirelessConnectionMode) {
+        switch core {
+        case .sameNetwork: self = .sameNetwork
+        case .hotspotSharedInternet: self = .hotspotSharedInternet
+        case .hotspotScreenOnly: self = .hotspotScreenOnly
+        }
+    }
+
+    var core: CoreWirelessConnectionMode {
+        switch self {
+        case .sameNetwork: return .sameNetwork
+        case .hotspotSharedInternet: return .hotspotSharedInternet
+        case .hotspotScreenOnly: return .hotspotScreenOnly
+        }
+    }
+}
+
+nonisolated extension DisplaySourceType {
+    init(_ core: CoreWirelessDisplaySource) {
+        switch core {
+        case .virtualExtended: self = .virtualExtended
+        case .mainDisplayMirror: self = .mainDisplayMirror
+        }
+    }
+
+    var core: CoreWirelessDisplaySource {
+        switch self {
+        case .virtualExtended: return .virtualExtended
+        case .mainDisplayMirror: return .mainDisplayMirror
+        }
+    }
+}
+
+nonisolated extension DisplayPreset {
+    init(_ core: CoreWirelessDisplayPreset) {
+        switch core {
+        case .teslaModel3Y: self = .teslaModel3Y
+        case .teslaFullBrowser: self = .teslaFullBrowser
+        case .ipadPro13: self = .ipadPro13
+        case .ipadAir11: self = .ipadAir11
+        case .fhd16x9: self = .fhd16x9
+        case .qhd16x9: self = .qhd16x9
+        case .wuxga16x10: self = .wuxga16x10
+        case .hd720p: self = .hd720p
+        case .ultrawide: self = .ultrawide
+        }
+    }
+
+    var core: CoreWirelessDisplayPreset {
+        switch self {
+        case .teslaModel3Y: return .teslaModel3Y
+        case .teslaFullBrowser: return .teslaFullBrowser
+        case .ipadPro13: return .ipadPro13
+        case .ipadAir11: return .ipadAir11
+        case .fhd16x9: return .fhd16x9
+        case .qhd16x9: return .qhd16x9
+        case .wuxga16x10: return .wuxga16x10
+        case .hd720p: return .hd720p
+        case .ultrawide: return .ultrawide
+        }
+    }
+}
+
+nonisolated extension DisplayScale {
+    init(_ core: CoreWirelessDisplayScale) {
+        switch core {
+        case .compact: self = .compact
+        case .standard: self = .standard
+        case .crisp: self = .crisp
+        case .retina: self = .retina
+        }
+    }
+
+    var core: CoreWirelessDisplayScale {
+        switch self {
+        case .compact: return .compact
+        case .standard: return .standard
+        case .crisp: return .crisp
+        case .retina: return .retina
+        }
+    }
+}
+
+nonisolated extension WirelessDisplayConfig {
+    init(_ settings: CoreWirelessDisplaySettings) {
+        self.init(
+            sourceType: DisplaySourceType(settings.source),
+            preset: DisplayPreset(settings.preset),
+            scale: DisplayScale(settings.scale),
+            fps: Int(settings.fps),
+            jpegQuality: settings.jpegQuality,
+            allowTouch: settings.allowTouch
+        )
+    }
+
+    /// Writes this configuration's fields into `settings`, leaving the connection settings alone.
+    func apply(to settings: inout CoreWirelessDisplaySettings) {
+        settings.source = sourceType.core
+        settings.preset = preset.core
+        settings.scale = scale.core
+        settings.fps = UInt32(clamping: fps)
+        settings.jpegQuality = jpegQuality
+        settings.allowTouch = allowTouch
+    }
+}
+
 // MARK: - Touch / Input Event Payload
 
 nonisolated struct TouchEventPayload: Codable, Sendable {

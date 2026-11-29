@@ -1369,13 +1369,15 @@ nonisolated public struct CoreAppPreferences {
     public var scheduleDayStart: UInt16
     public var scheduleDayBrightness: Float
     public var scheduleNightBrightness: Float
+    public var macHotkeys: [CoreMacHotkey]
+    public var wirelessDisplay: CoreWirelessDisplaySettings
     public var daemonPort: UInt16
     public var hotkeys: [CoreHotkeyBinding]
     public var monitorSettings: [String: CoreMonitorSettings]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(showAccessoriesCard: Bool, showWattageMeter: Bool, showBatteryHealth: Bool, showThermals: Bool, autoTurnOffBuiltin: Bool, showInputSwitching: Bool, mediaKeysControlPointerDisplay: Bool, launchAtLogin: Bool, lowBatteryAlertEnabled: Bool, lowBatteryThreshold: UInt8, caffeineWithExternalDisplay: Bool, caffeineOnPowerAdapter: Bool, caffeineWhileStreaming: Bool, turnOffKeyboardWithScreen: Bool, quitAppOnLastWindowClosed: Bool, switchAudioToMonitor: Bool, showMenuBarIcon: Bool, showDockIcon: Bool, showWirelessDisplayCard: Bool, showResolutionMenu: Bool, menuBarStat: CoreMenuBarStat, brightnessAutomation: CoreBrightnessAutomation, scheduleNightStart: UInt16, scheduleDayStart: UInt16, scheduleDayBrightness: Float, scheduleNightBrightness: Float, daemonPort: UInt16, hotkeys: [CoreHotkeyBinding], monitorSettings: [String: CoreMonitorSettings]) {
+    public init(showAccessoriesCard: Bool, showWattageMeter: Bool, showBatteryHealth: Bool, showThermals: Bool, autoTurnOffBuiltin: Bool, showInputSwitching: Bool, mediaKeysControlPointerDisplay: Bool, launchAtLogin: Bool, lowBatteryAlertEnabled: Bool, lowBatteryThreshold: UInt8, caffeineWithExternalDisplay: Bool, caffeineOnPowerAdapter: Bool, caffeineWhileStreaming: Bool, turnOffKeyboardWithScreen: Bool, quitAppOnLastWindowClosed: Bool, switchAudioToMonitor: Bool, showMenuBarIcon: Bool, showDockIcon: Bool, showWirelessDisplayCard: Bool, showResolutionMenu: Bool, menuBarStat: CoreMenuBarStat, brightnessAutomation: CoreBrightnessAutomation, scheduleNightStart: UInt16, scheduleDayStart: UInt16, scheduleDayBrightness: Float, scheduleNightBrightness: Float, macHotkeys: [CoreMacHotkey], wirelessDisplay: CoreWirelessDisplaySettings, daemonPort: UInt16, hotkeys: [CoreHotkeyBinding], monitorSettings: [String: CoreMonitorSettings]) {
         self.showAccessoriesCard = showAccessoriesCard
         self.showWattageMeter = showWattageMeter
         self.showBatteryHealth = showBatteryHealth
@@ -1402,6 +1404,8 @@ nonisolated public struct CoreAppPreferences {
         self.scheduleDayStart = scheduleDayStart
         self.scheduleDayBrightness = scheduleDayBrightness
         self.scheduleNightBrightness = scheduleNightBrightness
+        self.macHotkeys = macHotkeys
+        self.wirelessDisplay = wirelessDisplay
         self.daemonPort = daemonPort
         self.hotkeys = hotkeys
         self.monitorSettings = monitorSettings
@@ -1490,6 +1494,12 @@ nonisolated extension CoreAppPreferences: Equatable, Hashable {
         if lhs.scheduleNightBrightness != rhs.scheduleNightBrightness {
             return false
         }
+        if lhs.macHotkeys != rhs.macHotkeys {
+            return false
+        }
+        if lhs.wirelessDisplay != rhs.wirelessDisplay {
+            return false
+        }
         if lhs.daemonPort != rhs.daemonPort {
             return false
         }
@@ -1529,6 +1539,8 @@ nonisolated extension CoreAppPreferences: Equatable, Hashable {
         hasher.combine(scheduleDayStart)
         hasher.combine(scheduleDayBrightness)
         hasher.combine(scheduleNightBrightness)
+        hasher.combine(macHotkeys)
+        hasher.combine(wirelessDisplay)
         hasher.combine(daemonPort)
         hasher.combine(hotkeys)
         hasher.combine(monitorSettings)
@@ -1569,6 +1581,8 @@ nonisolated public struct FfiConverterTypeCoreAppPreferences: FfiConverterRustBu
                 scheduleDayStart: FfiConverterUInt16.read(from: &buf), 
                 scheduleDayBrightness: FfiConverterFloat.read(from: &buf), 
                 scheduleNightBrightness: FfiConverterFloat.read(from: &buf), 
+                macHotkeys: FfiConverterSequenceTypeCoreMacHotkey.read(from: &buf), 
+                wirelessDisplay: FfiConverterTypeCoreWirelessDisplaySettings.read(from: &buf), 
                 daemonPort: FfiConverterUInt16.read(from: &buf), 
                 hotkeys: FfiConverterSequenceTypeCoreHotkeyBinding.read(from: &buf), 
                 monitorSettings: FfiConverterDictionaryStringTypeCoreMonitorSettings.read(from: &buf)
@@ -1602,6 +1616,8 @@ nonisolated public struct FfiConverterTypeCoreAppPreferences: FfiConverterRustBu
         FfiConverterUInt16.write(value.scheduleDayStart, into: &buf)
         FfiConverterFloat.write(value.scheduleDayBrightness, into: &buf)
         FfiConverterFloat.write(value.scheduleNightBrightness, into: &buf)
+        FfiConverterSequenceTypeCoreMacHotkey.write(value.macHotkeys, into: &buf)
+        FfiConverterTypeCoreWirelessDisplaySettings.write(value.wirelessDisplay, into: &buf)
         FfiConverterUInt16.write(value.daemonPort, into: &buf)
         FfiConverterSequenceTypeCoreHotkeyBinding.write(value.hotkeys, into: &buf)
         FfiConverterDictionaryStringTypeCoreMonitorSettings.write(value.monitorSettings, into: &buf)
@@ -3089,6 +3105,88 @@ nonisolated public func FfiConverterTypeCoreLogitechGMouseState_lift(_ buf: Rust
 #endif
 nonisolated public func FfiConverterTypeCoreLogitechGMouseState_lower(_ value: CoreLogitechGMouseState) -> RustBuffer {
     return FfiConverterTypeCoreLogitechGMouseState.lower(value)
+}
+
+
+nonisolated public struct CoreMacHotkey {
+    public var action: String
+    public var keyCode: UInt32
+    public var carbonModifiers: UInt32
+    public var keyLabel: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(action: String, keyCode: UInt32, carbonModifiers: UInt32, keyLabel: String) {
+        self.action = action
+        self.keyCode = keyCode
+        self.carbonModifiers = carbonModifiers
+        self.keyLabel = keyLabel
+    }
+}
+
+
+
+nonisolated extension CoreMacHotkey: Equatable, Hashable {
+    public static func ==(lhs: CoreMacHotkey, rhs: CoreMacHotkey) -> Bool {
+        if lhs.action != rhs.action {
+            return false
+        }
+        if lhs.keyCode != rhs.keyCode {
+            return false
+        }
+        if lhs.carbonModifiers != rhs.carbonModifiers {
+            return false
+        }
+        if lhs.keyLabel != rhs.keyLabel {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(action)
+        hasher.combine(keyCode)
+        hasher.combine(carbonModifiers)
+        hasher.combine(keyLabel)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreMacHotkey: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreMacHotkey {
+        return
+            try CoreMacHotkey(
+                action: FfiConverterString.read(from: &buf), 
+                keyCode: FfiConverterUInt32.read(from: &buf), 
+                carbonModifiers: FfiConverterUInt32.read(from: &buf), 
+                keyLabel: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoreMacHotkey, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.action, into: &buf)
+        FfiConverterUInt32.write(value.keyCode, into: &buf)
+        FfiConverterUInt32.write(value.carbonModifiers, into: &buf)
+        FfiConverterString.write(value.keyLabel, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreMacHotkey_lift(_ buf: RustBuffer) throws -> CoreMacHotkey {
+    return try FfiConverterTypeCoreMacHotkey.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreMacHotkey_lower(_ value: CoreMacHotkey) -> RustBuffer {
+    return FfiConverterTypeCoreMacHotkey.lower(value)
 }
 
 
@@ -4852,6 +4950,128 @@ nonisolated public func FfiConverterTypeCoreWattageSnapshot_lower(_ value: CoreW
 }
 
 
+nonisolated public struct CoreWirelessDisplaySettings {
+    public var connectionMode: CoreWirelessConnectionMode
+    public var serverPort: UInt16
+    public var captivePortalBypass: Bool
+    public var source: CoreWirelessDisplaySource
+    public var preset: CoreWirelessDisplayPreset
+    public var scale: CoreWirelessDisplayScale
+    public var fps: UInt32
+    public var jpegQuality: Double
+    public var allowTouch: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(connectionMode: CoreWirelessConnectionMode, serverPort: UInt16, captivePortalBypass: Bool, source: CoreWirelessDisplaySource, preset: CoreWirelessDisplayPreset, scale: CoreWirelessDisplayScale, fps: UInt32, jpegQuality: Double, allowTouch: Bool) {
+        self.connectionMode = connectionMode
+        self.serverPort = serverPort
+        self.captivePortalBypass = captivePortalBypass
+        self.source = source
+        self.preset = preset
+        self.scale = scale
+        self.fps = fps
+        self.jpegQuality = jpegQuality
+        self.allowTouch = allowTouch
+    }
+}
+
+
+
+nonisolated extension CoreWirelessDisplaySettings: Equatable, Hashable {
+    public static func ==(lhs: CoreWirelessDisplaySettings, rhs: CoreWirelessDisplaySettings) -> Bool {
+        if lhs.connectionMode != rhs.connectionMode {
+            return false
+        }
+        if lhs.serverPort != rhs.serverPort {
+            return false
+        }
+        if lhs.captivePortalBypass != rhs.captivePortalBypass {
+            return false
+        }
+        if lhs.source != rhs.source {
+            return false
+        }
+        if lhs.preset != rhs.preset {
+            return false
+        }
+        if lhs.scale != rhs.scale {
+            return false
+        }
+        if lhs.fps != rhs.fps {
+            return false
+        }
+        if lhs.jpegQuality != rhs.jpegQuality {
+            return false
+        }
+        if lhs.allowTouch != rhs.allowTouch {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(connectionMode)
+        hasher.combine(serverPort)
+        hasher.combine(captivePortalBypass)
+        hasher.combine(source)
+        hasher.combine(preset)
+        hasher.combine(scale)
+        hasher.combine(fps)
+        hasher.combine(jpegQuality)
+        hasher.combine(allowTouch)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreWirelessDisplaySettings: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreWirelessDisplaySettings {
+        return
+            try CoreWirelessDisplaySettings(
+                connectionMode: FfiConverterTypeCoreWirelessConnectionMode.read(from: &buf), 
+                serverPort: FfiConverterUInt16.read(from: &buf), 
+                captivePortalBypass: FfiConverterBool.read(from: &buf), 
+                source: FfiConverterTypeCoreWirelessDisplaySource.read(from: &buf), 
+                preset: FfiConverterTypeCoreWirelessDisplayPreset.read(from: &buf), 
+                scale: FfiConverterTypeCoreWirelessDisplayScale.read(from: &buf), 
+                fps: FfiConverterUInt32.read(from: &buf), 
+                jpegQuality: FfiConverterDouble.read(from: &buf), 
+                allowTouch: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoreWirelessDisplaySettings, into buf: inout [UInt8]) {
+        FfiConverterTypeCoreWirelessConnectionMode.write(value.connectionMode, into: &buf)
+        FfiConverterUInt16.write(value.serverPort, into: &buf)
+        FfiConverterBool.write(value.captivePortalBypass, into: &buf)
+        FfiConverterTypeCoreWirelessDisplaySource.write(value.source, into: &buf)
+        FfiConverterTypeCoreWirelessDisplayPreset.write(value.preset, into: &buf)
+        FfiConverterTypeCoreWirelessDisplayScale.write(value.scale, into: &buf)
+        FfiConverterUInt32.write(value.fps, into: &buf)
+        FfiConverterDouble.write(value.jpegQuality, into: &buf)
+        FfiConverterBool.write(value.allowTouch, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreWirelessDisplaySettings_lift(_ buf: RustBuffer) throws -> CoreWirelessDisplaySettings {
+    return try FfiConverterTypeCoreWirelessDisplaySettings.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreWirelessDisplaySettings_lower(_ value: CoreWirelessDisplaySettings) -> RustBuffer {
+    return FfiConverterTypeCoreWirelessDisplaySettings.lower(value)
+}
+
+
 nonisolated public enum AeronEngineError {
 
     
@@ -6082,6 +6302,332 @@ nonisolated extension CoreWheelMode: Equatable, Hashable {}
 
 
 
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+nonisolated public enum CoreWirelessConnectionMode {
+    
+    case sameNetwork
+    case hotspotSharedInternet
+    case hotspotScreenOnly
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreWirelessConnectionMode: FfiConverterRustBuffer {
+    typealias SwiftType = CoreWirelessConnectionMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreWirelessConnectionMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .sameNetwork
+        
+        case 2: return .hotspotSharedInternet
+        
+        case 3: return .hotspotScreenOnly
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreWirelessConnectionMode, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .sameNetwork:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .hotspotSharedInternet:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .hotspotScreenOnly:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreWirelessConnectionMode_lift(_ buf: RustBuffer) throws -> CoreWirelessConnectionMode {
+    return try FfiConverterTypeCoreWirelessConnectionMode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreWirelessConnectionMode_lower(_ value: CoreWirelessConnectionMode) -> RustBuffer {
+    return FfiConverterTypeCoreWirelessConnectionMode.lower(value)
+}
+
+
+
+nonisolated extension CoreWirelessConnectionMode: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+nonisolated public enum CoreWirelessDisplayPreset {
+    
+    case teslaModel3Y
+    case teslaFullBrowser
+    case ipadPro13
+    case ipadAir11
+    case fhd16x9
+    case qhd16x9
+    case wuxga16x10
+    case hd720p
+    case ultrawide
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreWirelessDisplayPreset: FfiConverterRustBuffer {
+    typealias SwiftType = CoreWirelessDisplayPreset
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreWirelessDisplayPreset {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .teslaModel3Y
+        
+        case 2: return .teslaFullBrowser
+        
+        case 3: return .ipadPro13
+        
+        case 4: return .ipadAir11
+        
+        case 5: return .fhd16x9
+        
+        case 6: return .qhd16x9
+        
+        case 7: return .wuxga16x10
+        
+        case 8: return .hd720p
+        
+        case 9: return .ultrawide
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreWirelessDisplayPreset, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .teslaModel3Y:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .teslaFullBrowser:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .ipadPro13:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .ipadAir11:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .fhd16x9:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .qhd16x9:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .wuxga16x10:
+            writeInt(&buf, Int32(7))
+        
+        
+        case .hd720p:
+            writeInt(&buf, Int32(8))
+        
+        
+        case .ultrawide:
+            writeInt(&buf, Int32(9))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreWirelessDisplayPreset_lift(_ buf: RustBuffer) throws -> CoreWirelessDisplayPreset {
+    return try FfiConverterTypeCoreWirelessDisplayPreset.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreWirelessDisplayPreset_lower(_ value: CoreWirelessDisplayPreset) -> RustBuffer {
+    return FfiConverterTypeCoreWirelessDisplayPreset.lower(value)
+}
+
+
+
+nonisolated extension CoreWirelessDisplayPreset: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+nonisolated public enum CoreWirelessDisplayScale {
+    
+    case compact
+    case standard
+    case crisp
+    case retina
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreWirelessDisplayScale: FfiConverterRustBuffer {
+    typealias SwiftType = CoreWirelessDisplayScale
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreWirelessDisplayScale {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .compact
+        
+        case 2: return .standard
+        
+        case 3: return .crisp
+        
+        case 4: return .retina
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreWirelessDisplayScale, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .compact:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .standard:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .crisp:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .retina:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreWirelessDisplayScale_lift(_ buf: RustBuffer) throws -> CoreWirelessDisplayScale {
+    return try FfiConverterTypeCoreWirelessDisplayScale.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreWirelessDisplayScale_lower(_ value: CoreWirelessDisplayScale) -> RustBuffer {
+    return FfiConverterTypeCoreWirelessDisplayScale.lower(value)
+}
+
+
+
+nonisolated extension CoreWirelessDisplayScale: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+nonisolated public enum CoreWirelessDisplaySource {
+    
+    case virtualExtended
+    case mainDisplayMirror
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreWirelessDisplaySource: FfiConverterRustBuffer {
+    typealias SwiftType = CoreWirelessDisplaySource
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreWirelessDisplaySource {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .virtualExtended
+        
+        case 2: return .mainDisplayMirror
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreWirelessDisplaySource, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .virtualExtended:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .mainDisplayMirror:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreWirelessDisplaySource_lift(_ buf: RustBuffer) throws -> CoreWirelessDisplaySource {
+    return try FfiConverterTypeCoreWirelessDisplaySource.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreWirelessDisplaySource_lower(_ value: CoreWirelessDisplaySource) -> RustBuffer {
+    return FfiConverterTypeCoreWirelessDisplaySource.lower(value)
+}
+
+
+
+nonisolated extension CoreWirelessDisplaySource: Equatable, Hashable {}
+
+
+
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
@@ -6564,6 +7110,31 @@ nonisolated fileprivate struct FfiConverterSequenceTypeCoreInputSourceOption: Ff
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeCoreInputSourceOption.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated fileprivate struct FfiConverterSequenceTypeCoreMacHotkey: FfiConverterRustBuffer {
+    typealias SwiftType = [CoreMacHotkey]
+
+    public static func write(_ value: [CoreMacHotkey], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCoreMacHotkey.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CoreMacHotkey] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CoreMacHotkey]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCoreMacHotkey.read(from: &buf))
         }
         return seq
     }

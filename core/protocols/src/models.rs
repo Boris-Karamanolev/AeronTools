@@ -1,7 +1,8 @@
 //! Shared cross-platform application state, telemetry, display, caffeine, game mode,
 //! and hotkey models mirroring AeronTools (excluding macOS-only Wireless Display).
 
-use serde::{Deserialize, Serialize};
+use serde::de::{DeserializeOwned, IntoDeserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 
 use crate::dock_topology::DockLayout;
@@ -27,6 +28,28 @@ fn default_true() -> bool {
 
 fn default_low_battery_threshold() -> u8 {
     15
+}
+
+/// Reads a unit enum, taking its default for a value this build doesn't know (one written by a
+/// newer version), so one unknown setting doesn't throw away the whole file.
+fn lenient<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
+    let name = String::deserialize(deserializer)?;
+    let value: serde::de::value::StringDeserializer<serde::de::value::Error> = name.into_deserializer();
+    Ok(T::deserialize(value).unwrap_or_default())
+}
+
+fn default_mac_hotkeys() -> Vec<MacHotkey> {
+    vec![MacHotkey {
+        action: "restoreBuiltinScreen".into(),
+        // ⇧⌘D: kVK_ANSI_D, shiftKey | cmdKey.
+        key_code: 0x02,
+        carbon_modifiers: 0x0200 | 0x0100,
+        key_label: "D".into(),
+    }]
 }
 
 fn default_schedule_night_start() -> u16 {
@@ -442,6 +465,100 @@ pub enum BrightnessAutomation {
     Schedule,
 }
 
+/// A global shortcut in the Mac app: a Carbon virtual key code and modifier flags.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacHotkey {
+    /// The Mac app's `HotKeyAction` raw value, e.g. `toggleCaffeine`.
+    pub action: String,
+    pub key_code: u32,
+    pub carbon_modifiers: u32,
+    /// The key as printed on the user's keyboard layout when it was recorded.
+    pub key_label: String,
+}
+
+/// How a device reaches the Mac's Wireless Display stream.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WirelessConnectionMode {
+    #[default]
+    SameNetwork,
+    HotspotSharedInternet,
+    /// A hotspot that answers captive portal checks, for screen streaming only.
+    HotspotScreenOnly,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WirelessDisplaySource {
+    /// A virtual display that extends the desktop.
+    #[default]
+    VirtualExtended,
+    MainDisplayMirror,
+}
+
+/// Resolution presets for the virtual display.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WirelessDisplayPreset {
+    #[default]
+    TeslaModel3Y,
+    TeslaFullBrowser,
+    IpadPro13,
+    IpadAir11,
+    Fhd16x9,
+    Qhd16x9,
+    Wuxga16x10,
+    Hd720p,
+    Ultrawide,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WirelessDisplayScale {
+    Compact,
+    #[default]
+    Standard,
+    Crisp,
+    Retina,
+}
+
+/// The Mac app's Wireless Display settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WirelessDisplaySettings {
+    #[serde(deserialize_with = "lenient")]
+    pub connection_mode: WirelessConnectionMode,
+    pub server_port: u16,
+    /// Answer captive portal checks so a client stays on the hotspot.
+    pub captive_portal_bypass: bool,
+    #[serde(deserialize_with = "lenient")]
+    pub source: WirelessDisplaySource,
+    #[serde(deserialize_with = "lenient")]
+    pub preset: WirelessDisplayPreset,
+    #[serde(deserialize_with = "lenient")]
+    pub scale: WirelessDisplayScale,
+    pub fps: u32,
+    pub jpeg_quality: f64,
+    pub allow_touch: bool,
+}
+
+impl Default for WirelessDisplaySettings {
+    fn default() -> Self {
+        Self {
+            connection_mode: WirelessConnectionMode::SameNetwork,
+            server_port: 8080,
+            captive_portal_bypass: true,
+            source: WirelessDisplaySource::VirtualExtended,
+            preset: WirelessDisplayPreset::TeslaModel3Y,
+            scale: WirelessDisplayScale::Standard,
+            fps: 30,
+            jpeg_quality: 0.72,
+            allow_touch: true,
+        }
+    }
+}
+
 /// A field missing from a saved file takes its default, so older files and other platforms' files load.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -488,9 +605,9 @@ pub struct AppPreferences {
     pub show_wireless_display_card: bool,
     #[serde(default = "default_true")]
     pub show_resolution_menu: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub menu_bar_stat: MenuBarStat,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub brightness_automation: BrightnessAutomation,
     /// Minutes after midnight.
     #[serde(default = "default_schedule_night_start")]
@@ -502,6 +619,11 @@ pub struct AppPreferences {
     pub schedule_day_brightness: f32,
     #[serde(default = "default_schedule_night_brightness")]
     pub schedule_night_brightness: f32,
+    /// The Mac app's global shortcuts. `hotkeys` holds the Windows and Linux app's, as accelerators.
+    #[serde(default = "default_mac_hotkeys")]
+    pub mac_hotkeys: Vec<MacHotkey>,
+    #[serde(default)]
+    pub wireless_display: WirelessDisplaySettings,
     pub daemon_port: u16,
     pub hotkeys: Vec<HotkeyBinding>,
     pub monitor_settings: HashMap<String, MonitorSettings>,
@@ -536,6 +658,8 @@ impl Default for AppPreferences {
             schedule_day_start: default_schedule_day_start(),
             schedule_day_brightness: default_schedule_day_brightness(),
             schedule_night_brightness: default_schedule_night_brightness(),
+            mac_hotkeys: default_mac_hotkeys(),
+            wireless_display: WirelessDisplaySettings::default(),
             daemon_port: 47620,
             hotkeys: vec![
                 HotkeyBinding {
@@ -646,6 +770,30 @@ mod tests {
         assert_eq!(prefs.schedule_night_start, 21 * 60);
         assert_eq!(prefs.daemon_port, 47620);
         assert!(!prefs.hotkeys.is_empty());
+        assert_eq!(prefs.mac_hotkeys, default_mac_hotkeys());
+        assert_eq!(prefs.wireless_display, WirelessDisplaySettings::default());
+    }
+
+    #[test]
+    fn an_unknown_setting_value_falls_back_without_losing_the_rest() {
+        let saved = r#"{
+            "showThermals": false,
+            "menuBarStat": "batteryPercent",
+            "wirelessDisplay": {"preset": "visionPro", "fps": 60, "serverPort": 9090}
+        }"#;
+        let prefs: AppPreferences = serde_json::from_str(saved).unwrap();
+        assert!(!prefs.show_thermals);
+        assert_eq!(prefs.menu_bar_stat, MenuBarStat::None);
+        assert_eq!(prefs.wireless_display.preset, WirelessDisplayPreset::TeslaModel3Y);
+        assert_eq!(prefs.wireless_display.fps, 60);
+        assert_eq!(prefs.wireless_display.server_port, 9090);
+        assert!(prefs.wireless_display.captive_portal_bypass);
+    }
+
+    #[test]
+    fn cleared_mac_hotkeys_stay_cleared() {
+        let prefs: AppPreferences = serde_json::from_str(r#"{"macHotkeys": []}"#).unwrap();
+        assert!(prefs.mac_hotkeys.is_empty());
     }
 
     #[test]

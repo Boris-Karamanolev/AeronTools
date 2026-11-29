@@ -91,6 +91,32 @@ nonisolated enum LegacyPreferences {
         prefs.lowBatteryThreshold = UInt8(clamping: defaults.object(forKey: "accessoryLowBatteryThreshold") as? Int
             ?? mxOptions?.lowBatteryThreshold ?? 15)
 
+        // Global shortcuts. With none saved, the engine's default (⇧⌘D turns the MacBook screen on)
+        // matches what older builds used.
+        if let data = defaults.data(forKey: "hotKeys"),
+           let saved = try? JSONDecoder().decode([String: KeyboardShortcut].self, from: data) {
+            let known = Dictionary(uniqueKeysWithValues: saved.compactMap { raw, shortcut in
+                HotKeyAction(rawValue: raw).map { ($0, shortcut) }
+            })
+            prefs.macHotkeys = HotKeyManager.hotkeys(from: known)
+        }
+
+        // Wireless Display.
+        var wireless = prefs.wirelessDisplay
+        if let raw = defaults.string(forKey: "wirelessDisplay.connectionMode"), let mode = ConnectionMode(rawValue: raw) {
+            wireless.connectionMode = mode.core
+        }
+        let port = defaults.integer(forKey: "wirelessDisplay.serverPort")
+        if (1024...65535).contains(port) {
+            wireless.serverPort = UInt16(port)
+        }
+        wireless.captivePortalBypass = bool("wirelessDisplay.captiveBypass", true)
+        if let data = defaults.data(forKey: "wirelessDisplay.config"),
+           let config = try? JSONDecoder().decode(WirelessDisplayConfig.self, from: data) {
+            config.apply(to: &wireless)
+        }
+        prefs.wirelessDisplay = wireless
+
         // Per-monitor levels. Volume and mute were once stored by display name; those are read
         // when the monitor next connects (see `DisplayStateModel.makeDisplayInfo`).
         if let data = defaults.data(forKey: "monitorSettingsV1"),

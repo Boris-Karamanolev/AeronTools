@@ -323,6 +323,10 @@ export interface AppPreferences {
   scheduleDayStart?: number;
   scheduleDayBrightness?: number;
   scheduleNightBrightness?: number;
+  /** The Mac app's global shortcuts, as Carbon key codes. */
+  macHotkeys?: unknown[];
+  /** The Mac app's Wireless Display settings. */
+  wirelessDisplay?: Record<string, unknown>;
   daemonPort: number;
   hotkeys: HotkeyBinding[];
   monitorSettings: Record<string, unknown>;

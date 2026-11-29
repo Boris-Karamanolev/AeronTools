@@ -10,38 +10,40 @@ import Observation
 public final class WirelessDisplayManager {
     public static let shared = WirelessDisplayManager()
 
-    private static let configKey = "wirelessDisplay.config"
-    private static let portKey = "wirelessDisplay.serverPort"
-    private static let connectionModeKey = "wirelessDisplay.connectionMode"
-    private static let captiveBypassKey = "wirelessDisplay.captiveBypass"
-
     // MARK: - Persistent Settings
+    // Stored in the shared engine preferences (`wirelessDisplay`, see AppPreferencesStore).
+
+    @ObservationIgnored private let prefs = AppPreferencesStore.shared
+    private var settings: CoreWirelessDisplaySettings { prefs.values.wirelessDisplay }
 
     var connectionMode: ConnectionMode {
-        didSet {
-            UserDefaults.standard.set(connectionMode.rawValue, forKey: Self.connectionModeKey)
-            if connectionMode == .hotspotScreenOnly {
+        get { ConnectionMode(settings.connectionMode) }
+        set {
+            prefs.update { $0.wirelessDisplay.connectionMode = newValue.core }
+            if newValue == .hotspotScreenOnly {
                 captivePortalBypassEnabled = true
             }
         }
     }
 
     var serverPort: UInt16 {
-        didSet {
-            UserDefaults.standard.set(Int(serverPort), forKey: Self.portKey)
-        }
+        get { (1024...65535).contains(settings.serverPort) ? settings.serverPort : 8080 }
+        set { prefs.update { $0.wirelessDisplay.serverPort = newValue } }
     }
 
     var captivePortalBypassEnabled: Bool {
-        didSet {
-            UserDefaults.standard.set(captivePortalBypassEnabled, forKey: Self.captiveBypassKey)
+        get { settings.captivePortalBypass }
+        set {
+            prefs.update { $0.wirelessDisplay.captivePortalBypass = newValue }
             syncLiveServerConfig()
         }
     }
 
     var config: WirelessDisplayConfig {
-        didSet {
-            saveConfig()
+        get { WirelessDisplayConfig(settings) }
+        set {
+            let oldValue = config
+            prefs.update { newValue.apply(to: &$0.wirelessDisplay) }
             syncLiveConfig(from: oldValue)
         }
     }
@@ -80,25 +82,6 @@ public final class WirelessDisplayManager {
     @ObservationIgnored private nonisolated(unsafe) var _isPreviewVisible: Bool = false
 
     private init() {
-        let defaults = UserDefaults.standard
-        if let rawMode = defaults.string(forKey: Self.connectionModeKey),
-           let mode = ConnectionMode(rawValue: rawMode) {
-            self.connectionMode = mode
-        } else {
-            self.connectionMode = .sameNetwork
-        }
-
-        let savedPort = defaults.integer(forKey: Self.portKey)
-        self.serverPort = (1024...65535).contains(savedPort) ? UInt16(savedPort) : 8080
-        self.captivePortalBypassEnabled = defaults.object(forKey: Self.captiveBypassKey) as? Bool ?? true
-
-        if let data = defaults.data(forKey: Self.configKey),
-           let decoded = try? JSONDecoder().decode(WirelessDisplayConfig.self, from: data) {
-            self.config = decoded
-        } else {
-            self.config = WirelessDisplayConfig()
-        }
-
         self.isVirtualDisplaySupported = virtualDisplayManager.isRuntimeSupported
 
         guard !AppDelegate.isRunningTests else { return }
@@ -133,13 +116,7 @@ public final class WirelessDisplayManager {
         return _isPreviewVisible
     }
 
-    // MARK: - Persistence & Live Config Sync
-
-    private func saveConfig() {
-        if let data = try? JSONEncoder().encode(config) {
-            UserDefaults.standard.set(data, forKey: Self.configKey)
-        }
-    }
+    // MARK: - Live Config Sync
 
     private func syncLiveServerConfig() {
         touchManager.updateTarget(displayID: activeDisplayID, isEnabled: config.allowTouch)

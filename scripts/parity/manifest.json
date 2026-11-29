@@ -895,6 +895,16 @@
     "desktop": "hidden",
     "deck": "internal"
   },
+  "AppPreferences.mac_hotkeys": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.wireless_display": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
   "AppPreferences.daemon_port": {
     "mac": "internal",
     "desktop": "internal",
