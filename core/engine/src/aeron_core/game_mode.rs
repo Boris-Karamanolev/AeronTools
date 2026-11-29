@@ -5,13 +5,14 @@ use std::time::{Duration, Instant};
 use aeron_protocols::models::{GameModePolicy, GameModeState};
 
 use super::{AeronCore, InnerState};
+use crate::sync::lock;
 
 const GAME_MODE_CACHE_TTL: Duration = Duration::from_secs(10);
 
 impl AeronCore {
     /// Sets the Game Mode policy and returns the resulting state.
     pub fn set_game_mode(&self, policy: GameModePolicy) -> Result<GameModeState, String> {
-        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        let mut guard = lock(&self.inner);
         let state = guard.backend.set_game_mode_policy(policy)?;
         guard.cached_game_mode = Some((Instant::now(), state.clone()));
         Ok(state)
@@ -20,7 +21,7 @@ impl AeronCore {
     /// The Game Mode state. Reading it can run a helper process, so it is cached briefly unless
     /// `refresh` asks for a fresh read (e.g. when a menu opens).
     pub fn game_mode_state(&self, refresh: bool) -> GameModeState {
-        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        let mut guard = lock(&self.inner);
         if refresh {
             guard.cached_game_mode = None;
         }

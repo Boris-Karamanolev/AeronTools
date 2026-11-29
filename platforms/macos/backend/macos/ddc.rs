@@ -13,6 +13,7 @@ use super::ffi::*;
 use super::private_fns::IOAVServiceI2CFn;
 use super::MacosBackend;
 use crate::ddc_queue::{DdcWriteQueue, Spacing};
+use crate::sync::lock;
 use crate::DdcReader;
 
 pub(super) struct AVServiceEntry {
@@ -72,7 +73,7 @@ impl MacDdcReader {
 
     /// Sends one request and reads the reply.
     fn transact(&self, request: &[u8], reply_len: usize) -> Option<Vec<u8>> {
-        let _bus = DDC_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _bus = lock(&DDC_BUS);
         let mut packet = request.to_vec();
         // SAFETY: the service is retained, and both buffers outlive their call.
         let sent = unsafe {
@@ -157,7 +158,7 @@ pub(super) fn write_queue(
     };
     DdcWriteQueue::new(Spacing::AfterEveryWrite(WRITE_SPACING), read_max, move |_, service: &RetainedCF, vcp, value| {
         // Returned so the bus stays held through the spacing: a read can't follow too closely.
-        let bus = DDC_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let bus = lock(&DDC_BUS);
         if let Some(write_fn) = av_write {
             let mut pkt = ddc::set_vcp_packet(vcp, value);
             // SAFETY: the service is retained, and the packet outlives the call.

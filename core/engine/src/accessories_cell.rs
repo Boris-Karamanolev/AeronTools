@@ -5,6 +5,8 @@ use std::sync::{Condvar, Mutex};
 
 use aeron_protocols::models::AccessoriesSnapshot;
 
+use crate::sync::{lock, recover};
+
 /// The published accessories snapshot. `version` grows with every change, so a UI can block in
 /// `wait_for_accessories_change` instead of polling for one.
 pub(crate) struct AccessoriesCell {
@@ -21,11 +23,11 @@ impl AccessoriesCell {
     }
 
     pub(crate) fn get(&self) -> AccessoriesSnapshot {
-        self.state.lock().expect("accessories mutex poisoned").0.clone()
+        lock(&self.state).0.clone()
     }
 
     pub(crate) fn publish(&self, latest: AccessoriesSnapshot) {
-        let mut guard = self.state.lock().expect("accessories mutex poisoned");
+        let mut guard = lock(&self.state);
         if guard.0 != latest {
             guard.0 = latest;
             guard.1 += 1;
@@ -35,18 +37,14 @@ impl AccessoriesCell {
 
     /// Releases every waiter, e.g. before quitting.
     pub(crate) fn bump(&self) {
-        let mut guard = self.state.lock().expect("accessories mutex poisoned");
+        let mut guard = lock(&self.state);
         guard.1 += 1;
         self.changed.notify_all();
     }
 
     pub(crate) fn wait_change(&self, seen: u64) -> u64 {
-        let guard = self.state.lock().expect("accessories mutex poisoned");
-        let guard = self
-            .changed
-            .wait_while(guard, |state| state.1 <= seen)
-            .expect("accessories mutex poisoned");
-        guard.1
+        let guard = lock(&self.state);
+        recover(self.changed.wait_while(guard, |state| state.1 <= seen)).1
     }
 }
 

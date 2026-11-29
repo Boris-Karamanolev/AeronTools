@@ -24,6 +24,7 @@ use crate::battery_alerts;
 use crate::hid_devices::HidManager;
 use crate::keep_awake::KeepAwake;
 use crate::preferences::{self, PrefsSaveState};
+use crate::sync::lock;
 use crate::watcher::{self, WatchWake};
 use crate::PlatformBackend;
 #[cfg(target_os = "linux")]
@@ -161,8 +162,8 @@ impl AeronCore {
     }
 
     fn schedule_preferences_save(&self, prefs: AppPreferences) {
-        let (lock, cvar) = &*self.prefs_saver;
-        if let Ok(mut guard) = lock.lock() {
+        let (saver, cvar) = &*self.prefs_saver;
+        if let Ok(mut guard) = saver.lock() {
             guard.pending = Some(prefs);
             guard.last_change = Instant::now();
             cvar.notify_one();
@@ -170,7 +171,7 @@ impl AeronCore {
     }
 
     pub fn snapshot(&self) -> AppSnapshot {
-        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        let mut guard = lock(&self.inner);
         let _ = Self::apply_keep_awake(&mut guard);
 
         let displays = guard.backend.displays().all().to_vec();
@@ -204,7 +205,7 @@ impl AeronCore {
     /// Reads the displays again and rescans accessories and docks. Waits for the scan.
     pub fn refresh_all(&self) {
         {
-            let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+            let mut guard = lock(&self.inner);
             guard.backend.refresh_displays();
             guard.cached_telemetry = None;
         }
@@ -213,7 +214,7 @@ impl AeronCore {
 
     /// The saved preferences, without the cost of a full snapshot.
     pub fn preferences(&self) -> AppPreferences {
-        self.inner.lock().expect("AeronCore mutex poisoned").preferences.clone()
+        lock(&self.inner).preferences.clone()
     }
 
     /// Replaces the preferences and saves them at once.
@@ -232,7 +233,7 @@ impl AeronCore {
     }
 
     fn apply_preferences(&self, prefs: AppPreferences) {
-        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        let mut guard = lock(&self.inner);
         guard.preferences = prefs;
         // A keep-awake rule may have been turned on or off.
         let _ = Self::apply_keep_awake(&mut guard);
@@ -240,38 +241,33 @@ impl AeronCore {
 
     pub fn prepare_for_termination(&self) {
         {
-            let (lock, cvar) = &*self.watch;
-            if let Ok(mut guard) = lock.lock() {
-                guard.shutdown = true;
-                cvar.notify_all();
-            }
+            let (wake, cvar) = &*self.watch;
+            lock(wake).shutdown = true;
+            cvar.notify_all();
         }
         self.hid_snapshot.bump();
         // Flush any pending debounced preferences to disk immediately
-        let (lock, cvar) = &*self.prefs_saver;
-        if let Ok(mut guard) = lock.lock() {
+        let (saver, cvar) = &*self.prefs_saver;
+        if let Ok(mut guard) = saver.lock() {
             if let Some(prefs) = guard.pending.take() {
                 guard.save(&prefs);
             }
             guard.shutdown = true;
             cvar.notify_all();
         }
-        if let Ok(mut hid) = self.hid.lock() {
-            hid.shutdown();
-        }
-        if let Ok(mut guard) = self.inner.lock() {
-            guard.keep_awake = KeepAwake::default();
-            if guard.caffeine.is_active {
-                let _ = guard.backend.set_caffeine_active(false);
-                guard.caffeine.is_active = false;
-            }
+        lock(&self.hid).shutdown();
+        let mut guard = lock(&self.inner);
+        guard.keep_awake = KeepAwake::default();
+        if guard.caffeine.is_active {
+            let _ = guard.backend.set_caffeine_active(false);
+            guard.caffeine.is_active = false;
         }
     }
 
     /// Power and temperatures, read at most once per `TELEMETRY_CACHE_TTL`. A UI that only shows
     /// sensors calls this instead of `snapshot`, which also reads Game Mode.
     pub fn telemetry(&self) -> (WattageSnapshot, ThermalSnapshot) {
-        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        let mut guard = lock(&self.inner);
         Self::read_telemetry(&mut guard)
     }
 

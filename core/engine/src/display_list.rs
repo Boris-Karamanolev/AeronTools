@@ -2,11 +2,12 @@
 //! scale a level to the monitor's range, queue the DDC/CI write, update the listed display.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use aeron_protocols::ddc::{self, vcp};
 use aeron_protocols::models::{ExternalDisplayInfo, InputSourceOption};
 
+use crate::sync::lock;
 use crate::PlatformBackend;
 
 /// The range assumed for a monitor that hasn't reported one. Most use 0-100.
@@ -15,10 +16,6 @@ pub(crate) const DEFAULT_VCP_MAX: u16 = 100;
 /// The maximum each monitor reported per VCP code, by `PlatformBackend::monitor_key`. Shared with
 /// the DDC/CI write queue, whose worker reads a maximum nobody has read yet.
 type Maxima = Arc<Mutex<HashMap<(String, u8), u16>>>;
-
-fn lock(maxima: &Maxima) -> MutexGuard<'_, HashMap<(String, u8), u16>> {
-    maxima.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 #[derive(Default)]
 pub struct DisplayList {
