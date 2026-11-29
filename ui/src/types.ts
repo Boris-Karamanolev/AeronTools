@@ -58,6 +58,13 @@ export interface ExternalDisplayInfo {
   isEnabled: boolean;
 }
 
+/** The laptop's own screen, which only the Mac app switches off. */
+export interface BuiltinDisplayState {
+  present: boolean;
+  isTurnedOff: boolean;
+  canTurnOff: boolean;
+}
+
 export interface FanReading {
   index: number;
   name: string;
@@ -211,7 +218,14 @@ export interface MxKeyboardState {
   keyActions: Record<string, AccessoryButtonAction>;
   /** The keyboard reported its backlight settings; until then those fields are placeholders. */
   backlightAvailable?: boolean;
-  keys?: { position: number; taskId: number; divertable: boolean }[];
+  keys?: MxKeyboardKey[];
+}
+
+/** One F-row key as the keyboard reports it. */
+export interface MxKeyboardKey {
+  position: number;
+  taskId: number;
+  divertable: boolean;
 }
 
 export interface LogitechGMouseState {
@@ -336,6 +350,8 @@ export interface AppSnapshot {
   platform: string;
   isSteamos: boolean;
   displays: ExternalDisplayInfo[];
+  /** Missing from an older daemon. */
+  builtinDisplay?: BuiltinDisplayState;
   accessories: AccessoriesSnapshot;
   wattage: WattageSnapshot;
   thermals: ThermalSnapshot;

@@ -29,6 +29,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check every model field is handled on each frontend
         run: node scripts/parity/check.mjs --report
+      - name: Check types.ts against the Rust models
+        run: node scripts/parity/check-types.mjs
 
   build-cross-platform:
     name: Build (${{ matrix.target_label }})
