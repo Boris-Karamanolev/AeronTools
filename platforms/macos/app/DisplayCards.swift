@@ -119,7 +119,7 @@ private struct DisplayOptionsMenu: View {
             if model.showInputSwitching && display.hasHardwareControl {
                 Section("Input") {
                     ForEach(model.inputChoices(for: display), id: \.self) { code in
-                        Toggle(InputSource.name(for: code), isOn: Binding(
+                        Toggle(ddcInputSourceName(code: code), isOn: Binding(
                             get: { display.currentInput == code },
                             set: { isOn in
                                 if isOn {

@@ -256,21 +256,12 @@ public final class DisplayHardwareManager: @unchecked Sendable {
         _ = dsSetBrightness?(displayID, clamped)
     }
 
-    /// Hardware brightness for an external monitor: DisplayServices for Apple displays, DDC/CI for the rest.
-    public func setExternalBrightness(for displayID: CGDirectDisplayID, level: Float) {
-        let clamped = max(0.0, min(1.0, level))
-        if supportsNativeBrightness(displayID), let setBrightnessFunc = dsSetBrightness, setBrightnessFunc(displayID, clamped) == 0 {
-            return
-        }
-        DDCController.shared.write(DDCVCP.brightness, value: UInt16((clamped * 100).rounded()), to: displayID)
-    }
-
     // MARK: - Software Dimming (Gamma)
 
     private var gammaFactors: [CGDirectDisplayID: Float] = [:]
 
-    /// Scales a display's output through its gamma table; 1 removes the effect. Used to dim below the hardware
-    /// minimum and as the brightness control for monitors without DDC/CI.
+    /// Scales a display's output through its gamma table; 1 removes the effect. The brightness control for
+    /// monitors without DDC/CI.
     public func setGammaFactor(_ factor: Float, for displayID: CGDirectDisplayID) {
         let clamped = max(0.05, min(1.0, factor))
         if clamped >= 0.999 {
@@ -307,24 +298,6 @@ public final class DisplayHardwareManager: @unchecked Sendable {
         var green = red
         var blue = red
         CGSetDisplayTransferByTable(displayID, 2, &red, &green, &blue)
-    }
-
-    // MARK: - Monitor Audio (DDC/CI, plus the matching CoreAudio device if the monitor exposes one)
-
-    public func setMonitorVolume(level: Float, displayID: CGDirectDisplayID, displayName: String) {
-        let clamped = max(0.0, min(1.0, level))
-        DDCController.shared.write(DDCVCP.volume, value: UInt16((clamped * 100).rounded()), to: displayID)
-        setCoreAudioDeviceVolumeIfMatched(displayName: displayName, volume: clamped)
-    }
-
-    public func setMonitorMuted(_ isMuted: Bool, displayID: CGDirectDisplayID, displayName: String) {
-        // MCCS audio mute: 1 = muted, 2 = unmuted.
-        DDCController.shared.write(DDCVCP.audioMute, value: isMuted ? 1 : 2, to: displayID)
-        setCoreAudioDeviceMuteIfMatched(displayName: displayName, isMuted: isMuted)
-    }
-
-    public func setInputSource(_ code: UInt8, for displayID: CGDirectDisplayID) {
-        DDCController.shared.write(DDCVCP.inputSource, value: UInt16(code), to: displayID)
     }
 
     // MARK: - Targeted CoreAudio Helper (Only Matches Monitor Name, NEVER Touches Headphones)

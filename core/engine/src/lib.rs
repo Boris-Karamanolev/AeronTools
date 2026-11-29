@@ -35,6 +35,7 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use aeron_protocols::ddc::{self, VcpValue};
 use aeron_protocols::dock_topology::DockLayout;
 use aeron_protocols::hidpp::MxWheelMode;
 use aeron_protocols::logitech_g::TriggerSettings;
@@ -51,6 +52,14 @@ use tracing::warn;
 
 const TELEMETRY_CACHE_TTL: Duration = Duration::from_millis(1500);
 const GAME_MODE_CACHE_TTL: Duration = Duration::from_secs(10);
+
+/// Reads DDC/CI values from one external display. It works without the engine lock: a value takes
+/// tens of milliseconds to read and a capabilities string several seconds.
+pub trait DdcReader: Send {
+    fn read(&self, vcp: u8) -> Option<VcpValue>;
+    /// The MCCS capabilities string, which lists the inputs and controls the monitor supports.
+    fn capabilities(&self) -> Option<String>;
+}
 
 pub trait PlatformBackend: Send {
     fn platform_name(&self) -> &'static str;
@@ -77,6 +86,10 @@ pub trait PlatformBackend: Send {
     fn poll_display_topology(&mut self, _auto_turn_off_builtin: bool) {}
     /// The id of the external display under the pointer, where the platform can tell.
     fn display_under_pointer(&self) -> Option<String> {
+        None
+    }
+    /// A DDC/CI reader for the display, if it has one.
+    fn ddc_reader(&mut self, _display_id: &str) -> Option<Box<dyn DdcReader>> {
         None
     }
 }
@@ -813,6 +826,26 @@ impl AeronCore {
             GameModePolicy::ForcedOn
         };
         self.set_game_mode_policy(next)
+    }
+
+    fn ddc_reader(&self, display_id: &str) -> Option<Box<dyn DdcReader>> {
+        self.inner.lock().expect("AeronCore mutex poisoned").backend.ddc_reader(display_id)
+    }
+
+    /// Whether the display answers DDC/CI.
+    pub fn display_has_ddc(&self, display_id: &str) -> bool {
+        self.ddc_reader(display_id).is_some()
+    }
+
+    /// Reads one DDC/CI value (VCP code) from the display.
+    pub fn read_display_vcp(&self, display_id: &str, vcp: u8) -> Option<VcpValue> {
+        self.ddc_reader(display_id)?.read(vcp)
+    }
+
+    /// The input sources the display lists in its capabilities string. Takes a few seconds.
+    pub fn display_input_sources(&self, display_id: &str) -> Option<Vec<u8>> {
+        let capabilities = self.ddc_reader(display_id)?.capabilities()?;
+        Some(ddc::input_sources_from_capabilities(&capabilities))
     }
 
     /// The saved preferences, without the cost of a full snapshot.

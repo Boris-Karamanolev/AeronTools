@@ -1350,6 +1350,24 @@ pub fn aeron_default_preferences() -> CoreAppPreferences {
     AppPreferences::default().into()
 }
 
+/// The MCCS name of a display input source (VCP 0x60 value), e.g. "HDMI 1".
+#[uniffi::export]
+pub fn ddc_input_source_name(code: u8) -> String {
+    aeron_protocols::ddc::input_source_name(code)
+}
+
+/// Inputs to offer when a monitor doesn't list its own.
+#[uniffi::export]
+pub fn ddc_common_input_sources() -> Vec<u8> {
+    aeron_protocols::ddc::COMMON_INPUT_SOURCES.to_vec()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct CoreVcpValue {
+    pub current: u16,
+    pub max: u16,
+}
+
 // MARK: - Shared Full Engine Object
 
 /// Thread-safe UniFFI wrapper around `aeron_platform::AeronCore`.
@@ -1505,6 +1523,23 @@ impl AeronEngine {
             .set_game_mode_policy(policy.into())
             .map(Into::into)
             .map_err(Into::into)
+    }
+
+    /// Whether the display answers DDC/CI. Blocks briefly; call off the main thread.
+    pub fn display_has_ddc(&self, display_id: String) -> bool {
+        self.core.display_has_ddc(&display_id)
+    }
+
+    /// Reads one DDC/CI value. Blocks for tens of milliseconds; call off the main thread.
+    pub fn read_display_vcp(&self, display_id: String, vcp: u8) -> Option<CoreVcpValue> {
+        self.core
+            .read_display_vcp(&display_id, vcp)
+            .map(|value| CoreVcpValue { current: value.current, max: value.max })
+    }
+
+    /// The inputs the display lists. Takes a few seconds; call off the main thread and cache it.
+    pub fn display_input_sources(&self, display_id: String) -> Option<Vec<u8>> {
+        self.core.display_input_sources(&display_id)
     }
 
     /// Game Mode alone, without a full snapshot. `refresh` skips the short cache.

@@ -18,7 +18,7 @@ use aeron_protocols::models::{
 use plist::Value as PlistValue;
 use tracing::{debug, info, warn};
 
-use crate::PlatformBackend;
+use crate::{DdcReader, PlatformBackend};
 
 // MARK: - CoreGraphics / IOKit / CoreFoundation FFI
 
@@ -572,6 +572,86 @@ impl Drop for RetainedCF {
     }
 }
 
+/// Serializes DDC/CI traffic to every monitor: commands that overlap get dropped or garbled.
+static DDC_BUS: Mutex<()> = Mutex::new(());
+
+/// Reads one external display over DDC/CI. Holds the bus only per command, so queued writes from
+/// a slider drag can go between the fragments of a several-second capabilities read.
+struct MacDdcReader {
+    service: RetainedCF,
+    write: IOAVServiceI2CFn,
+    read: IOAVServiceI2CFn,
+}
+
+impl MacDdcReader {
+    /// MCCS asks for ~40 ms before reading a reply and ~50 ms between commands.
+    const REPLY_DELAY: Duration = Duration::from_millis(40);
+    const COMMAND_SPACING: Duration = Duration::from_millis(50);
+
+    /// Sends one request and reads the reply.
+    fn transact(&self, request: &[u8], reply_len: usize) -> Option<Vec<u8>> {
+        let _bus = DDC_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut packet = request.to_vec();
+        // SAFETY: the service is retained, and both buffers outlive their call.
+        let sent = unsafe {
+            (self.write)(
+                self.service.0,
+                ddc::CHIP_ADDRESS as u32,
+                ddc::DATA_ADDRESS as u32,
+                packet.as_mut_ptr() as *mut c_void,
+                packet.len() as u32,
+            )
+        } == 0;
+        thread::sleep(Self::REPLY_DELAY);
+        let reply = sent.then(|| {
+            let mut buffer = vec![0u8; reply_len];
+            let status = unsafe {
+                (self.read)(
+                    self.service.0,
+                    ddc::CHIP_ADDRESS as u32,
+                    ddc::DATA_ADDRESS as u32,
+                    buffer.as_mut_ptr() as *mut c_void,
+                    buffer.len() as u32,
+                )
+            };
+            (status == 0).then_some(buffer)
+        });
+        thread::sleep(Self::COMMAND_SPACING);
+        reply.flatten()
+    }
+}
+
+impl DdcReader for MacDdcReader {
+    fn read(&self, vcp: u8) -> Option<ddc::VcpValue> {
+        (0..4).find_map(|_| {
+            self.transact(&ddc::get_vcp_packet(vcp), 12)
+                .and_then(|reply| ddc::parse_vcp_reply(&reply, vcp))
+        })
+    }
+
+    fn capabilities(&self) -> Option<String> {
+        let mut data: Vec<u8> = Vec::new();
+        let mut offset: u16 = 0;
+        while offset < 4096 {
+            let fragment = (0..5).find_map(|_| {
+                self.transact(&ddc::capabilities_packet(offset), 38)
+                    .and_then(|reply| ddc::parse_capabilities_fragment(&reply, offset))
+            });
+            let Some(fragment) = fragment else {
+                // A monitor that stops answering midway still gave a usable prefix.
+                return (!data.is_empty()).then(|| String::from_utf8_lossy(&data).into_owned());
+            };
+            if fragment.is_empty() {
+                break;
+            }
+            offset += fragment.len() as u16;
+            data.extend(fragment);
+        }
+        data.retain(|&byte| byte != 0);
+        Some(String::from_utf8_lossy(&data).into_owned())
+    }
+}
+
 struct DdcQueueState {
     pending: HashMap<(CGDirectDisplayID, u8), (RetainedCF, u16)>,
     last_sent: HashMap<(CGDirectDisplayID, u8), u16>,
@@ -622,6 +702,7 @@ impl DdcWriteQueue {
                     };
 
                     let ((_display_id, vcp), svc, val) = next_job;
+                    let _bus = DDC_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                     if let Some(write_fn) = av_write {
                         let mut pkt = ddc::set_vcp_packet(vcp, val);
                         unsafe {
@@ -1108,42 +1189,16 @@ impl MacosBackend {
         matches.first().map(|e| e.service)
     }
 
+    fn ddc_reader_for(&self, service: CFTypeRef) -> Option<MacDdcReader> {
+        Some(MacDdcReader {
+            service: RetainedCF::retain(service)?,
+            write: self.fns.av_write?,
+            read: self.fns.av_read?,
+        })
+    }
+
     fn ddc_read(&self, service: CFTypeRef, vcp: u8) -> Option<ddc::VcpValue> {
-        let (write_fn, read_fn) = (self.fns.av_write?, self.fns.av_read?);
-        for _ in 0..3 {
-            let mut pkt = ddc::get_vcp_packet(vcp);
-            let w = unsafe {
-                write_fn(
-                    service,
-                    ddc::CHIP_ADDRESS as u32,
-                    ddc::DATA_ADDRESS as u32,
-                    pkt.as_mut_ptr() as *mut c_void,
-                    pkt.len() as u32,
-                )
-            };
-            if w != 0 {
-                thread::sleep(Duration::from_millis(40));
-                continue;
-            }
-            thread::sleep(Duration::from_millis(40));
-            let mut reply = [0u8; 12];
-            let r = unsafe {
-                read_fn(
-                    service,
-                    ddc::CHIP_ADDRESS as u32,
-                    ddc::DATA_ADDRESS as u32,
-                    reply.as_mut_ptr() as *mut c_void,
-                    reply.len() as u32,
-                )
-            };
-            if r == 0 {
-                if let Some(val) = ddc::parse_vcp_reply(&reply, vcp) {
-                    return Some(val);
-                }
-            }
-            thread::sleep(Duration::from_millis(40));
-        }
-        None
+        self.ddc_reader_for(service)?.read(vcp)
     }
 }
 
@@ -1652,6 +1707,13 @@ impl PlatformBackend for MacosBackend {
 
     fn read_dock_layouts(&self) -> (DockLayout, DockLayout) {
         crate::macos_dock::scan_macos_usb_docks()
+    }
+
+    fn ddc_reader(&mut self, display_id: &str) -> Option<Box<dyn DdcReader>> {
+        let id = parse_cg_id(display_id)?;
+        let service = self.av_service_for_write(id)?;
+        let reader = self.ddc_reader_for(service)?;
+        Some(Box::new(reader))
     }
 }
 

@@ -4,67 +4,6 @@ import Foundation
 import Testing
 @testable import AeronTools
 
-// MARK: - DDC Protocol
-
-@Suite("DDC/CI packet framing and parsing")
-struct DDCProtocolTests {
-    @Test("XOR checksum starts from the 0x6E ^ 0x51 seed and covers every packet byte")
-    func checksumComputation() {
-        let bytes: [UInt8] = [0x82, 0x01, 0x10]
-        let checksum: UInt8 = (0x6E ^ 0x51) ^ 0x82 ^ 0x01 ^ 0x10
-        #expect(DDCProtocol.checksummed(bytes) == bytes + [checksum])
-    }
-
-    @Test("GET VCP request is 4 bytes with a valid seeded checksum")
-    func getRequestLayout() {
-        let packet = DDCProtocol.getVCPPacket(DDCVCP.brightness)
-        // Typed apart from the macro: inferring the checksum's type inside #expect times out on some compilers.
-        let checksum: UInt8 = (0x6E ^ 0x51) ^ 0x82 ^ 0x01 ^ 0x10
-        let expected: [UInt8] = [0x82, 0x01, 0x10, checksum]
-        #expect(packet == expected)
-    }
-
-    @Test("SET VCP request splits a 16-bit value into high and low bytes")
-    func setRequestLayout() {
-        let packet = DDCProtocol.setVCPPacket(DDCVCP.brightness, value: 0x012C)
-        let body: [UInt8] = [0x84, 0x03, 0x10, 0x01, 0x2C]
-        #expect(packet == DDCProtocol.checksummed(body))
-    }
-
-    @Test("Valid VCP reply decodes current and maximum values")
-    func parseValidVCPReply() {
-        let reply = makeReply(resultCode: 0x00, vcpCode: DDCVCP.brightness, max: 100, current: 73)
-        let reading = DDCProtocol.parseVCPReply(reply, vcp: DDCVCP.brightness)
-        #expect(reading?.current == 73)
-        #expect(reading?.max == 100)
-    }
-
-    @Test("VCP reply for a different code or an unsupported feature is rejected")
-    func rejectMismatchedOrUnsupportedVCP() {
-        let wrongCode = makeReply(resultCode: 0x00, vcpCode: DDCVCP.volume, max: 100, current: 50)
-        #expect(DDCProtocol.parseVCPReply(wrongCode, vcp: DDCVCP.brightness) == nil)
-
-        let unsupported = makeReply(resultCode: 0x01, vcpCode: DDCVCP.brightness, max: 100, current: 50)
-        #expect(DDCProtocol.parseVCPReply(unsupported, vcp: DDCVCP.brightness) == nil)
-    }
-
-    @Test("MCCS capabilities string extracts VCP 60 input source codes")
-    func parseCapabilitiesInputSources() {
-        let caps = "(prot(monitor)type(lcd)vcp(10 12 60( 0F 11 12 )DF)mccs_ver(2.2))"
-        #expect(DDCProtocol.inputSources(fromCapabilities: caps) == [0x0F, 0x11, 0x12])
-        #expect(DDCProtocol.inputSources(fromCapabilities: "(vcp(10 12))").isEmpty)
-    }
-
-    private func makeReply(resultCode: UInt8, vcpCode: UInt8, max: UInt16, current: UInt16) -> [UInt8] {
-        [
-            0x6E, 0x88, 0x02, resultCode, vcpCode, 0x00,
-            UInt8(max >> 8), UInt8(max & 0xFF),
-            UInt8(current >> 8), UInt8(current & 0xFF),
-            0x00
-        ]
-    }
-}
-
 // MARK: - Brightness Schedule
 
 @Suite("Day and night brightness schedule")
