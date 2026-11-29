@@ -1,5 +1,8 @@
 import AppKit
 import ApplicationServices
+import IOKit.hid
+
+// MARK: - Accessibility
 
 /// Single source of truth for the Accessibility permission, which event taps and synthesized input require.
 /// Event-driven: rechecked on the system's accessibility-change distributed notification and whenever
@@ -60,6 +63,25 @@ final class AccessibilityPermission {
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
             refresh()
+        }
+    }
+}
+
+// MARK: - Input Monitoring
+
+/// HID access for the engine's input loop. macOS posts no change notification, so the settings
+/// screen re-checks when the app becomes active.
+enum InputMonitoringPermission {
+    static var isGranted: Bool {
+        IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
+    }
+
+    static func request() {
+        Task.detached(priority: .utility) {
+            _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+        }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+            NSWorkspace.shared.open(url)
         }
     }
 }
