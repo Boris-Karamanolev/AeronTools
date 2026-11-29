@@ -1,0 +1,92 @@
+//! `DeviceWrite`, a setting change queued for a session, and how a new one replaces older ones.
+
+// Input sessions run only on macOS. The device manager compiles their types everywhere so its
+// setters read the same on every platform; elsewhere they are never started.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
+
+use aeron_protocols::hidpp::MxWheelMode;
+use aeron_protocols::logitech_g::TriggerSettings;
+use aeron_protocols::logitech_keyboard::BacklightEffect;
+
+pub enum DeviceWrite {
+    Reapply,
+    MxDpi(u16),
+    MxSmartShift {
+        mode: MxWheelMode,
+        enabled: bool,
+        threshold: u8,
+    },
+    /// Backlight function 1. `duration_seconds` is `None` unless the timeout itself changed, so a
+    /// level change doesn't overwrite the keyboard's separate typing and charging timeouts.
+    KeyboardBacklightConfig {
+        enabled: bool,
+        auto_brightness: bool,
+        battery_saving: bool,
+        level: u8,
+        duration_seconds: Option<u16>,
+    },
+    /// Backlight function 3. Sent on its own: re-sending it restarts animated effects.
+    KeyboardBacklightEffect(BacklightEffect),
+    /// Re-read the backlight after the keyboard reported a change made on it.
+    KeyboardReadBacklight,
+    KeyboardFn {
+        standard: bool,
+        host: u8,
+    },
+    GDpi { dpi: u16, lod: u8 },
+    GReportRate(u16),
+    GTriggers(TriggerSettings),
+}
+
+impl DeviceWrite {
+    /// Queues `self`, dropping an older queued write it supersedes so a burst of slider changes
+    /// sends only the newest value.
+    pub fn queue_into(self, pending: &mut Vec<DeviceWrite>) {
+        match self {
+            DeviceWrite::KeyboardBacklightConfig {
+                enabled,
+                auto_brightness,
+                battery_saving,
+                level,
+                duration_seconds,
+            } => {
+                let mut duration = duration_seconds;
+                pending.retain(|write| match write {
+                    DeviceWrite::KeyboardBacklightConfig {
+                        duration_seconds: older,
+                        ..
+                    } => {
+                        duration = duration.or(*older);
+                        false
+                    }
+                    _ => true,
+                });
+                pending.push(DeviceWrite::KeyboardBacklightConfig {
+                    enabled,
+                    auto_brightness,
+                    battery_saving,
+                    level,
+                    duration_seconds: duration,
+                });
+            }
+            DeviceWrite::KeyboardBacklightEffect(_) => {
+                pending.retain(|write| !matches!(write, DeviceWrite::KeyboardBacklightEffect(_)));
+                pending.push(self);
+            }
+            DeviceWrite::KeyboardReadBacklight => {
+                if !pending.iter().any(|write| matches!(write, DeviceWrite::KeyboardReadBacklight)) {
+                    pending.push(self);
+                }
+            }
+            DeviceWrite::KeyboardFn { .. } => {
+                pending.retain(|write| !matches!(write, DeviceWrite::KeyboardFn { .. }));
+                pending.push(self);
+            }
+            DeviceWrite::MxDpi(_) => {
+                pending.retain(|write| !matches!(write, DeviceWrite::MxDpi(_)));
+                pending.push(self);
+            }
+            other => pending.push(other),
+        }
+    }
+}

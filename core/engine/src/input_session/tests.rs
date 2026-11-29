@@ -1,0 +1,55 @@
+//! Unit tests: telling this app's own replies from device events, and coalescing queued writes.
+
+use aeron_protocols::hidpp::SOFTWARE_ID;
+use aeron_protocols::logitech_keyboard::BacklightEffect;
+
+use super::session::is_own_reply;
+use super::DeviceWrite;
+
+#[test]
+fn drops_replies_to_this_app_and_keeps_device_events() {
+    // Feature reply carrying this app's software ID.
+    assert!(is_own_reply(&[0x11, 0x02, 0x08, 0x10 | SOFTWARE_ID, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    // Error reply to this app's request.
+    assert!(is_own_reply(&[0x11, 0x02, 0xFF, 0x08, 0x10 | SOFTWARE_ID, 0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    // HID++ 1.0 register write reply.
+    assert!(is_own_reply(&[0x10, 0xFF, 0x80, 0x00, 0x00, 0x00, 0x00]));
+    // Diverted button event: software ID 0.
+    assert!(!is_own_reply(&[0x11, 0x02, 0x08, 0x00, 0x00, 0x53, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    // Receiver link notification.
+    assert!(!is_own_reply(&[0x10, 0x02, 0x41, 0x04, 0x61, 0x40, 0x00]));
+}
+
+fn config(level: u8, duration: Option<u16>) -> DeviceWrite {
+    DeviceWrite::KeyboardBacklightConfig {
+        enabled: true,
+        auto_brightness: false,
+        battery_saving: false,
+        level,
+        duration_seconds: duration,
+    }
+}
+
+#[test]
+fn slider_burst_keeps_only_the_newest_level_and_any_duration_change() {
+    let mut pending = Vec::new();
+    config(2, Some(30)).queue_into(&mut pending);
+    config(3, None).queue_into(&mut pending);
+    DeviceWrite::KeyboardBacklightEffect(BacklightEffect::Breathing).queue_into(&mut pending);
+    config(5, None).queue_into(&mut pending);
+    DeviceWrite::KeyboardBacklightEffect(BacklightEffect::Waves).queue_into(&mut pending);
+    assert_eq!(pending.len(), 2);
+    assert!(matches!(
+        pending[0],
+        DeviceWrite::KeyboardBacklightConfig { level: 5, duration_seconds: Some(30), .. }
+    ));
+    assert!(matches!(pending[1], DeviceWrite::KeyboardBacklightEffect(BacklightEffect::Waves)));
+}
+
+#[test]
+fn other_writes_are_kept_in_order() {
+    let mut pending = Vec::new();
+    DeviceWrite::GReportRate(500).queue_into(&mut pending);
+    DeviceWrite::GReportRate(1000).queue_into(&mut pending);
+    assert_eq!(pending.len(), 2);
+}
