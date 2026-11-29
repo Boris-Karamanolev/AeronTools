@@ -111,10 +111,12 @@ export const aeronApi = {
       : httpJson("/api/caffeine", "POST", { active, durationSeconds });
   },
 
+  // The daemon's HTTP API has no toggle calls, so outside Tauri a toggle reads the state and
+  // sets the opposite.
   toggleCaffeine(): Promise<AppSnapshot> {
     return isTauriRuntime()
       ? invoke("toggle_caffeine")
-      : httpJson("/api/caffeine", "POST", { active: true, durationSeconds: null });
+      : aeronApi.getSnapshot().then((s) => aeronApi.setCaffeine(!s.caffeine.isActive, null));
   },
 
   setGameModePolicy(policy: GameModePolicy): Promise<AppSnapshot> {
@@ -126,7 +128,11 @@ export const aeronApi = {
   toggleGameModeForced(): Promise<AppSnapshot> {
     return isTauriRuntime()
       ? invoke("toggle_game_mode_forced")
-      : httpJson("/api/game-mode", "POST", { policy: "forcedOn" });
+      : aeronApi
+          .getSnapshot()
+          .then((s) =>
+            aeronApi.setGameModePolicy(s.gameMode.policy === "forcedOn" ? "automatic" : "forcedOn")
+          );
   },
 
   updatePreferences(prefs: AppPreferences): Promise<AppSnapshot> {
