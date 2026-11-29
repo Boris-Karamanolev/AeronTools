@@ -11,8 +11,9 @@
   scroll speed, thumbwheel actions, Middle/Back/Forward remaps and hold-and-drag gestures. Check scroll and thumbwheel
   direction (a sign flip each if wrong) and the thumbwheel's horizontal-scroll speed (2 px per step is a guess).
 - [ ] **G2 Superstrike: test 8 kHz report rate.** Only 1 kHz and 2 kHz have been tried; some receivers need a special
-  mode for 8 kHz. Its report rate is currently 125 Hz — set it back to 1000 Hz unless that was intended.
+  mode for 8 kHz.
 - [ ] **G2 Superstrike: test the onboard-profile write with the USB cable connected.** The profile stores report rate
   twice (probably wired and wireless); the app writes the same value to both.
 - [ ] **G2 Superstrike over USB cable.** The G515 is found over its cable (its own product ID, HID++ index 0xFF);
-  the G2 needs its wired product ID added to `wiredProductIDs` the same way.
+  the G2 needs its wired product ID added next to `G515_WIRED_PRODUCT_ID` and matched the same way in
+  `core/engine/src/hid_devices/logitech/discovery.rs`.
