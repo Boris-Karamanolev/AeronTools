@@ -420,3 +420,80 @@ mod tests {
         assert_eq!(parse_trigger_settings(&reply), Some(settings));
     }
 }
+
+/// Packet builders and reply parsers against the recorded traffic in `fixtures/`.
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use crate::hidpp::{self, SOFTWARE_ID};
+    use crate::trace::fixture;
+
+    #[test]
+    fn g502_sensor_dpi_and_report_rates() {
+        let trace = fixture("g502_x_lightspeed_scan");
+        let index = |feature| hidpp::parse_feature_index_reply(trace.reply_to(&hidpp::get_feature_index_packet(1, feature)).unwrap());
+        assert_eq!(index(FEATURE_EXTENDED_DPI), Some(0x0A));
+        assert_eq!(index(FEATURE_EXTENDED_REPORT_RATE), Some(0x0B));
+        assert_eq!(index(FEATURE_ONBOARD_PROFILES), Some(0x0C));
+        assert_eq!(index(FEATURE_ANALOG_TRIGGERS), None);
+
+        let dpi = trace.reply_to(&hidpp::make_long_packet(1, 0x0A, 5, SOFTWARE_ID, &[0])).unwrap();
+        assert_eq!(parse_sensor_dpi(dpi), Some(SensorDpi { dpi: 2400, lift_off_distance: 2 }));
+
+        let rates = trace.reply_to(&hidpp::make_long_packet(1, 0x0B, 1, SOFTWARE_ID, &[])).unwrap();
+        assert_eq!(parse_supported_report_rates(rates), [125, 250, 500, 1000, 2000]);
+        let rate = trace.reply_to(&hidpp::make_long_packet(1, 0x0B, 2, SOFTWARE_ID, &[])).unwrap();
+        assert_eq!(parse_report_rate(rate), Some(1000));
+        assert_eq!(report_rate_index(1000), Some(3));
+    }
+
+    fn read(sector: u16, offset: usize) -> [u8; 20] {
+        hidpp::make_long_packet(1, 0x0C, 5, SOFTWARE_ID, &read_memory_params(sector, offset))
+    }
+
+    fn sector(trace: &crate::trace::Trace, pass: usize) -> Vec<u8> {
+        let chunks: Vec<Vec<u8>> = sector_read_offsets(255)
+            .into_iter()
+            .map(|offset| trace.replies_to(&read(1, offset))[pass][4..20].to_vec())
+            .collect();
+        assemble_sector(&chunks, 255).unwrap()
+    }
+
+    #[test]
+    fn g502_onboard_profile_patch_matches_the_recorded_write() {
+        let trace = fixture("g502_x_onboard_profile_save");
+        let info = trace.reply_to(&hidpp::make_long_packet(1, 0x0C, 0, SOFTWARE_ID, &[])).unwrap();
+        let info = parse_onboard_profiles_info(info).unwrap();
+        assert_eq!(info, OnboardProfilesInfo { profile_format: SUPPORTED_PROFILE_FORMAT, sector_size: 255 });
+
+        let mut directory = Vec::new();
+        for offset in [0, 16] {
+            directory.extend_from_slice(&trace.reply_to(&read(0, offset)).unwrap()[4..20]);
+        }
+        assert_eq!(first_enabled_profile_sector(&directory), Some(1));
+
+        let original = sector(&trace, 0);
+        assert!(has_valid_crc(&original));
+        assert_eq!(&original[60..64], &key_binding(0x4F, 0), "back button bound to a key");
+
+        let patch = ProfilePatch {
+            dpi: Some(2400),
+            report_rate_hz: Some(1000),
+            triggers: Some(TriggerSettings::default()),
+            button_bindings: HashMap::from([
+                (SIDE_BUTTON_BACK, mouse_button_binding(SIDE_BUTTON_BACK)),
+                (SIDE_BUTTON_FORWARD, mouse_button_binding(SIDE_BUTTON_FORWARD)),
+            ]),
+        };
+        let patched = patched_profile_sector(&original, &patch).unwrap();
+        assert!(has_valid_crc(&patched));
+        assert_eq!(sector(&trace, 1), patched, "read-back differs from the patch");
+
+        let start = hidpp::make_long_packet(1, 0x0C, 6, SOFTWARE_ID, &write_memory_start_params(1, 255));
+        assert!(trace.reply_to(&start).is_some());
+        for chunk in patched.chunks(16) {
+            let write = hidpp::make_long_packet(1, 0x0C, 7, SOFTWARE_ID, chunk);
+            assert!(trace.reply_to(&write).is_some(), "recorded write differs at a chunk");
+        }
+    }
+}

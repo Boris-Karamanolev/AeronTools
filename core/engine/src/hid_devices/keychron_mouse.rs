@@ -13,7 +13,7 @@ const KEYCHRON_TIMEOUT_MS: i32 = 1000;
 const KEYCHRON_ROUTED_TIMEOUT_MS: i32 = 300;
 
 pub(super) struct KeychronLink {
-    dev: HidDevice,
+    dev: Box<dyn HidTransport + Send>,
     routed: bool,
     /// Settings and power were read during this link.
     loaded: bool,
@@ -23,7 +23,7 @@ pub(super) struct KeychronLink {
 
 impl HidManager {
     /// `Err` means the handle itself failed (device gone or re-enumerated); `Ok(None)` is no reply.
-    pub(super) fn keychron_request(dev: &HidDevice, pkt: &[u8; 64]) -> Result<Option<Vec<u8>>, ()> {
+    pub(super) fn keychron_request(dev: &dyn HidTransport, pkt: &[u8; 64]) -> Result<Option<Vec<u8>>, ()> {
         let mut with_id = [0u8; 65];
         with_id[0] = 0x00;
         with_id[1..].copy_from_slice(pkt);
@@ -59,7 +59,7 @@ impl HidManager {
     /// scan opens the device again.
     pub(super) fn keychron_send(&mut self, path: &str, pkt: &[u8; 64]) -> Option<Vec<u8>> {
         let link = self.keychron_links.get(path)?;
-        match Self::keychron_request(&link.dev, pkt) {
+        match Self::keychron_request(link.dev.as_ref(), pkt) {
             Ok(reply) => reply,
             Err(()) => {
                 self.keychron_links.remove(path);
@@ -152,7 +152,7 @@ impl HidManager {
             self.keychron_links.insert(
                 path.to_string(),
                 KeychronLink {
-                    dev,
+                    dev: Box::new(dev),
                     routed,
                     loaded: false,
                     last_power: None,
@@ -331,7 +331,7 @@ impl HidManager {
         self.keychron_links.insert(
             path.to_string(),
             KeychronLink {
-                dev,
+                dev: Box::new(dev),
                 routed,
                 loaded: false,
                 last_power: None,
@@ -468,5 +468,106 @@ impl HidManager {
             }
         }
         accessory_store::save(&self.state, &self.stored);
+    }
+}
+
+/// The Keychron link against the recorded traffic in `core/protocols/fixtures`.
+#[cfg(test)]
+mod replay_tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::hid_transport::replay::Replay;
+    use aeron_protocols::trace::{fixture, Trace};
+
+    fn link(manager: &mut HidManager, replay: &Arc<Replay>, loaded: bool) {
+        manager.keychron_links.insert(
+            "rx".to_string(),
+            KeychronLink {
+                dev: Box::new(Arc::clone(replay)),
+                routed: true,
+                loaded,
+                last_power: None,
+                retry_after: None,
+            },
+        );
+    }
+
+    #[test]
+    fn receiver_scan_reads_power_and_settings_once_per_link() {
+        let replay = Replay::shared(fixture("keychron_m3_mini_receiver_scan"));
+        #[cfg(target_os = "macos")]
+        replay.then(fixture("keychron_m3_mini_buttons_asleep"));
+        let mut manager = HidManager::for_tests();
+        link(&mut manager, &replay, false);
+        let mut seen = ScanSeen::default();
+        manager.probe_keychron("rx", true, &mut seen);
+        replay.assert_done();
+
+        assert!(seen.keychron);
+        assert_eq!(manager.keychron_path, Some(("rx".to_string(), true)));
+        let mouse = &manager.state.keychron_m3_mini;
+        assert!(mouse.connected);
+        assert_eq!(mouse.connection, Some(AccessoryConnection::Wireless4k));
+        assert_eq!(mouse.battery_percent, Some(75));
+        assert!(!mouse.is_charging);
+        assert_eq!(mouse.max_report_rate_hz, 4000);
+        assert_eq!(mouse.stage_dpis, [400, 800, 1600, 3200, 6400]);
+        assert_eq!(mouse.active_stage, 2);
+        assert_eq!(mouse.report_rate_hz, 1000);
+        assert_eq!(mouse.lift_off_mm, 1);
+        assert!(mouse.motion_sync);
+        assert!(!mouse.angle_snapping);
+        assert!(manager.keychron_settings_block.is_some());
+        let link = &manager.keychron_links["rx"];
+        assert!(link.loaded);
+        assert!(link.last_power.is_some());
+    }
+
+    #[test]
+    fn a_loaded_link_only_asks_the_receiver() {
+        // Already read during this link and power is fresh: one receiver query, the mouse is left asleep.
+        let mut trace = fixture("keychron_m3_mini_receiver_scan");
+        trace.exchanges.truncate(1);
+        let replay = Replay::shared(trace);
+        let mut manager = HidManager::for_tests();
+        link(&mut manager, &replay, true);
+        manager.keychron_links.get_mut("rx").unwrap().last_power = Some(Instant::now());
+        let mut seen = ScanSeen::default();
+        manager.probe_keychron("rx", true, &mut seen);
+        replay.assert_done();
+        assert!(seen.keychron);
+    }
+
+    #[test]
+    fn buffered_reports_apply_the_dpi_button_and_notice_the_mouse_leaving() {
+        let replay = Replay::shared(fixture("keychron_m3_mini_buffered_reports"));
+        let mut manager = HidManager::for_tests();
+        link(&mut manager, &replay, true);
+        manager.drain_keychron_reports("rx");
+        replay.assert_done();
+
+        let mouse = &manager.state.keychron_m3_mini;
+        assert_eq!(mouse.battery_percent, Some(90));
+        assert!(mouse.is_charging);
+        assert_eq!(mouse.active_stage, 3);
+        assert!(!manager.keychron_links["rx"].loaded, "read again on the next link");
+    }
+
+    #[test]
+    fn a_failed_read_drops_the_handle() {
+        let replay = Replay::shared(
+            Trace::parse(&format!(
+                "> 00 {}\n< error\n",
+                aeron_protocols::trace::hex(&keychron::packet(keychron::Command::POWER, false, &[]))
+            ))
+            .unwrap(),
+        );
+        let mut manager = HidManager::for_tests();
+        link(&mut manager, &replay, true);
+        let pkt = keychron::packet(keychron::Command::POWER, false, &[]);
+        assert_eq!(manager.keychron_send("rx", &pkt), None);
+        replay.assert_done();
+        assert!(!manager.keychron_links.contains_key("rx"), "the next scan opens it again");
     }
 }

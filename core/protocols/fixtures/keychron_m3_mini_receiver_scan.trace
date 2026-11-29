@@ -1,0 +1,21 @@
+# Keychron M3 Mini 4K behind its 4K receiver (3434:D038), first scan of the link.
+# Requests are 65 bytes: report ID 00, then the 64-byte packet ending in its 0xA1 - sum checksum.
+# Routed requests (bit 40 on the command) go through the receiver to the mouse.
+# Reconstructed from the Keychron 4K packet format, not captured.
+
+# Receiver power/link query, not routed: link state 0A (mouse linked).
+> 00 01 00 81 01 00*59 1E
+< 01 00 81 01 0A 00*58 14
+
+# Firmware/version, routed: model 0622 (M3 Mini 4K).
+> 00 40 00 81 00*60 E0
+< 40 00 81 00 22 06 01 04 00*55 B3
+
+# Power, routed: not charging, 75 %, stage 2 active, max rate code 5 (4000 Hz).
+> 00 41 00 81 01 00*59 DE
+< 41 00 81 01 00 00 4B 00 02 00 05 00*52 8C
+
+# Settings block, routed: motion sync on, 1000 Hz (code 3), five stages
+# (400, 800, 1600, 3200, 6400 DPI, X and Y), stage 2 active, lift-off 1 mm.
+> 00 44 00 81 01 00*59 DB
+< 44 00 B5 01 20 03 1F 02 90 01 90 01 20 03 20 03 40 06 40 06 80 0C 80 0C 00 19 00 19 00*15 01 00*19 24

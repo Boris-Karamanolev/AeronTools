@@ -206,3 +206,84 @@ mod tests {
         assert_eq!(report_rate_code(1000), Some(3));
     }
 }
+
+/// Packet builders and reply parsers against the recorded traffic in `fixtures/`.
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use crate::trace::fixture;
+
+    /// hidapi writes report ID 0 ahead of the 64-byte packet.
+    fn on_wire(pkt: [u8; PACKET_LENGTH]) -> Vec<u8> {
+        let mut out = vec![0x00];
+        out.extend_from_slice(&pkt);
+        out
+    }
+
+    #[test]
+    fn receiver_scan_link_version_power_and_settings() {
+        let trace = fixture("keychron_m3_mini_receiver_scan");
+        let link_pkt = packet(Command::POWER, false, &[]);
+        let link = trace.reply_to(&on_wire(link_pkt)).unwrap();
+        assert!(is_reply(link, &link_pkt));
+        assert_eq!(link[4], LINKED_STATE);
+
+        let version_pkt = packet(Command::VERSION, true, &[]);
+        let version = trace.reply_to(&on_wire(version_pkt)).unwrap();
+        assert!(is_reply(version, &version_pkt));
+        assert_eq!(u16::from_le_bytes([version[4], version[5]]), M3_MINI_MODEL_ID);
+
+        let power_pkt = packet(Command::POWER, true, &[]);
+        let power = trace.reply_to(&on_wire(power_pkt)).unwrap();
+        assert!(is_reply(power, &power_pkt));
+        // The receiver's own power reply is not the routed one.
+        assert!(!is_reply(link, &power_pkt));
+        assert_eq!(
+            PowerReply::parse(power),
+            Some(PowerReply { percent: Some(75), is_charging: false, active_stage: 2, max_report_rate_hz: Some(4000) })
+        );
+
+        let settings_pkt = packet(Command::READ_SETTINGS, true, &[]);
+        let block = KeychronSettingsBlock::parse(trace.reply_to(&on_wire(settings_pkt)).unwrap()).unwrap();
+        assert_eq!(block.stage_count(), 5);
+        assert_eq!((0..5).map(|i| block.dpi(i)).collect::<Vec<_>>(), [400, 800, 1600, 3200, 6400]);
+        assert_eq!(block.active_stage(), 2);
+        assert_eq!(block.report_rate_hz(), Some(1000));
+        assert_eq!(block.lift_off_mm(), 1);
+        assert!(block.motion_sync());
+        assert!(!block.angle_snapping());
+
+        // Writing back unchanged values leaves the block as read.
+        let mut copy = block.clone();
+        copy.set_dpi(2, 1600);
+        copy.set_report_rate_hz(1000);
+        copy.set_motion_sync(true);
+        copy.set_angle_snapping(false);
+        assert_eq!(copy, block);
+    }
+
+    #[test]
+    fn every_recorded_packet_carries_a_valid_checksum() {
+        for name in ["keychron_m3_mini_receiver_scan", "keychron_m3_mini_buffered_reports", "keychron_m3_mini_buttons_asleep"] {
+            let trace = fixture(name);
+            let requests = trace.exchanges.iter().filter_map(|e| e.request.as_deref()).map(|r| &r[1..]);
+            for pkt in requests.chain(trace.reports()) {
+                assert_eq!(pkt.len(), PACKET_LENGTH, "{name}");
+                assert_eq!(pkt.iter().fold(0u8, |acc, &b| acc.wrapping_add(b)), 0xA1, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn buffered_power_report_from_the_dpi_button() {
+        let trace = fixture("keychron_m3_mini_buffered_reports");
+        let reports = trace.reports();
+        assert_eq!(reports[0][0], Command::POWER.id | ROUTE_BIT);
+        assert_eq!(
+            PowerReply::parse(reports[0]),
+            Some(PowerReply { percent: Some(90), is_charging: true, active_stage: 3, max_report_rate_hz: Some(4000) })
+        );
+        assert_eq!(reports[1][0] & ROUTE_BIT, 0, "from the receiver itself");
+        assert_ne!(reports[1][4], LINKED_STATE);
+    }
+}

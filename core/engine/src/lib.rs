@@ -7,6 +7,7 @@ pub mod hid_devices;
 mod net_link;
 mod accessory_store;
 mod hid_input;
+mod hid_transport;
 pub mod host_actions;
 mod input_session;
 pub mod keep_awake;

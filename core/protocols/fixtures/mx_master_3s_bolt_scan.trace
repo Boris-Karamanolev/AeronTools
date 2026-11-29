@@ -1,0 +1,55 @@
+# MX Master 3S in slot 1 of a Logi Bolt receiver (046D:C548), the other five slots empty.
+# The device manager's scan: receiver pairing records over HID++ 1.0, then the awake mouse over HID++ 2.0.
+# Reconstructed from the HID++ 1.0 register and HID++ 2.0 feature documentation, not captured.
+
+# Slot 1 pairing info (register B5, sub 51): kind 2 (mouse), wireless PID B034.
+> 10 FF 83 B5 51 00 00
+< 11 FF 83 B5 51 02 34 B0 00 00 00 01 0A 00*7
+
+# Slot 1 name (sub 61, page 1): 12 bytes.
+> 10 FF 83 B5 61 01 00
+< 11 FF 83 B5 61 01 0C "MX Master 3S" 00
+
+# IRoot.getFeature(DeviceName 0005) -> index 3.
+> 11 01 00 0A 00 05 00*14
+< 11 01 00 0A 03 00*15
+> 11 01 03 0A 00*16   # getDeviceNameCount
+< 11 01 03 0A 0C 00*15
+> 11 01 03 1A 00*16   # getDeviceName(0)
+< 11 01 03 1A "MX Master 3S" 00*4
+> 11 01 03 2A 00*16   # getDeviceType
+< 11 01 03 2A 03 00*15   # 3 = mouse
+
+# UnifiedBattery 1004 at index 6. getStatus: 85 %, level flags 08 (good), discharging.
+> 11 01 00 0A 10 04 00*14
+< 11 01 00 0A 06 00 02 00*13
+> 11 01 06 1A 00*16
+< 11 01 06 1A 55 08 00*14
+
+# SmartShift Enhanced 2111 at index 10, looked up twice (found, then is_enhanced).
+> 11 01 00 0A 21 11 00*14
+< 11 01 00 0A 0A 00*15
+> 11 01 00 0A 21 11 00*14
+< 11 01 00 0A 0A 00*15
+
+# AdjustableDPI 2201 at index 9. getSensorDpi(0): 1600 now, 1000 default.
+> 11 01 00 0A 22 01 00*14
+< 11 01 00 0A 09 00 02 00*13
+> 11 01 09 2A 00*16
+< 11 01 09 2A 00 06 40 03 E8 00*11
+
+# getRatchetControlMode: ratchet, auto-disengage at 10, torque 50.
+> 11 01 0A 1A 00*16
+< 11 01 0A 1A 02 0A 32 00*13
+
+# Slots 2-6: HID++ 1.0 error 02 (invalid address), nothing paired.
+> 10 FF 83 B5 52 00 00
+< 10 FF 8F 83 B5 02 00
+> 10 FF 83 B5 53 00 00
+< 10 FF 8F 83 B5 02 00
+> 10 FF 83 B5 54 00 00
+< 10 FF 8F 83 B5 02 00
+> 10 FF 83 B5 55 00 00
+< 10 FF 8F 83 B5 02 00
+> 10 FF 83 B5 56 00 00
+< 10 FF 8F 83 B5 02 00

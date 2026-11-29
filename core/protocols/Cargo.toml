@@ -7,5 +7,9 @@ license.workspace = true
 [dependencies]
 serde = { workspace = true }
 
+[features]
+# Recorded-traffic parser for replay tests. Only test builds turn it on.
+trace = []
+
 [dev-dependencies]
 serde_json = { workspace = true }

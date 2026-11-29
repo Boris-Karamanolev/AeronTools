@@ -283,3 +283,58 @@ mod tests {
         assert_eq!(pkt[14], 0x44);
     }
 }
+
+/// Packet builders and reply parsers against the recorded traffic in `fixtures/`.
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use crate::trace::fixture;
+
+    /// Feature reports go out and come back with report ID 0 ahead of the 90 bytes.
+    fn on_wire(pkt: &[u8; REPORT_LENGTH]) -> Vec<u8> {
+        let mut out = vec![0x00];
+        out.extend_from_slice(pkt);
+        out
+    }
+
+    #[test]
+    fn dock_probe_requests_and_replies() {
+        let trace = fixture("razer_dock_probe");
+        let firmware = packet(Command::FIRMWARE, &[]);
+        let reply = &trace.reply_to(&on_wire(&firmware)).unwrap()[1..];
+        assert_eq!(status_of(reply, &firmware), Some(ReplyStatus::Success));
+        assert_eq!(reply[88], checksum(reply));
+        assert_eq!(parse_firmware(reply).as_deref(), Some("1.10"));
+
+        let serial = packet(Command::SERIAL, &[]);
+        let reply = &trace.reply_to(&on_wire(&serial)).unwrap()[1..];
+        assert_eq!(parse_serial(reply).as_deref(), Some("PM0000T00000000"));
+        // A serial reply is no answer to the firmware request.
+        assert_eq!(status_of(reply, &firmware), None);
+
+        let brightness = get_brightness_packet();
+        let reply = &trace.reply_to(&on_wire(&brightness)).unwrap()[1..];
+        assert_eq!(parse_brightness(reply), Some(191));
+    }
+
+    #[test]
+    fn dock_lighting_reply_after_busy() {
+        let trace = fixture("razer_dock_probe");
+        let request = get_effect_packet();
+        let replies = trace.replies_to(&on_wire(&request));
+        assert_eq!(status_of(&replies[0][1..], &request), Some(ReplyStatus::Busy));
+        let reply = &replies[1][1..];
+        assert_eq!(status_of(reply, &request), Some(ReplyStatus::Success));
+
+        let lighting = parse_lighting(reply, &RazerLighting::default()).unwrap();
+        assert_eq!(lighting.mode, Some(RazerMode::Breathing));
+        assert_eq!(lighting.breathing, BreathingStyle::Dual);
+        assert_eq!(lighting.primary, RazerRgb::RAZER_GREEN);
+        assert_eq!(lighting.secondary, RazerRgb::BLUE);
+
+        // Setting the lighting that was read sends the same effect arguments back.
+        let set = set_effect_packet(&lighting).unwrap();
+        assert_eq!(&set[8..20], &reply[8..20]);
+        assert_eq!(set[88], checksum(&set));
+    }
+}
