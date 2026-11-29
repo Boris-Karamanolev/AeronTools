@@ -55,6 +55,7 @@ impl FakeBackend {
             },
             move |display: &String, _: &(), vcp, value| {
                 let _ = write_tx.send(Asked::Write { display: display.clone(), vcp, value });
+                (true, ())
             },
         );
         let mut displays = DisplayList::default();

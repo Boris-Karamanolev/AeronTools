@@ -19,9 +19,11 @@ const DDC_MIN_WRITE_SPACING: Duration = Duration::from_millis(35);
 pub(super) fn write_queue() -> DdcWriteQueue<usize, ()> {
     let read_max = |display_index: &usize, _: &(), vcp| read_max_sync(*display_index, vcp);
     DdcWriteQueue::new(Spacing::PerMonitor(DDC_MIN_WRITE_SPACING), read_max, |display_index: &usize, _: &(), vcp, value| {
-        if let Err(err) = write_vcp_sync(*display_index, vcp, value.into()) {
+        let written = write_vcp_sync(*display_index, vcp, value.into());
+        if let Err(err) = &written {
             warn!("Windows DDC write failed (monitor {display_index}, VCP 0x{vcp:02X}={value}): {err}");
         }
+        (written.is_ok(), ())
     })
 }
 

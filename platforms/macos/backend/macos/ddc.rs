@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use aeron_protocols::ddc;
+use tracing::debug;
 
 use super::displays::monitor_identity;
 use super::ffi::*;
@@ -159,20 +160,24 @@ pub(super) fn write_queue(
     DdcWriteQueue::new(Spacing::AfterEveryWrite(WRITE_SPACING), read_max, move |_, service: &RetainedCF, vcp, value| {
         // Returned so the bus stays held through the spacing: a read can't follow too closely.
         let bus = lock(&DDC_BUS);
-        if let Some(write_fn) = av_write {
+        let sent = av_write.is_some_and(|write_fn| {
             let mut pkt = ddc::set_vcp_packet(vcp, value);
             // SAFETY: the service is retained, and the packet outlives the call.
-            unsafe {
-                let _ = write_fn(
+            let status = unsafe {
+                write_fn(
                     service.0,
                     ddc::CHIP_ADDRESS as u32,
                     ddc::DATA_ADDRESS as u32,
                     pkt.as_mut_ptr() as *mut c_void,
                     pkt.len() as u32,
-                );
+                )
+            };
+            if status != 0 {
+                debug!("macOS DDC write failed (VCP 0x{vcp:02X}={value}): IOReturn 0x{status:08X}");
             }
-        }
-        bus
+            status == 0
+        });
+        (sent, bus)
     })
 }
 
