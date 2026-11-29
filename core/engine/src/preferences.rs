@@ -2,7 +2,7 @@
 //! engine writes through.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,15 +14,26 @@ pub(crate) struct PrefsSaveState {
     pub(crate) pending: Option<AppPreferences>,
     pub(crate) last_change: Instant,
     pub(crate) shutdown: bool,
+    /// The file this engine's preferences are kept in. `None` when there's nowhere to keep them.
+    path: Option<PathBuf>,
+}
+
+impl PrefsSaveState {
+    /// Writes this engine's preferences file at once.
+    pub(crate) fn save(&self, prefs: &AppPreferences) {
+        save_to(self.path.as_deref(), prefs);
+    }
 }
 
 /// Debounced background preferences writer so dragging monitor sliders does zero disk I/O.
-pub(crate) fn start_saver() -> Arc<(Mutex<PrefsSaveState>, Condvar)> {
+/// It writes to `path`.
+pub(crate) fn start_saver(path: Option<PathBuf>) -> Arc<(Mutex<PrefsSaveState>, Condvar)> {
     let prefs_saver = Arc::new((
         Mutex::new(PrefsSaveState {
             pending: None,
             last_change: Instant::now(),
             shutdown: false,
+            path: path.clone(),
         }),
         Condvar::new(),
     ));
@@ -56,7 +67,7 @@ pub(crate) fn start_saver() -> Arc<(Mutex<PrefsSaveState>, Condvar)> {
                     }
                 };
                 if let Some(prefs) = to_save {
-                    save_preferences(&prefs);
+                    save_to(path.as_deref(), &prefs);
                 }
                 if lock.lock().map(|g| g.shutdown).unwrap_or(true) {
                     break;
@@ -66,16 +77,22 @@ pub(crate) fn start_saver() -> Arc<(Mutex<PrefsSaveState>, Condvar)> {
     prefs_saver
 }
 
-fn preferences_path() -> Option<PathBuf> {
+/// The user's preferences file.
+pub(crate) fn preferences_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("AeronTools").join("preferences.json"))
 }
 
 /// The preferences saved on disk, read without starting an engine.
 pub fn load_preferences() -> AppPreferences {
-    let Some(path) = preferences_path() else {
+    load_from(preferences_path().as_deref())
+}
+
+/// The preferences saved in `path`, or the defaults.
+pub(crate) fn load_from(path: Option<&Path>) -> AppPreferences {
+    let Some(path) = path else {
         return AppPreferences::default();
     };
-    fs::read_to_string(&path)
+    fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
@@ -84,7 +101,11 @@ pub fn load_preferences() -> AppPreferences {
 /// Writes the preferences file at once. A running engine keeps its own copy, so an app with an
 /// engine changes preferences through it instead.
 pub fn save_preferences(prefs: &AppPreferences) {
-    let Some(path) = preferences_path() else {
+    save_to(preferences_path().as_deref(), prefs);
+}
+
+fn save_to(path: Option<&Path>, prefs: &AppPreferences) {
+    let Some(path) = path else {
         return;
     };
     if let Some(parent) = path.parent() {
@@ -92,7 +113,7 @@ pub fn save_preferences(prefs: &AppPreferences) {
     }
     match serde_json::to_string_pretty(prefs) {
         Ok(json) => {
-            if let Err(err) = fs::write(&path, json) {
+            if let Err(err) = fs::write(path, json) {
                 warn!("Failed saving preferences to {}: {err}", path.display());
             }
         }

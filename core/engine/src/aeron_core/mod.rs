@@ -7,7 +7,10 @@ mod alerts;
 mod caffeine;
 mod displays;
 mod game_mode;
+#[cfg(test)]
+mod tests;
 
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,7 +23,7 @@ use crate::accessories_cell::AccessoriesCell;
 use crate::battery_alerts;
 use crate::hid_devices::HidManager;
 use crate::keep_awake::KeepAwake;
-use crate::preferences::{self, load_preferences, save_preferences, PrefsSaveState};
+use crate::preferences::{self, PrefsSaveState};
 use crate::watcher::{self, WatchWake};
 use crate::PlatformBackend;
 #[cfg(target_os = "linux")]
@@ -100,6 +103,24 @@ impl AeronCore {
         let mut hid_mgr = HidManager::new();
         let (razer_ports, satechi_ports) = watcher::scan_host_docks();
         hid_mgr.set_dock_layouts(razer_ports, satechi_ports);
+        Self::assemble(backend, hid_mgr, preferences::preferences_path(), drive_display_policy, true)
+    }
+
+    /// An engine over `backend` that keeps its preferences in `preferences_file` and leaves the
+    /// machine alone: no HID or dock scans and no device notifications.
+    #[cfg(test)]
+    pub(crate) fn for_tests(backend: Box<dyn PlatformBackend>, preferences_file: PathBuf) -> Self {
+        Self::assemble(backend, HidManager::for_tests(), Some(preferences_file), true, false)
+    }
+
+    /// `live_hardware` is false only in tests: the watcher then never scans.
+    fn assemble(
+        backend: Box<dyn PlatformBackend>,
+        hid_mgr: HidManager,
+        preferences_file: Option<PathBuf>,
+        drive_display_policy: bool,
+        live_hardware: bool,
+    ) -> Self {
         // HID enumeration is started on the watcher thread. Doing it here would
         // pin IOHIDManager to this thread and crash the next scan.
         let initial_hid_snapshot = hid_mgr.snapshot();
@@ -113,7 +134,7 @@ impl AeronCore {
                 is_automatic: false,
                 is_manual: false,
             },
-            preferences: load_preferences(),
+            preferences: preferences::load_from(preferences_file.as_deref()),
             cached_telemetry: None,
             cached_game_mode: None,
             drive_display_policy,
@@ -121,8 +142,8 @@ impl AeronCore {
         let hid = Arc::new(Mutex::new(hid_mgr));
         let hid_snapshot = Arc::new(AccessoriesCell::new(initial_hid_snapshot));
 
-        let prefs_saver = preferences::start_saver();
-        let watch = watcher::start(&inner, &hid, &hid_snapshot);
+        let prefs_saver = preferences::start_saver(preferences_file);
+        let watch = watcher::start(&inner, &hid, &hid_snapshot, live_hardware);
 
         Self {
             inner,
@@ -198,7 +219,9 @@ impl AeronCore {
     /// Replaces the preferences and saves them at once.
     pub fn update_preferences(&self, prefs: AppPreferences) {
         self.apply_preferences(prefs.clone());
-        save_preferences(&prefs);
+        if let Ok(saver) = self.prefs_saver.0.lock() {
+            saver.save(&prefs);
+        }
     }
 
     /// Replaces the preferences. The file is written shortly after, so a slider dragged through
@@ -228,7 +251,7 @@ impl AeronCore {
         let (lock, cvar) = &*self.prefs_saver;
         if let Ok(mut guard) = lock.lock() {
             if let Some(prefs) = guard.pending.take() {
-                save_preferences(&prefs);
+                guard.save(&prefs);
             }
             guard.shutdown = true;
             cvar.notify_all();

@@ -1,0 +1,290 @@
+//! End-to-end tests of `AeronCore` over a fake backend: the real watcher, preferences saver and
+//! DDC/CI write queue, with no HID devices, no power assertion and no monitors.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc;
+use std::thread::{self, ThreadId};
+use std::time::Duration;
+
+use aeron_protocols::ddc::{vcp, VcpValue};
+use aeron_protocols::models::{
+    AppPreferences, ExternalDisplayInfo, GameModePolicy, GameModeState, ThermalSnapshot,
+    WattageSnapshot,
+};
+
+use super::{now_ms, AeronCore};
+use crate::ddc_queue::{DdcWriteQueue, Spacing};
+use crate::display_list::common_input_sources;
+use crate::preferences;
+use crate::{DdcReader, DisplayList, PlatformBackend};
+
+/// Long enough for another thread to act, on any machine. Only a failing test waits this long.
+const SOON: Duration = Duration::from_secs(5);
+
+/// The fake monitor's display id, and the maximum it reports for every VCP code.
+const MONITOR: &str = "fake-1";
+const MONITOR_MAX: u16 = 255;
+
+/// What the engine asked the fake backend for.
+#[derive(Debug, PartialEq)]
+enum Asked {
+    /// Keep-awake was held or released, at this time in epoch milliseconds.
+    KeepAwake { active: bool, at_ms: u64 },
+    /// The monitor's maximum was read through the write queue.
+    ReadMax { vcp: u8, thread: ThreadId },
+    Write { display: String, vcp: u8, value: u16 },
+}
+
+/// A backend with one DDC/CI monitor that nobody has read. Its writes go through the real write
+/// queue to a fake transport. The sensors are never reached.
+struct FakeBackend {
+    displays: DisplayList,
+    ddc_queue: DdcWriteQueue<String, ()>,
+    asked: mpsc::Sender<Asked>,
+}
+
+impl FakeBackend {
+    fn new(asked: mpsc::Sender<Asked>) -> Self {
+        let (read_tx, write_tx) = (asked.clone(), asked.clone());
+        let ddc_queue = DdcWriteQueue::new(
+            Spacing::AfterEveryWrite(Duration::ZERO),
+            move |_: &String, _: &(), vcp| {
+                let _ = read_tx.send(Asked::ReadMax { vcp, thread: thread::current().id() });
+                Some(MONITOR_MAX)
+            },
+            move |display: &String, _: &(), vcp, value| {
+                let _ = write_tx.send(Asked::Write { display: display.clone(), vcp, value });
+            },
+        );
+        let mut displays = DisplayList::default();
+        displays.push(ExternalDisplayInfo {
+            id: MONITOR.into(),
+            settings_key: "fake-monitor".into(),
+            name: "Fake Monitor".into(),
+            brightness: 0.75,
+            volume: 0.5,
+            is_muted: false,
+            input_sources: common_input_sources(),
+            current_input: None,
+            has_hardware_control: true,
+            is_builtin: false,
+            is_enabled: true,
+        });
+        Self { displays, ddc_queue, asked }
+    }
+}
+
+impl PlatformBackend for FakeBackend {
+    fn platform_name(&self) -> &'static str {
+        "fake"
+    }
+    fn refresh_displays(&mut self) {}
+    fn displays(&self) -> &DisplayList {
+        &self.displays
+    }
+    fn displays_mut(&mut self) -> &mut DisplayList {
+        &mut self.displays
+    }
+    fn write_display_vcp(&mut self, display_id: &str, vcp: u8, value: u16) {
+        self.ddc_queue.enqueue(display_id.to_string(), (), vcp, value);
+    }
+    fn write_display_level(&mut self, display_id: &str, vcp: u8, level: f32) {
+        let range = self.displays.range(display_id, vcp);
+        self.ddc_queue.enqueue_level(display_id.to_string(), (), vcp, level, range);
+    }
+    fn set_caffeine_active(&mut self, active: bool) -> Result<(), String> {
+        let _ = self.asked.send(Asked::KeepAwake { active, at_ms: now_ms() });
+        Ok(())
+    }
+    fn read_thermals(&self) -> ThermalSnapshot {
+        unimplemented!()
+    }
+    fn read_wattage(&self) -> WattageSnapshot {
+        unimplemented!()
+    }
+    fn read_game_mode(&self) -> GameModeState {
+        unimplemented!()
+    }
+    fn set_game_mode_policy(&mut self, _policy: GameModePolicy) -> Result<GameModeState, String> {
+        unimplemented!()
+    }
+    fn ddc_reader(&mut self, _display_id: &str) -> Option<Box<dyn DdcReader>> {
+        Some(Box::new(FakeReader))
+    }
+}
+
+struct FakeReader;
+
+impl DdcReader for FakeReader {
+    fn read(&self, _vcp: u8) -> Option<VcpValue> {
+        Some(VcpValue { current: 51, max: MONITOR_MAX })
+    }
+    fn capabilities(&self) -> Option<String> {
+        None
+    }
+}
+
+/// A directory of its own under the system's temporary one, removed when dropped.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let name = format!(
+            "aeron-engine-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let dir = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&dir).expect("temporary directory");
+        Self(dir)
+    }
+
+    fn preferences_file(&self) -> PathBuf {
+        self.0.join("preferences.json")
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// An engine over the fake backend, with what it asked the backend for. It keeps its preferences
+/// in a temporary directory and stops its threads when dropped.
+struct TestEngine {
+    core: AeronCore,
+    asked: mpsc::Receiver<Asked>,
+    dir: TempDir,
+}
+
+impl TestEngine {
+    fn new() -> Self {
+        Self::in_dir(TempDir::new())
+    }
+
+    fn in_dir(dir: TempDir) -> Self {
+        let (asked_tx, asked) = mpsc::channel();
+        let backend = Box::new(FakeBackend::new(asked_tx));
+        let core = AeronCore::for_tests(backend, dir.preferences_file());
+        Self { core, asked, dir }
+    }
+
+    /// Stops this engine and starts another on the same preferences file.
+    fn restarted(mut self) -> Self {
+        self.core.prepare_for_termination();
+        let dir = std::mem::replace(&mut self.dir, TempDir::new());
+        Self::in_dir(dir)
+    }
+
+    fn next_asked(&self) -> Asked {
+        self.asked.recv_timeout(SOON).expect("the backend is asked for something")
+    }
+
+    fn saved_preferences(&self) -> AppPreferences {
+        preferences::load_from(Some(&self.dir.preferences_file()))
+    }
+}
+
+impl Drop for TestEngine {
+    fn drop(&mut self) {
+        self.core.prepare_for_termination();
+    }
+}
+
+#[test]
+fn a_timed_keep_awake_ends_on_time_with_no_other_timed_job() {
+    let engine = TestEngine::new();
+    // No devices and no polling: the watcher sleeps with nothing due, as on an idle Mac.
+
+    // What `set_keep_awake(true, Some(1))` does, except that the second started 850 ms ago.
+    // Durations are whole seconds, and the test shouldn't take one.
+    let state = {
+        let mut guard = engine.core.inner.lock().unwrap();
+        guard.keep_awake.start(now_ms() - 850, Some(1));
+        AeronCore::apply_keep_awake(&mut guard).unwrap()
+    };
+    engine.core.nudge_watcher();
+    let ends_at_ms = state.ends_at_ms.expect("a timed keep-awake");
+    assert!(state.is_active && state.is_manual);
+    assert!(matches!(engine.next_asked(), Asked::KeepAwake { active: true, .. }));
+
+    // Nothing asks the engine for its state meanwhile: the watcher ends the timer by itself.
+    let Asked::KeepAwake { active: false, at_ms: released_at_ms } = engine.next_asked() else {
+        panic!("keep-awake is released next");
+    };
+    assert!(released_at_ms >= ends_at_ms, "released {} ms early", ends_at_ms - released_at_ms);
+    let state = engine.core.keep_awake_state();
+    assert!(!state.is_active && !state.is_manual);
+    assert_eq!(state.ends_at_ms, None);
+}
+
+#[test]
+fn preferences_round_trip_through_the_engine_and_its_file() {
+    let engine = TestEngine::new();
+    assert_eq!(engine.core.preferences(), AppPreferences::default());
+    assert!(!engine.dir.preferences_file().exists());
+
+    let mut prefs = AppPreferences {
+        low_battery_threshold: 37,
+        caffeine_on_power_adapter: true,
+        ..AppPreferences::default()
+    };
+    prefs.monitor_settings.entry("some-monitor".into()).or_default().volume = Some(0.25);
+
+    // Saved at once.
+    engine.core.update_preferences(prefs.clone());
+    assert_eq!(engine.core.preferences(), prefs);
+    assert_eq!(engine.saved_preferences(), prefs);
+
+    // Saved a little later; quitting writes what is still waiting.
+    prefs.low_battery_threshold = 12;
+    engine.core.set_preferences(prefs.clone());
+    assert_eq!(engine.core.preferences(), prefs);
+    let engine = engine.restarted();
+    assert_eq!(engine.saved_preferences(), prefs);
+    assert_eq!(engine.core.preferences(), prefs);
+}
+
+#[test]
+fn a_level_write_is_scaled_to_the_maximum_the_monitor_reported() {
+    let engine = TestEngine::new();
+    let read = engine.core.read_display_vcp(MONITOR, vcp::BRIGHTNESS);
+    assert_eq!(read, Some(VcpValue { current: 51, max: MONITOR_MAX }));
+
+    engine.core.set_display_brightness(MONITOR, 0.5);
+    // Half of 255, not of the default 100, and with no second read.
+    assert_eq!(
+        engine.next_asked(),
+        Asked::Write { display: MONITOR.into(), vcp: vcp::BRIGHTNESS, value: 128 }
+    );
+}
+
+#[test]
+fn the_first_write_to_an_unread_monitor_reads_its_maximum_off_the_callers_thread() {
+    let engine = TestEngine::new();
+
+    engine.core.set_display_volume(MONITOR, 0.2);
+    let Asked::ReadMax { vcp: vcp::AUDIO_SPEAKER_VOLUME, thread: reader } = engine.next_asked() else {
+        panic!("the maximum is read before the first write");
+    };
+    assert_ne!(reader, thread::current().id());
+    assert_eq!(
+        engine.next_asked(),
+        Asked::Write { display: MONITOR.into(), vcp: vcp::AUDIO_SPEAKER_VOLUME, value: 51 }
+    );
+
+    // The engine now knows the maximum, so the next level is scaled on the way in.
+    engine.core.set_display_volume(MONITOR, 1.0);
+    assert_eq!(
+        engine.next_asked(),
+        Asked::Write { display: MONITOR.into(), vcp: vcp::AUDIO_SPEAKER_VOLUME, value: MONITOR_MAX }
+    );
+
+    // The level is the listed display's, and is remembered for the monitor.
+    let guard = engine.core.inner.lock().unwrap();
+    assert_eq!(guard.backend.displays().all()[0].volume, 1.0);
+    assert_eq!(guard.preferences.monitor_settings["fake-monitor"].volume, Some(1.0));
+}
