@@ -60,12 +60,19 @@ mod imp {
     }
 
     /// Releases every service in the iterator, which also re-arms the notification.
+    ///
+    /// `iterator` must be a live IOKit iterator: the one `IOServiceAddMatchingNotification` filled
+    /// in, or the one IOKit passes to the callback. Both stay valid for the life of the port.
     fn drain(iterator: IoObject) {
         loop {
+            // SAFETY: `iterator` is a live iterator (see above). The call takes no pointers and
+            // returns 0 once the iterator is empty.
             let service = unsafe { IOIteratorNext(iterator) };
             if service == 0 {
                 break;
             }
+            // SAFETY: `IOIteratorNext` returned `service` with a reference that is ours to
+            // release, and it isn't used after this.
             unsafe { IOObjectRelease(service) };
         }
     }
@@ -75,6 +82,12 @@ mod imp {
         if refcon.is_null() {
             return;
         }
+        // SAFETY: `refcon` is the pointer `start_iokit` registered: a `Box<Listener>` turned into a
+        // raw pointer and never freed. The box is leaked on purpose, because the notification port
+        // is never torn down and can call back for as long as the process runs, so the pointer is
+        // valid, aligned and initialized whenever IOKit calls. It's only read through a shared
+        // reference, and a `Listener` is `Send + Sync`, so calls from the dispatch queue's threads
+        // are sound.
         let listener = unsafe { &*(refcon as *const Listener) };
         listener(Change::Devices);
     }
@@ -87,26 +100,39 @@ mod imp {
     }
 
     fn start_iokit(listener: Listener) -> bool {
+        // SAFETY: takes no pointers; 0 is the default main port. A null result is checked below.
         let port = unsafe { IONotificationPortCreate(0) };
         if port.is_null() {
             return false;
         }
+        // SAFETY: the label is a NUL-terminated literal, which the call copies, and a null
+        // attribute asks for a serial queue. A null result is checked below.
         let queue = unsafe { dispatch_queue_create(c"aeron.device-events".as_ptr(), std::ptr::null_mut()) };
         if queue.is_null() {
             return false;
         }
+        // SAFETY: `port` and `queue` were just created and are non-null. Neither is ever released,
+        // so the port can't outlive its queue.
         unsafe { IONotificationPortSetDispatchQueue(port, queue) };
-        // Lives as long as the process: the port, queue and callbacks are never torn down.
+        // Lives as long as the process: the port, queue and callbacks are never torn down. The
+        // box is leaked rather than owned by anything, so that `on_match` can borrow the listener
+        // from this pointer on every callback without a lifetime to outlive.
         let refcon = Box::into_raw(Box::new(listener)) as *mut c_void;
         let mut armed = false;
         for class in [c"IOHIDDevice", c"IOUSBHostDevice", c"IOThunderboltSwitch"] {
             for kind in [c"IOServiceFirstMatch", c"IOServiceTerminate"] {
+                // SAFETY: the class name is a NUL-terminated literal. The dictionary returned is
+                // ours, and null is checked below.
                 let matching = unsafe { IOServiceMatching(class.as_ptr()) };
                 if matching.is_null() {
                     continue;
                 }
                 let mut iterator: IoObject = 0;
-                // Consumes `matching`.
+                // SAFETY: `port` is live and never destroyed. `kind` is a NUL-terminated literal.
+                // `matching` is non-null and the call consumes our one reference to it, so it
+                // isn't released or used here again. `on_match` has the callback's signature, and
+                // `refcon` is the leaked listener, valid for every later callback. `iterator` is
+                // a local the call writes before it returns.
                 let result = unsafe {
                     IOServiceAddMatchingNotification(port, kind.as_ptr(), matching, on_match, refcon, &mut iterator)
                 };
@@ -123,6 +149,7 @@ mod imp {
     /// The routing socket reports `RTM_IFINFO` whenever an interface's flags or link state change.
     fn start_route_socket(listener: Listener) -> bool {
         const RTM_IFINFO: u8 = 0x0e;
+        // SAFETY: takes no pointers. A failure returns -1, checked below.
         let fd = unsafe { libc::socket(libc::PF_ROUTE, libc::SOCK_RAW, libc::AF_UNSPEC) };
         if fd < 0 {
             return false;
@@ -132,6 +159,8 @@ mod imp {
             .spawn(move || {
                 let mut buf = [0u8; 2048];
                 loop {
+                    // SAFETY: `fd` is the open routing socket, which only this thread uses and
+                    // closes. `buf` is writable for the `buf.len()` bytes passed as the limit.
                     let n = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut c_void, buf.len()) };
                     if n < 0 {
                         if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
@@ -144,9 +173,12 @@ mod imp {
                         listener(Change::Network);
                     }
                 }
+                // SAFETY: `fd` is still open, this thread is its only user, and it isn't used
+                // after this.
                 unsafe { libc::close(fd) };
             });
         if spawned.is_err() {
+            // SAFETY: the thread never started, so `fd` is still open and nothing else has it.
             unsafe { libc::close(fd) };
             return false;
         }
@@ -164,13 +196,18 @@ mod imp {
     const RTM_DELLINK: u16 = 17;
 
     fn netlink_socket(protocol: i32, kind: i32, groups: u32) -> Option<i32> {
+        // SAFETY: takes no pointers. A failure returns -1, checked below.
         let fd = unsafe { libc::socket(libc::AF_NETLINK, kind | libc::SOCK_CLOEXEC, protocol) };
         if fd < 0 {
             return None;
         }
+        // SAFETY: `sockaddr_nl` is a C struct of integers, for which all zeroes is a valid value.
         let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
         addr.nl_family = libc::AF_NETLINK as libc::sa_family_t;
         addr.nl_groups = groups;
+        // SAFETY: `fd` is the socket just opened. `addr` is a live `sockaddr_nl`, passed with its
+        // own size and cast to the generic address type `bind` takes; the kernel reads it as a
+        // netlink address because of its family.
         let bound = unsafe {
             libc::bind(
                 fd,
@@ -179,6 +216,7 @@ mod imp {
             )
         };
         if bound < 0 {
+            // SAFETY: `fd` is open, nothing else has it, and it isn't used after this.
             unsafe { libc::close(fd) };
             return None;
         }
@@ -242,6 +280,8 @@ mod imp {
                     .collect();
                 let mut buf = vec![0u8; 16 * 1024];
                 loop {
+                    // SAFETY: `fds` is a live vector of `pollfd`, passed with its own length, and
+                    // isn't touched during the call. `poll` skips an entry whose fd is negative.
                     let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
                     if ready < 0 {
                         if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
@@ -259,6 +299,9 @@ mod imp {
                             pollfd.fd = -1;
                             continue;
                         }
+                        // SAFETY: `pollfd.fd` is an open socket: entries without one are -1 and
+                        // were skipped above. `buf` is writable for the `buf.len()` bytes passed
+                        // as the limit.
                         let n = unsafe { libc::recv(pollfd.fd, buf.as_mut_ptr() as *mut c_void, buf.len(), 0) };
                         if n <= 0 {
                             // ENOBUFS means events were dropped: rescan rather than miss one.
@@ -280,6 +323,8 @@ mod imp {
             });
         if spawned.is_err() {
             for fd in [uevents, links].into_iter().flatten() {
+                // SAFETY: the thread never started, so each socket is still open and nothing
+                // else has it.
                 unsafe { libc::close(fd) };
             }
             return Sources::default();
@@ -318,17 +363,34 @@ mod imp {
     use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
 
     /// IP Helper calls this when an interface's state changes, including a cable plugged or pulled.
+    ///
+    /// # Safety
+    ///
+    /// Only for IP Helper to call, with the `context` given to `NotifyIpInterfaceChange` in
+    /// `start`: null, or the leaked `Listener`.
     unsafe extern "system" fn on_interface(
         context: *const c_void,
         _row: *const MIB_IPINTERFACE_ROW,
         _kind: MIB_NOTIFICATION_TYPE,
     ) {
         if !context.is_null() {
+            // SAFETY: a non-null `context` is the pointer `start` registered: a `Box<Listener>`
+            // turned into a raw pointer and never freed. The box is leaked on purpose, because
+            // the registration is never cancelled and can call back for as long as the process
+            // runs, so the pointer is valid whenever IP Helper calls. It's only read through a
+            // shared reference, and a `Listener` is `Send + Sync`, so calls from the system's
+            // worker threads are sound.
             let listener = unsafe { &*(context as *const Listener) };
             listener(Change::Network);
         }
     }
 
+    /// The configuration manager calls this when a device interface arrives or is removed.
+    ///
+    /// # Safety
+    ///
+    /// Only for the configuration manager to call, with the `context` given to
+    /// `CM_Register_Notification` in `start`: null, or the leaked `Listener`.
     unsafe extern "system" fn on_notify(
         _handle: HCMNOTIFICATION,
         context: *const c_void,
@@ -340,6 +402,9 @@ mod imp {
             && (action == CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL
                 || action == CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL)
         {
+            // SAFETY: as in `on_interface`: a non-null `context` is the `Box<Listener>` that
+            // `start` leaked, so it outlives the registration, which is never cancelled. It's
+            // only read through a shared reference, from whichever thread the system calls on.
             let listener = unsafe { &*(context as *const Listener) };
             listener(Change::Devices);
         }
@@ -347,15 +412,27 @@ mod imp {
     }
 
     pub(super) fn start(listener: Listener) -> Sources {
+        // SAFETY: `CM_NOTIFY_FILTER` is a C struct of integers and a union of GUID, handle and
+        // character-array members, for which all zeroes is a valid value. The API wants the
+        // unused members zeroed.
         let mut filter: CM_NOTIFY_FILTER = unsafe { std::mem::zeroed() };
         filter.cbSize = std::mem::size_of::<CM_NOTIFY_FILTER>() as u32;
         filter.Flags = CM_NOTIFY_FILTER_FLAG_ALL_INTERFACE_CLASSES;
         filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
-        // Lives as long as the process, like the registration.
+        // Lives as long as the process, like the registrations. The box is leaked rather than
+        // owned by anything, so that both callbacks can borrow the listener from this pointer
+        // whenever the system calls them, with no lifetime to outlive.
         let context = Box::into_raw(Box::new(listener)) as *const c_void;
         let mut handle: HCMNOTIFICATION = std::ptr::null_mut();
+        // SAFETY: `filter` is initialized, carries its own size, and is only read during the
+        // call. `context` is the leaked listener, valid for every later callback. `on_notify`
+        // has the callback's signature and upholds its contract for that context. `handle` is a
+        // local the call writes before it returns.
         let devices = unsafe { CM_Register_Notification(&filter, context, Some(on_notify), &mut handle) };
         let mut network_handle: HANDLE = std::ptr::null_mut();
+        // SAFETY: `on_interface` has the callback's signature, and `context` is the same leaked
+        // listener, valid for every later callback. `network_handle` is a local the call writes
+        // before it returns.
         let network = unsafe {
             NotifyIpInterfaceChange(AF_UNSPEC, Some(on_interface), context, 0, &mut network_handle)
         };
