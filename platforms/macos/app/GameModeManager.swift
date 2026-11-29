@@ -42,7 +42,7 @@ public final class GameModeManager {
 
     public private(set) var status: GameModeStatus?
     public private(set) var isUpdating: Bool = false
-    public private(set) var errorMessage: String?
+    private var errorMessage: String?
 
     public var isGameModeActive: Bool {
         status?.isActive == true

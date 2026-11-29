@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import ServiceManagement
 
 // Settings ▸ Displays: brightness schedules, monitor controls, media keys and each monitor.
 

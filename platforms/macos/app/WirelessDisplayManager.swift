@@ -65,7 +65,6 @@ public final class WirelessDisplayManager {
     private(set) var isVirtualDisplaySupported: Bool = false
 
     private(set) var diagnostics: [DiagnosticEntry] = []
-    private(set) var touchEventsCount: Int = 0
 
     // MARK: - Subsystems
 

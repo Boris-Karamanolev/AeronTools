@@ -214,7 +214,7 @@ public final class DisplayHardwareManager: @unchecked Sendable {
         CGSetDisplayTransferByTable(displayID, 2, &red, &green, &blue)
     }
 
-    // MARK: - Targeted CoreAudio Helper (Only Matches Monitor Name, NEVER Touches Headphones)
+    // MARK: - Monitor Audio Device Lookup and Output Switching
 
     /// The monitor's CoreAudio output device, which macOS names after the display.
     private func findAudioDeviceForMonitor(displayName: String) -> AudioObjectID? {
@@ -282,41 +282,6 @@ public final class DisplayHardwareManager: @unchecked Sendable {
         var size = UInt32(MemoryLayout<UInt32>.size)
         guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &transport) == noErr else { return false }
         return transport == kAudioDeviceTransportTypeDisplayPort || transport == kAudioDeviceTransportTypeHDMI
-    }
-
-    private func setCoreAudioDeviceVolumeIfMatched(displayName: String, volume: Float) {
-        guard let devID = findAudioDeviceForMonitor(displayName: displayName) else { return }
-
-        var vol = volume
-        var volumeAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-
-        if AudioObjectHasProperty(devID, &volumeAddress) {
-            AudioObjectSetPropertyData(devID, &volumeAddress, 0, nil, UInt32(MemoryLayout<Float>.size), &vol)
-        } else {
-            volumeAddress.mSelector = kAudioDevicePropertyVolumeScalar
-            if AudioObjectHasProperty(devID, &volumeAddress) {
-                AudioObjectSetPropertyData(devID, &volumeAddress, 0, nil, UInt32(MemoryLayout<Float>.size), &vol)
-            }
-        }
-    }
-
-    private func setCoreAudioDeviceMuteIfMatched(displayName: String, isMuted: Bool) {
-        guard let devID = findAudioDeviceForMonitor(displayName: displayName) else { return }
-
-        var muteValue: UInt32 = isMuted ? 1 : 0
-        var muteAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyMute,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-
-        if AudioObjectHasProperty(devID, &muteAddress) {
-            AudioObjectSetPropertyData(devID, &muteAddress, 0, nil, UInt32(MemoryLayout<UInt32>.size), &muteValue)
-        }
     }
 
     public func isDefaultOutput(monitorName: String) -> Bool {
@@ -510,7 +475,6 @@ nonisolated enum DDCVCP {
     static let brightness: UInt8 = 0x10
     static let inputSource: UInt8 = 0x60
     static let volume: UInt8 = 0x62
-    static let audioMute: UInt8 = 0x8D
 }
 
 // MARK: - DisplayModeOption
