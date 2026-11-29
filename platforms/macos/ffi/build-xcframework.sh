@@ -6,8 +6,8 @@ set -euo pipefail
 # `AeronCore` engine as the Windows & Linux/SteamOS Tauri app.
 #
 # Usage:
-#   ./platforms/macos/ffi/build-xcframework.sh              # host arch, release (fast local dev)
-#   ./platforms/macos/ffi/build-xcframework.sh --universal  # arm64 + x86_64 universal (CI / releases)
+#   ./platforms/macos/ffi/build-xcframework.sh              # host arch, release (local dev, CI and arm64 releases)
+#   ./platforms/macos/ffi/build-xcframework.sh --universal  # arm64 + x86_64 universal (local only)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"

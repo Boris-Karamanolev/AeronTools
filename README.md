@@ -62,16 +62,16 @@ platforms/
 Whenever you change code in `core/protocols`, `core/engine`, or `core/ffi`, rebuild the UniFFI static library and Swift bindings before building in Xcode:
 
 ```bash
-# Fast local build (host architecture)
+# Host architecture. CI and releases build this way on Apple Silicon: the published app is arm64-only.
 ./platforms/macos/ffi/build-xcframework.sh
 
-# Universal build (Apple Silicon + Intel, used in CI/releases)
+# Universal build (Apple Silicon + Intel), for local use only
 ./platforms/macos/ffi/build-xcframework.sh --universal
 ```
 
 ## Local Development (Windows / Linux / Tauri)
 
-Install **Rust** (`rustup`) and **Node.js 20+**:
+Install **Rust** (`rustup`) and **Node.js 22**:
 
 ```bash
 # macOS / Linux
@@ -81,7 +81,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 On **Linux (Ubuntu / Debian / SteamOS dev container)** also install Tauri & HID system libraries:
 
 ```bash
-sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libudev-dev pkg-config ddcutil
+sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libudev-dev pkg-config ddcutil
 ```
 
 From the repo root:
