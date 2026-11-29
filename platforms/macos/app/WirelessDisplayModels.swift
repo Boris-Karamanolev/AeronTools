@@ -160,44 +160,30 @@ nonisolated struct WirelessDisplayConfig: Codable, Equatable, Sendable {
         self.allowTouch = allowTouch
     }
 
-    /// Logical point width exposed to macOS WindowServer.
+    /// Logical point width exposed to macOS WindowServer. Never below 640.
     var logicalWidth: Int {
-        switch scale {
-        case .compact:
-            return Int((Double(preset.width) / scale.multiplier).rounded())
-        case .standard, .crisp, .retina:
-            return preset.width
-        }
+        max(640, logicalSize(of: preset.width))
     }
 
-    /// Logical point height exposed to macOS WindowServer.
+    /// Logical point height exposed to macOS WindowServer. Never below 480.
     var logicalHeight: Int {
-        switch scale {
-        case .compact:
-            return Int((Double(preset.height) / scale.multiplier).rounded())
-        case .standard, .crisp, .retina:
-            return preset.height
-        }
+        max(480, logicalSize(of: preset.height))
     }
 
-    /// Backing framebuffer width used for capture and HiDPI registration.
+    /// Backing framebuffer width the virtual display is registered with: twice the logical width for the
+    /// HiDPI scales, which macOS always renders at 2×.
     var backingPixelWidth: Int {
-        switch scale {
-        case .compact, .standard:
-            return logicalWidth
-        case .crisp, .retina:
-            return Int((Double(preset.width) * scale.multiplier).rounded())
-        }
+        scale.usesHiDPI ? logicalWidth * 2 : logicalWidth
     }
 
-    /// Backing framebuffer height used for capture and HiDPI registration.
+    /// Backing framebuffer height the virtual display is registered with.
     var backingPixelHeight: Int {
-        switch scale {
-        case .compact, .standard:
-            return logicalHeight
-        case .crisp, .retina:
-            return Int((Double(preset.height) * scale.multiplier).rounded())
-        }
+        scale.usesHiDPI ? logicalHeight * 2 : logicalHeight
+    }
+
+    /// Only the compact scale changes the desktop size, by fitting more points into the preset's pixels.
+    private func logicalSize(of pixels: Int) -> Int {
+        scale == .compact ? Int((Double(pixels) / scale.multiplier).rounded()) : pixels
     }
 }
 

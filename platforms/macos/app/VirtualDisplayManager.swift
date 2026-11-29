@@ -40,10 +40,7 @@ final class VirtualDisplayManager {
     /// Returns the `CGDirectDisplayID` if creation succeeds, or `nil` if unavailable.
     func createVirtualDisplay(
         name: String = "Aeron Tools Wireless",
-        width: Int,
-        height: Int,
-        scale: DisplayScale = .standard,
-        refreshRate: Double = 60.0
+        config: WirelessDisplayConfig
     ) -> CGDirectDisplayID? {
         destroyVirtualDisplay()
 
@@ -56,10 +53,12 @@ final class VirtualDisplayManager {
             return nil
         }
 
-        let logicalW = max(640, Int((Double(width) / (scale == .compact ? scale.multiplier : 1.0)).rounded()))
-        let logicalH = max(480, Int((Double(height) / (scale == .compact ? scale.multiplier : 1.0)).rounded()))
-        let maxPixelsW = scale.usesHiDPI ? max(logicalW * 2, Int((Double(width) * scale.multiplier).rounded())) : logicalW
-        let maxPixelsH = scale.usesHiDPI ? max(logicalH * 2, Int((Double(height) * scale.multiplier).rounded())) : logicalH
+        let scale = config.scale
+        let refreshRate = Double(config.fps)
+        let logicalW = config.logicalWidth
+        let logicalH = config.logicalHeight
+        let maxPixelsW = config.backingPixelWidth
+        let maxPixelsH = config.backingPixelHeight
 
         // 1. Configure CGVirtualDisplayDescriptor
         let descriptor = descriptorClass.init()
@@ -127,11 +126,9 @@ final class VirtualDisplayManager {
             modes.append(fallbackMode)
         }
         if scale.usesHiDPI {
+            // The backing size is always twice the logical one.
             if let backingMode = makeMode(w: maxPixelsW, h: maxPixelsH, hz: refreshRate) {
                 modes.append(backingMode)
-            }
-            if logicalW != maxPixelsW / 2, let retinaBacking = makeMode(w: logicalW * 2, h: logicalH * 2, hz: refreshRate) {
-                modes.append(retinaBacking)
             }
         }
 

@@ -349,10 +349,7 @@ public final class WirelessDisplayManager {
         if config.sourceType == .virtualExtended {
             if let vID = virtualDisplayManager.createVirtualDisplay(
                 name: "Aeron Tools Wireless",
-                width: config.preset.width,
-                height: config.preset.height,
-                scale: config.scale,
-                refreshRate: Double(config.fps)
+                config: config
             ) {
                 targetDisplayID = vID
                 createdVirtualDisplay = virtualDisplayManager.activeDisplay?.backingObject
