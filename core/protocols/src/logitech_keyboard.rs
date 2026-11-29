@@ -11,6 +11,7 @@ pub const FEATURE_BRIGHTNESS_CONTROL: u16 = 0x8040;
 pub const FEATURE_GAME_MODE: u16 = 0x4523;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum BacklightEffect {
     StaticLight = 0,
@@ -154,6 +155,7 @@ pub fn parse_current_host(reply: &[u8]) -> Option<u8> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum RgbEffect {
     Off = 0x0000,
@@ -177,6 +179,7 @@ impl RgbEffect {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct RgbColor {
     pub red: u8,
     pub green: u8,
@@ -192,6 +195,7 @@ impl RgbColor {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct RgbLighting {
     pub effect: RgbEffect,

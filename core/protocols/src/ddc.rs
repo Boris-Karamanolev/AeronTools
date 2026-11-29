@@ -30,6 +30,7 @@ impl MonitorIdentity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct VcpValue {
     pub current: u16,
     pub max: u16,

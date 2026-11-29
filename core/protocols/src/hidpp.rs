@@ -171,6 +171,7 @@ pub fn parse_paired_device(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum MxWheelMode {
     Ratchet,

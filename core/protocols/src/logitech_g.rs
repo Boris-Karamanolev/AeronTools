@@ -78,6 +78,7 @@ pub fn report_rate_index(hz: u16) -> Option<u8> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TriggerSettings {
     pub actuation: u8,

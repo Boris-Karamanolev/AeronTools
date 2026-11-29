@@ -14,3 +14,7 @@ pub mod models;
 pub mod razer_chroma;
 #[cfg(any(test, feature = "trace"))]
 pub mod trace;
+
+// The models derive their UniFFI records and enums in this crate, so it carries its own scaffolding.
+#[cfg(feature = "ffi")]
+uniffi::setup_scaffolding!();

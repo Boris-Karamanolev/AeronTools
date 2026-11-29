@@ -14,6 +14,7 @@ pub const USB_HUB_CLASS: u8 = 0x09;
 pub const USB_BILLBOARD_CLASS: u8 = 0x11;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
 pub enum DockPortKind {
     Thunderbolt,
@@ -21,6 +22,7 @@ pub enum DockPortKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct DockAttachedDevice {
     pub id: String,
@@ -30,6 +32,7 @@ pub struct DockAttachedDevice {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct DockPort {
     pub id: String,
@@ -40,6 +43,7 @@ pub struct DockPort {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct DockLayout {
     pub is_present: bool,
