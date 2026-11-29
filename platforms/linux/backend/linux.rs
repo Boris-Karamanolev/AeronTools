@@ -700,6 +700,7 @@ fn read_hwmon_thermals() -> ThermalSnapshot {
                                 name: label,
                                 rpm: rpm as u32,
                                 max_rpm,
+                                is_manual: false,
                             });
                         }
                     }
@@ -900,6 +901,7 @@ fn read_power_supply_wattage() -> WattageSnapshot {
         amperage,
         battery_health_percent,
         cycle_count,
+        design_cycle_count: None,
     }
 }
 

@@ -160,6 +160,11 @@
     "desktop": "shown",
     "deck": "hidden"
   },
+  "WattageSnapshot.design_cycle_count": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
   "GameModeState.supported": {
     "mac": "internal",
     "desktop": "shown",

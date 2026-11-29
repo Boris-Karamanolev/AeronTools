@@ -675,6 +675,7 @@ pub struct CoreFanReading {
     pub name: String,
     pub rpm: u32,
     pub max_rpm: Option<u32>,
+    pub is_manual: bool,
 }
 
 impl From<FanReading> for CoreFanReading {
@@ -684,6 +685,7 @@ impl From<FanReading> for CoreFanReading {
             name: v.name,
             rpm: v.rpm,
             max_rpm: v.max_rpm,
+            is_manual: v.is_manual,
         }
     }
 }
@@ -725,6 +727,7 @@ pub struct CoreWattageSnapshot {
     pub amperage: Option<f64>,
     pub battery_health_percent: Option<u8>,
     pub cycle_count: Option<u32>,
+    pub design_cycle_count: Option<u32>,
 }
 
 impl From<WattageSnapshot> for CoreWattageSnapshot {
@@ -742,8 +745,15 @@ impl From<WattageSnapshot> for CoreWattageSnapshot {
             amperage: v.amperage,
             battery_health_percent: v.battery_health_percent,
             cycle_count: v.cycle_count,
+            design_cycle_count: v.design_cycle_count,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct CoreTelemetry {
+    pub wattage: CoreWattageSnapshot,
+    pub thermals: CoreThermalSnapshot,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -1363,6 +1373,15 @@ impl AeronEngine {
     }
 
     /// Accessory state only. `snapshot` also reads displays and sensors.
+    /// Power and temperatures only, for the sensor cards and menu bar stats.
+    pub fn telemetry(&self) -> CoreTelemetry {
+        let (wattage, thermals) = self.core.telemetry();
+        CoreTelemetry {
+            wattage: wattage.into(),
+            thermals: thermals.into(),
+        }
+    }
+
     pub fn accessories_snapshot(&self) -> CoreAccessoriesSnapshot {
         self.core.accessories_snapshot().into()
     }

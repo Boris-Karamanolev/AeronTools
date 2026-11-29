@@ -1452,6 +1452,7 @@ impl PlatformBackend for MacosBackend {
                         },
                         rpm: rpm.max(0.0).round() as u32,
                         max_rpm,
+                        is_manual: smc.read_value(&format!("F{i}Md")) == Some(1.0),
                     });
                 }
             }
@@ -1480,19 +1481,7 @@ impl PlatformBackend for MacosBackend {
             }
         }
 
-        let peak = cpu_celsius
-            .into_iter()
-            .chain(gpu_celsius)
-            .fold(0.0_f64, f64::max);
-        let pressure = if peak >= 95.0 {
-            ThermalPressure::Critical
-        } else if peak >= 85.0 {
-            ThermalPressure::Serious
-        } else if peak >= 72.0 {
-            ThermalPressure::Fair
-        } else {
-            ThermalPressure::Nominal
-        };
+        let pressure = system_thermal_pressure();
 
         ThermalSnapshot {
             supported: cpu_celsius.is_some()
@@ -1533,6 +1522,7 @@ impl PlatformBackend for MacosBackend {
                 amperage: None,
                 battery_health_percent: None,
                 cycle_count: None,
+                design_cycle_count: None,
             };
         };
 
@@ -1613,6 +1603,9 @@ impl PlatformBackend for MacosBackend {
             _ => None,
         };
         let cycle_count = dict_i64(&dict, "CycleCount").map(|c| c.max(0) as u32);
+        let design_cycle_count = dict_i64(&dict, "DesignCycleCount9C")
+            .filter(|&c| c > 0)
+            .map(|c| c as u32);
 
         WattageSnapshot {
             supported: true,
@@ -1627,6 +1620,7 @@ impl PlatformBackend for MacosBackend {
             amperage,
             battery_health_percent,
             cycle_count,
+            design_cycle_count,
         }
     }
 
@@ -1935,5 +1929,32 @@ mod tests {
         println!("WATTAGE:  {:#?}", backend.read_wattage());
         println!("THERMALS: {:#?}", backend.read_thermals());
         println!("GAMEMODE: {:#?}", backend.read_game_mode());
+    }
+}
+
+/// The system's own thermal pressure, as `ProcessInfo.thermalState` reports it. Published through
+/// notifyd as OSThermalPressureLevel: 0 nominal, 1 moderate, 2 heavy, 3 trapping, 4 sleeping.
+fn system_thermal_pressure() -> ThermalPressure {
+    extern "C" {
+        fn notify_register_check(name: *const std::ffi::c_char, token: *mut i32) -> u32;
+        fn notify_get_state(token: i32, state: *mut u64) -> u32;
+    }
+    static TOKEN: std::sync::OnceLock<Option<i32>> = std::sync::OnceLock::new();
+    let token = *TOKEN.get_or_init(|| {
+        let mut token = 0;
+        // SAFETY: a valid C string and an out-pointer; the token stays registered for the process.
+        let status = unsafe { notify_register_check(c"com.apple.system.thermalpressurelevel".as_ptr(), &mut token) };
+        (status == 0).then_some(token)
+    });
+    let mut level = 0u64;
+    // SAFETY: `token` came from notify_register_check.
+    if token.is_none_or(|token| unsafe { notify_get_state(token, &mut level) } != 0) {
+        return ThermalPressure::Nominal;
+    }
+    match level {
+        0 => ThermalPressure::Nominal,
+        1 => ThermalPressure::Fair,
+        2 => ThermalPressure::Serious,
+        _ => ThermalPressure::Critical,
     }
 }

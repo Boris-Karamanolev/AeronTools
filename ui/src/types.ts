@@ -63,6 +63,7 @@ export interface FanReading {
   name: string;
   rpm: number;
   maxRpm: number | null;
+  isManual?: boolean;
 }
 
 export interface ThermalSnapshot {
@@ -87,6 +88,8 @@ export interface WattageSnapshot {
   amperage: number | null;
   batteryHealthPercent: number | null;
   cycleCount: number | null;
+  /** Rated cycle count. Only macOS reports it. */
+  designCycleCount?: number | null;
 }
 
 export interface GameModeState {
