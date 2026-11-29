@@ -21,16 +21,36 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every job only reads the repository, unless it says otherwise. Every action is pinned to a
+# commit, with the release that commit was when pinned as a comment.
+permissions:
+  contents: read
+
 jobs:
   feature-parity:
     name: Feature parity (Mac, Windows/Linux, Steam Deck)
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The whole history, so a tag can be checked against main below.
+          fetch-depth: 0
       - name: Check every model field is handled on each frontend
         run: node scripts/parity/check.mjs --report
-      - name: Check types.ts against the Rust models
+      - name: Check types.ts, the actions and the Steam Deck routes against the Rust
         run: node scripts/parity/check-types.mjs
+      # The release job needs this one, so a tag that fails here publishes nothing.
+      - name: Check the tag names the version in the tree and is on main
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          node scripts/parity/check-release-version.mjs "${GITHUB_REF_NAME#v}"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $GITHUB_REF_NAME ($GITHUB_SHA) is not on main. Releases are cut from main." >&2
+            exit 1
+          fi
+          echo "Tag $GITHUB_REF_NAME is on main."
 
   build-cross-platform:
     name: Build (${{ matrix.target_label }})
@@ -44,13 +64,15 @@ jobs:
             target_label: windows
 
     runs-on: ${{ matrix.os }}
-    env:
-      # Windows releases are signed through SignPath once these are set (see CODE_SIGNING_POLICY.md).
-      # Without the token, the build skips signing and publishes the exe unsigned.
-      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+    # A build takes well under an hour; the rest is the wait for SignPath's approver, up to an hour.
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      # SignPath reads this run's job details and the unsigned artifact with the workflow's token.
+      actions: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Linux Tauri & HID system dependencies
         if: matrix.os == 'ubuntu-22.04'
@@ -67,7 +89,7 @@ jobs:
             wget \
             libfuse2
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -75,9 +97,12 @@ jobs:
             ui/package-lock.json
             platforms/steamos/decky/package-lock.json
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned on the action's `stable` branch, so the toolchain is named here.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Run protocol, platform & FFI unit tests
         run: cargo test --workspace
@@ -153,7 +178,7 @@ jobs:
 
       - name: Upload Linux artifact
         if: matrix.os == 'ubuntu-22.04'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: aeron-tools-linux
           path: release-assets/Aeron-Tools-Linux.tar.gz
@@ -170,12 +195,29 @@ jobs:
           }
           Copy-Item $exe release-assets/Aeron-Tools-Windows.exe
 
+      # Windows releases are signed through SignPath once its token is set (see
+      # CODE_SIGNING_POLICY.md). Without the token, the build skips signing and publishes the exe
+      # unsigned. Only this step and the signing step are given the token: no build step, and no
+      # other action, runs with it in its environment.
+      - name: Check whether SignPath signing is set up
+        id: signpath
+        if: matrix.os == 'windows-latest' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          if ($env:SIGNPATH_API_TOKEN) {
+            "configured=true" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Host "SIGNPATH_API_TOKEN is not set: the exe will be published unsigned."
+          }
+
       # SignPath signs only what this workflow uploaded, and only for a version tag. Each request
       # waits for the approver in SignPath, so the wait allows an hour.
       - name: Upload unsigned Windows executable for signing
         id: upload-unsigned-windows
-        if: matrix.os == 'windows-latest' && startsWith(github.ref, 'refs/tags/v') && env.SIGNPATH_API_TOKEN != ''
-        uses: actions/upload-artifact@v4
+        if: steps.signpath.outputs.configured == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: aeron-tools-windows-unsigned
           path: release-assets/Aeron-Tools-Windows.exe
@@ -190,7 +232,7 @@ jobs:
 
       - name: Sign Windows executable (SignPath)
         if: steps.upload-unsigned-windows.outcome == 'success'
-        uses: signpath/github-action-submit-signing-request@v3
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -214,7 +256,7 @@ jobs:
 
       - name: Upload Windows artifact
         if: matrix.os == 'windows-latest'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: aeron-tools-windows
           path: release-assets/Aeron-Tools-Windows.exe
@@ -223,9 +265,10 @@ jobs:
   build-macos-swift:
     name: Build (macOS arm64)
     runs-on: macos-latest
+    timeout-minutes: 90
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Require an Apple Silicon runner
         run: |
@@ -243,11 +286,12 @@ jobs:
           sudo xcode-select -s "${LATEST_XCODE}/Contents/Developer"
           xcodebuild -version
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           targets: aarch64-apple-darwin
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Run Rust workspace unit tests (including macOS backend & aeron-ffi)
         run: cargo test --workspace
@@ -327,7 +371,7 @@ jobs:
 
       - name: Upload macOS artifact
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: aeron-tools-macos
           path: release-assets/Aeron-Tools-macOS-arm64.dmg
@@ -338,12 +382,14 @@ jobs:
     needs: [feature-parity, build-cross-platform, build-macos-swift]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The only job that writes: it creates the release and uploads its files.
     permissions:
       contents: write
 
     steps:
       - name: Download all platform artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: all-assets
           merge-multiple: true
@@ -356,7 +402,7 @@ jobs:
           test -f all-assets/Aeron-Tools-Windows.exe
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           body: |
             [Code signing policy](https://github.com/${{ github.repository }}/blob/main/CODE_SIGNING_POLICY.md)
