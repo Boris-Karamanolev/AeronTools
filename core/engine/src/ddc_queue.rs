@@ -5,6 +5,9 @@
 //!
 //! A level for a monitor whose maximum nobody has read is queued as the level. The worker reads
 //! the maximum first, so the caller's thread never waits on the monitor, and scales to it.
+//!
+//! A value is remembered as sent only once its write succeeded. One that failed is forgotten, so
+//! sending the same value again isn't skipped as a repeat.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -36,6 +39,9 @@ enum Queued {
 struct QueueState<M, T> {
     /// The newest unsent value per monitor and VCP code, with the handle it goes through.
     pending: HashMap<(M, u8), (T, Queued)>,
+    /// The value the worker is writing now. Its outcome isn't known yet.
+    in_flight: Option<((M, u8), u16)>,
+    /// The last value each monitor took: only writes that succeeded are recorded.
     last_sent: HashMap<(M, u8), u16>,
     /// The maxima a monitor didn't give when asked. They aren't asked for again on every write.
     unanswered: HashSet<(M, u8)>,
@@ -61,16 +67,18 @@ where
     T: Send + 'static,
 {
     /// Starts the worker thread. `read_max` asks a monitor for the maximum of a VCP code, and
-    /// `write` sends one value to a monitor; both run on the worker. Whatever `write` returns is
-    /// kept until `Spacing::AfterEveryWrite` has passed, so it can hold a bus lock through the gap.
+    /// `write` sends one value to a monitor; both run on the worker. `write` returns whether the
+    /// monitor took the value, and something to keep until `Spacing::AfterEveryWrite` has passed,
+    /// so it can hold a bus lock through the gap.
     pub(crate) fn new<G>(
         spacing: Spacing,
         read_max: impl Fn(&M, &T, u8) -> Option<u16> + Send + 'static,
-        write: impl Fn(&M, &T, u8, u16) -> G + Send + 'static,
+        write: impl Fn(&M, &T, u8, u16) -> (bool, G) + Send + 'static,
     ) -> Self {
         let state: Shared<M, T> = Arc::new((
             Mutex::new(QueueState {
                 pending: HashMap::new(),
+                in_flight: None,
                 last_sent: HashMap::new(),
                 unanswered: HashSet::new(),
                 last_write_at: HashMap::new(),
@@ -83,19 +91,20 @@ where
             .name("aeron-ddc-writer".into())
             .spawn(move || {
                 while let Some((monitor, target, vcp, queued)) = next_write(&worker_state, spacing) {
+                    let key = (monitor.clone(), vcp);
                     let value = match queued {
                         Queued::Value(value) => value,
                         Queued::Level(level, range) => {
-                            let key = (monitor.clone(), vcp);
                             let max = known_max(&worker_state, &key, &range, || read_max(&monitor, &target, vcp));
                             let value = scale_level(level, max);
-                            if !mark_sent(&worker_state, key, value, spacing) {
+                            if !start_level_write(&worker_state, &key, value, spacing) {
                                 continue;
                             }
                             value
                         }
                     };
-                    let held = write(&monitor, &target, vcp, value);
+                    let (sent, held) = write(&monitor, &target, vcp, value);
+                    finish_write(&worker_state, key, value, sent);
                     if let Spacing::AfterEveryWrite(gap) = spacing {
                         thread::sleep(gap);
                     }
@@ -106,14 +115,18 @@ where
     }
 
     /// Queues a value, replacing one still waiting for the same monitor and VCP code. A value
-    /// equal to the one waiting, or to the last one sent, is dropped.
+    /// equal to the one waiting, to the one being written, or to the last one the monitor took,
+    /// is dropped.
     pub(crate) fn enqueue(&self, monitor: M, target: T, vcp: u8, value: u16) {
         let mut state = lock(&self.state);
         let key = (monitor, vcp);
         let unchanged = match state.pending.get(&key) {
             Some((_, Queued::Value(waiting))) => *waiting == value,
             Some((_, Queued::Level(..))) => false,
-            None => state.last_sent.get(&key) == Some(&value),
+            None => match &state.in_flight {
+                Some((writing, in_flight)) if *writing == key => *in_flight == value,
+                _ => state.last_sent.get(&key) == Some(&value),
+            },
         };
         if unchanged {
             return;
@@ -171,23 +184,37 @@ fn known_max<M: Clone + Eq + Hash, T>(
     }
 }
 
-/// Notes the value a level came to as sent. False when it repeats the last one sent, which is
-/// then skipped. Reading the maximum took a while, so the monitor's spacing starts over.
-fn mark_sent<M: Clone + Eq + Hash, T>(
+/// Notes the value a level came to as the one being written. False when it repeats the last one
+/// the monitor took, which is then skipped. Reading the maximum took a while, so the monitor's
+/// spacing starts over.
+fn start_level_write<M: Clone + Eq + Hash, T>(
     shared: &Shared<M, T>,
-    key: (M, u8),
+    key: &(M, u8),
     value: u16,
     spacing: Spacing,
 ) -> bool {
     let mut state = lock(shared);
-    if state.last_sent.get(&key) == Some(&value) {
+    if state.last_sent.get(key) == Some(&value) {
         return false;
     }
     if matches!(spacing, Spacing::PerMonitor(_)) {
         state.last_write_at.insert(key.0.clone(), Instant::now());
     }
-    state.last_sent.insert(key, value);
+    state.in_flight = Some((key.clone(), value));
     true
+}
+
+/// Records how a write ended. A value the monitor took is remembered, so a repeat is skipped. One
+/// it didn't take is forgotten along with what it took before, which may no longer hold: the next
+/// value goes out whatever it is.
+fn finish_write<M: Eq + Hash, T>(shared: &Shared<M, T>, key: (M, u8), value: u16, sent: bool) {
+    let mut state = lock(shared);
+    state.in_flight = None;
+    if sent {
+        state.last_sent.insert(key, value);
+    } else {
+        state.last_sent.remove(&key);
+    }
 }
 
 /// Blocks until a write is due and takes it. None once the queue is dropped.
@@ -222,7 +249,7 @@ fn next_write<M: Clone + Eq + Hash, T>(
         if let Some(key) = ready {
             if let Some((target, queued)) = state.pending.remove(&key) {
                 if let Queued::Value(value) = queued {
-                    state.last_sent.insert(key.clone(), value);
+                    state.in_flight = Some((key.clone(), value));
                 }
                 if matches!(spacing, Spacing::PerMonitor(_)) {
                     state.last_write_at.insert(key.0.clone(), now);
@@ -249,6 +276,7 @@ impl<M, T> Drop for DdcWriteQueue<M, T> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
 
     use super::*;
@@ -271,6 +299,7 @@ mod tests {
             let _ = sent_tx.send((*monitor, vcp, value));
             // Holds the worker in the write until the test lets it go.
             let _ = gate.recv();
+            (true, ())
         });
 
         queue.enqueue(1, (), BRIGHTNESS, 10);
@@ -297,6 +326,7 @@ mod tests {
         let (sent_tx, sent) = mpsc::channel();
         let queue = DdcWriteQueue::new(Spacing::PerMonitor(gap), no_max, move |monitor: &u32, _: &(), vcp, _| {
             let _ = sent_tx.send((*monitor, vcp, Instant::now()));
+            (true, ())
         });
 
         queue.enqueue(1, (), BRIGHTNESS, 10);
@@ -318,6 +348,7 @@ mod tests {
         let (sent_tx, sent) = mpsc::channel::<()>();
         let queue = DdcWriteQueue::new(Spacing::AfterEveryWrite(Duration::ZERO), no_max, move |_: &u32, _: &(), _, _| {
             let _ = sent_tx.send(());
+            (true, ())
         });
         drop(queue);
         // The worker owned the only sender; it's gone once the thread has exited.
@@ -333,6 +364,14 @@ mod tests {
 
     /// A queue over a fake transport whose monitors report `max` for every code.
     fn fake_monitors(max: Option<u16>) -> (DdcWriteQueue<u32, ()>, mpsc::Receiver<Traffic>) {
+        let (queue, traffic, _) = fake_transport(max);
+        (queue, traffic)
+    }
+
+    /// `fake_monitors`, with a switch that makes the transport's writes fail while it's on.
+    fn fake_transport(max: Option<u16>) -> (DdcWriteQueue<u32, ()>, mpsc::Receiver<Traffic>, Arc<AtomicBool>) {
+        let failing = Arc::new(AtomicBool::new(false));
+        let write_fails = Arc::clone(&failing);
         let (traffic_tx, traffic) = mpsc::channel();
         let read_tx = traffic_tx.clone();
         let queue = DdcWriteQueue::new(
@@ -343,9 +382,78 @@ mod tests {
             },
             move |monitor: &u32, _: &(), vcp, value| {
                 let _ = traffic_tx.send(Traffic::Write(*monitor, vcp, value, thread::current().id()));
+                (!write_fails.load(Ordering::SeqCst), ())
             },
         );
-        (queue, traffic)
+        (queue, traffic, failing)
+    }
+
+    #[test]
+    fn a_write_that_failed_is_not_remembered_as_sent() {
+        let (queue, traffic, failing) = fake_transport(None);
+        let displays = DisplayList::default();
+        let range = || displays.range("monitor", BRIGHTNESS);
+        range().record(200);
+        let next = || traffic.recv_timeout(SOON);
+        // The worker records how a write ended after the transport returns. A write to another
+        // code that has gone out shows it has: the worker takes them one at a time.
+        let mut marker = 0;
+        let mut settle = || {
+            marker += 1;
+            queue.enqueue(1, (), VOLUME, marker);
+            assert!(matches!(traffic.recv_timeout(SOON), Ok(Traffic::Write(1, VOLUME, _, _))));
+        };
+
+        // The monitor takes 40.
+        queue.enqueue(1, (), BRIGHTNESS, 40);
+        assert!(matches!(next(), Ok(Traffic::Write(1, BRIGHTNESS, 40, _))));
+        settle();
+
+        // A write of 60 fails on the wire.
+        failing.store(true, Ordering::SeqCst);
+        queue.enqueue(1, (), BRIGHTNESS, 60);
+        assert!(matches!(next(), Ok(Traffic::Write(1, BRIGHTNESS, 60, _))));
+        settle();
+        failing.store(false, Ordering::SeqCst);
+
+        // The same value goes out again instead of being skipped as already sent.
+        queue.enqueue(1, (), BRIGHTNESS, 60);
+        assert!(matches!(next(), Ok(Traffic::Write(1, BRIGHTNESS, 60, _))));
+        settle();
+        // Now the monitor has it, and a repeat is skipped.
+        queue.enqueue(1, (), BRIGHTNESS, 60);
+        assert!(traffic.recv_timeout(Duration::from_millis(100)).is_err());
+
+        // A level works the same way: 0.5 of 200 fails, and is written again when asked again.
+        failing.store(true, Ordering::SeqCst);
+        queue.enqueue_level(1, (), BRIGHTNESS, 0.5, range());
+        assert!(matches!(next(), Ok(Traffic::Write(1, BRIGHTNESS, 100, _))));
+        settle();
+        failing.store(false, Ordering::SeqCst);
+        queue.enqueue_level(1, (), BRIGHTNESS, 0.5, range());
+        assert!(matches!(next(), Ok(Traffic::Write(1, BRIGHTNESS, 100, _))));
+        settle();
+        queue.enqueue_level(1, (), BRIGHTNESS, 0.5, range());
+        assert!(traffic.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn a_failed_write_also_forgets_the_value_sent_before_it() {
+        let (queue, traffic, failing) = fake_transport(None);
+        let next = || traffic.recv_timeout(SOON);
+
+        queue.enqueue(1, (), BRIGHTNESS, 40);
+        assert!(matches!(next(), Ok(Traffic::Write(1, BRIGHTNESS, 40, _))));
+        failing.store(true, Ordering::SeqCst);
+        queue.enqueue(1, (), BRIGHTNESS, 60);
+        assert!(matches!(next(), Ok(Traffic::Write(1, BRIGHTNESS, 60, _))));
+        queue.enqueue(1, (), VOLUME, 1);
+        assert!(matches!(next(), Ok(Traffic::Write(1, VOLUME, 1, _))));
+        failing.store(false, Ordering::SeqCst);
+
+        // The monitor may have taken part of the failed command, so 40 isn't assumed to hold.
+        queue.enqueue(1, (), BRIGHTNESS, 40);
+        assert!(matches!(next(), Ok(Traffic::Write(1, BRIGHTNESS, 40, _))));
     }
 
     #[test]
