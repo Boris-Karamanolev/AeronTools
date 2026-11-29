@@ -54,7 +54,7 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - General Tab
+    // MARK: - About Tab
 
     private var aboutTab: some View {
         VStack(spacing: 14) {

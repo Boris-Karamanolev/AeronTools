@@ -154,7 +154,7 @@ extension SettingsView {
         .formStyle(.grouped)
     }
 
-    // MARK: - Wireless Tab
+    // MARK: - Brightness Automation Helpers
 
     func timeBinding(_ keyPath: ReferenceWritableKeyPath<DisplayStateModel, Int>) -> Binding<Date> {
         Binding(

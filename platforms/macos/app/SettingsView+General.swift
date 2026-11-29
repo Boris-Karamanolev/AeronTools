@@ -120,6 +120,4 @@ extension SettingsView {
         }
         .formStyle(.grouped)
     }
-
-    // MARK: - Displays Tab
 }
