@@ -209,7 +209,69 @@ fn parse_multi_sz(units: &[u16]) -> Vec<String> {
 }
 
 fn build_windows_usb_nodes(records: &[WinPnpUsbRecord]) -> Vec<UsbNode> {
-    // Map USB device InstanceId (uppercased) -> Ethernet adapter name from `Net` class nodes.
+    let net_by_usb_id = net_adapter_names_by_usb_id(records);
+    let usb_records = physical_usb_records(records);
+    if usb_records.is_empty() {
+        return Vec::new();
+    }
+
+    // Assign stable IDs to each uppercased USB InstanceId.
+    let mut id_map: HashMap<String, u64> = HashMap::new();
+    let mut record_by_key: HashMap<String, &WinPnpUsbRecord> = HashMap::new();
+    for (idx, rec) in usb_records.iter().enumerate() {
+        let key = rec.instance_id.to_ascii_uppercase();
+        id_map.entry(key.clone()).or_insert((idx as u64) + 1);
+        record_by_key.insert(key, rec);
+    }
+    let pci_bus_map = number_host_controllers(&usb_records);
+
+    // Build UsbNodes with nibble-encoded location_ids derived from each node's chain up to its root hub.
+    let mut nodes: Vec<UsbNode> = Vec::with_capacity(usb_records.len());
+    for rec in &usb_records {
+        let key = rec.instance_id.to_ascii_uppercase();
+        let id = id_map[&key];
+        let parent_key = rec
+            .parent_id
+            .as_deref()
+            .map(|s| s.to_ascii_uppercase())
+            .filter(|k| id_map.contains_key(k));
+        let parent_id = parent_key.as_ref().and_then(|k| id_map.get(k).copied());
+
+        let (bus, port_chain) = resolve_windows_bus_and_ports(&key, &record_by_key, &pci_bus_map);
+        let location_id = encode_location_id(bus.into(), &port_chain);
+
+        let is_root = is_windows_root_hub(&key);
+        let (vendor_id, product_id) = if is_root {
+            (0x1D6B, 0x0003) // synthetic root hub marker (same convention as Linux)
+        } else {
+            parse_vid_pid(&key).unwrap_or((0, 0))
+        };
+        let device_class = if is_root {
+            USB_HUB_CLASS
+        } else {
+            parse_usb_class(&rec.compat_ids, rec.friendly_name.as_deref())
+        };
+
+        nodes.push(UsbNode {
+            id,
+            parent_id,
+            location_id,
+            vendor_id,
+            product_id,
+            name: usb_node_name(rec, device_class),
+            vendor_name: usb_vendor_name(rec),
+            device_class,
+            speed: None,
+            network_interface: net_by_usb_id.get(&key).cloned(),
+            serial_number: parse_windows_serial(&rec.instance_id),
+        });
+    }
+
+    nodes
+}
+
+/// Maps a USB device InstanceId (uppercased) to the Ethernet adapter name of its `Net` class node.
+fn net_adapter_names_by_usb_id(records: &[WinPnpUsbRecord]) -> HashMap<String, String> {
     let mut net_by_usb_id: HashMap<String, String> = HashMap::new();
     for rec in records {
         if rec.class_name.as_deref() == Some("Net") {
@@ -235,126 +297,80 @@ fn build_windows_usb_nodes(records: &[WinPnpUsbRecord]) -> Vec<UsbNode> {
             }
         }
     }
+    net_by_usb_id
+}
 
-    // Collect physical USB device records (exclude composite `&MI_XX` child interfaces).
-    let usb_records: Vec<&WinPnpUsbRecord> = records
+/// The physical USB device records (composite `&MI_XX` child interfaces are left out).
+fn physical_usb_records(records: &[WinPnpUsbRecord]) -> Vec<&WinPnpUsbRecord> {
+    records
         .iter()
         .filter(|r| {
             let upper = r.instance_id.to_ascii_uppercase();
             upper.starts_with("USB\\") && !upper.contains("&MI_")
         })
-        .collect();
+        .collect()
+}
 
-    if usb_records.is_empty() {
-        return Vec::new();
-    }
-
-    // Assign stable IDs to each uppercased USB InstanceId.
-    let mut id_map: HashMap<String, u64> = HashMap::new();
-    let mut record_by_key: HashMap<String, &WinPnpUsbRecord> = HashMap::new();
-    for (idx, rec) in usb_records.iter().enumerate() {
-        let key = rec.instance_id.to_ascii_uppercase();
-        id_map.entry(key.clone()).or_insert((idx as u64) + 1);
-        record_by_key.insert(key, rec);
-    }
-
-    // Assign a bus byte (1..=255) per PCI host controller (parent of `USB\ROOT_HUB*`).
+/// Assigns a bus byte (1..=255) per PCI host controller (parent of `USB\ROOT_HUB*`).
+fn number_host_controllers(usb_records: &[&WinPnpUsbRecord]) -> HashMap<String, u8> {
     let mut pci_bus_map: HashMap<String, u8> = HashMap::new();
     let mut next_bus: u8 = 1;
-    for rec in &usb_records {
+    for rec in usb_records {
         let key = rec.instance_id.to_ascii_uppercase();
         if is_windows_root_hub(&key) {
-            let pci_parent = rec
-                .parent_id
-                .as_deref()
-                .map(|s| s.to_ascii_uppercase())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| key.clone());
-            pci_bus_map.entry(pci_parent).or_insert_with(|| {
-                let b = next_bus;
-                next_bus = next_bus.wrapping_add(1).max(1);
-                b
-            });
+            pci_bus_map
+                .entry(root_hub_controller_key(rec, &key))
+                .or_insert_with(|| {
+                    let b = next_bus;
+                    next_bus = next_bus.wrapping_add(1).max(1);
+                    b
+                });
         }
     }
+    pci_bus_map
+}
 
-    // Build UsbNodes with nibble-encoded location_ids derived from each node's chain up to its root hub.
-    let mut nodes: Vec<UsbNode> = Vec::with_capacity(usb_records.len());
-    for rec in &usb_records {
-        let key = rec.instance_id.to_ascii_uppercase();
-        let id = id_map[&key];
-        let parent_key = rec
-            .parent_id
-            .as_deref()
-            .map(|s| s.to_ascii_uppercase())
-            .filter(|k| id_map.contains_key(k));
-        let parent_id = parent_key.as_ref().and_then(|k| id_map.get(k).copied());
+/// The PCI host controller a root hub hangs off, or the hub's own key when it names no parent.
+fn root_hub_controller_key(rec: &WinPnpUsbRecord, upper_instance_id: &str) -> String {
+    rec.parent_id
+        .as_deref()
+        .map(|s| s.to_ascii_uppercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| upper_instance_id.to_string())
+}
 
-        let (bus, port_chain) = resolve_windows_bus_and_ports(&key, &record_by_key, &pci_bus_map);
-        let location_id = encode_location_id(bus.into(), &port_chain);
-
-        let is_root = is_windows_root_hub(&key);
-        let (vendor_id, product_id) = if is_root {
-            (0x1D6B, 0x0003) // synthetic root hub marker (same convention as Linux)
+/// The name the device reports on the bus, else its friendly name, else a generic one.
+fn usb_node_name(rec: &WinPnpUsbRecord, device_class: u8) -> String {
+    rec.bus_desc
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            rec.friendly_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or(if device_class == USB_HUB_CLASS {
+            "USB Hub"
         } else {
-            parse_vid_pid(&key).unwrap_or((0, 0))
-        };
+            "USB Device"
+        })
+        .to_string()
+}
 
-        let device_class = if is_root {
-            USB_HUB_CLASS
-        } else {
-            parse_usb_class(&rec.compat_ids, rec.friendly_name.as_deref())
-        };
-
-        let name = rec
-            .bus_desc
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                rec.friendly_name
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-            })
-            .unwrap_or(if device_class == USB_HUB_CLASS {
-                "USB Hub"
-            } else {
-                "USB Device"
-            })
-            .to_string();
-
-        let vendor_name = rec
-            .manufacturer
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| {
-                !s.is_empty()
-                    && !s.starts_with('(')
-                    && !s.eq_ignore_ascii_case("Microsoft")
-                    && !s.eq_ignore_ascii_case("Generic")
-            })
-            .map(ToString::to_string);
-
-        let serial_number = parse_windows_serial(&rec.instance_id);
-        let network_interface = net_by_usb_id.get(&key).cloned();
-
-        nodes.push(UsbNode {
-            id,
-            parent_id,
-            location_id,
-            vendor_id,
-            product_id,
-            name,
-            vendor_name,
-            device_class,
-            speed: None,
-            network_interface,
-            serial_number,
-        });
-    }
-
-    nodes
+/// The manufacturer, unless it's one of the placeholders Windows fills in.
+fn usb_vendor_name(rec: &WinPnpUsbRecord) -> Option<String> {
+    rec.manufacturer
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && !s.starts_with('(')
+                && !s.eq_ignore_ascii_case("Microsoft")
+                && !s.eq_ignore_ascii_case("Generic")
+        })
+        .map(ToString::to_string)
 }
 
 /// If the dock's anchor sits behind an intermediate hardware hub (depth >= 2 beneath a Windows
@@ -424,12 +440,7 @@ fn resolve_windows_bus_and_ports(
             break;
         };
         if is_windows_root_hub(&cur_key) {
-            let pci_parent = rec
-                .parent_id
-                .as_deref()
-                .map(|s| s.to_ascii_uppercase())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| cur_key.clone());
+            let pci_parent = root_hub_controller_key(rec, &cur_key);
             bus = pci_bus_map.get(&pci_parent).copied().unwrap_or(1);
             break;
         }
@@ -573,5 +584,135 @@ mod tests {
             parse_usb_class(&parse_multi_sz(&units), None),
             USB_HUB_CLASS
         );
+    }
+
+    fn record(instance_id: &str, parent_id: Option<&str>) -> WinPnpUsbRecord {
+        WinPnpUsbRecord {
+            instance_id: instance_id.to_string(),
+            parent_id: parent_id.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn builds_nodes_from_pnp_records() {
+        const ROOT: &str = r"USB\ROOT_HUB30\4&1a2b3c&0&0";
+        const HUB: &str = r"USB\VID_1532&PID_0F20\000000001";
+        const LAN: &str = r"USB\VID_0BDA&PID_8153\001000001";
+        const RECEIVER: &str = r"USB\VID_046D&PID_C52B\6&2a&0&3";
+        let records = vec![
+            WinPnpUsbRecord {
+                friendly_name: Some("USB Root Hub (USB 3.0)".to_string()),
+                manufacturer: Some("(Standard USB HUBs)".to_string()),
+                ..record(ROOT, Some(r"PCI\VEN_8086&DEV_A0ED\3&11583659&0&A0"))
+            },
+            WinPnpUsbRecord {
+                friendly_name: Some("Generic USB Hub".to_string()),
+                manufacturer: Some("Razer Inc".to_string()),
+                location_info: Some("Port_#0002.Hub_#0001".to_string()),
+                compat_ids: vec![r"USB\Class_09&SubClass_00".to_string()],
+                ..record(HUB, Some(ROOT))
+            },
+            WinPnpUsbRecord {
+                friendly_name: Some("Realtek USB GbE Family Controller".to_string()),
+                bus_desc: Some(" USB 10/100/1000 LAN ".to_string()),
+                manufacturer: Some("Realtek".to_string()),
+                location_info: Some("Port_#0004.Hub_#0002".to_string()),
+                class_name: Some("Net".to_string()),
+                ..record(LAN, Some(&HUB.to_ascii_lowercase()))
+            },
+            // A composite device: its interface nodes aren't devices of their own.
+            WinPnpUsbRecord {
+                manufacturer: Some("Microsoft".to_string()),
+                location_info: Some("Port_#0003.Hub_#0002".to_string()),
+                ..record(RECEIVER, Some(HUB))
+            },
+            record(r"USB\VID_046D&PID_C52B&MI_00\7&2a&0&0000", Some(RECEIVER)),
+        ];
+
+        let nodes = build_windows_usb_nodes(&records);
+        assert_eq!(nodes.len(), 4);
+
+        let root = &nodes[0];
+        assert_eq!((root.id, root.parent_id), (1, None));
+        assert_eq!((root.vendor_id, root.product_id), (0x1D6B, 0x0003));
+        assert_eq!(root.device_class, USB_HUB_CLASS);
+        assert_eq!(root.location_id, 0x0100_0000);
+        assert_eq!(root.name, "USB Root Hub (USB 3.0)");
+        assert_eq!(root.vendor_name, None);
+
+        let hub = &nodes[1];
+        assert_eq!((hub.id, hub.parent_id), (2, Some(1)));
+        assert_eq!((hub.vendor_id, hub.product_id), (0x1532, 0x0F20));
+        assert_eq!(hub.device_class, USB_HUB_CLASS);
+        assert_eq!(hub.location_id, 0x0120_0000);
+        assert_eq!(hub.name, "Generic USB Hub");
+        assert_eq!(hub.vendor_name.as_deref(), Some("Razer Inc"));
+        assert_eq!(hub.serial_number.as_deref(), Some("000000001"));
+
+        let lan = &nodes[2];
+        assert_eq!((lan.id, lan.parent_id), (3, Some(2)));
+        assert_eq!(lan.location_id, 0x0124_0000);
+        assert_eq!(lan.name, "USB 10/100/1000 LAN");
+        assert_eq!(
+            lan.network_interface.as_deref(),
+            Some("Realtek USB GbE Family Controller")
+        );
+
+        let receiver = &nodes[3];
+        assert_eq!((receiver.id, receiver.parent_id), (4, Some(2)));
+        assert_eq!(receiver.location_id, 0x0123_0000);
+        assert_eq!(receiver.name, "USB Device");
+        assert_eq!(receiver.vendor_name, None);
+        // Windows made up this id, so it isn't a serial number.
+        assert_eq!(receiver.serial_number, None);
+    }
+
+    #[test]
+    fn a_composite_adapter_names_its_usb_device() {
+        let records = vec![
+            record(r"USB\VID_0BDA&PID_8156\001000001", None),
+            WinPnpUsbRecord {
+                class_name: Some("Net".to_string()),
+                ..record(
+                    r"USB\VID_0BDA&PID_8156&MI_00\7&3b&0&0000",
+                    Some(r"USB\VID_0BDA&PID_8156\001000001"),
+                )
+            },
+        ];
+        let names = net_adapter_names_by_usb_id(&records);
+        assert_eq!(
+            names.get(r"USB\VID_0BDA&PID_8156\001000001").map(String::as_str),
+            Some("Ethernet")
+        );
+        let nodes = build_windows_usb_nodes(&records);
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].network_interface.as_deref(), Some("Ethernet"));
+    }
+
+    #[test]
+    fn each_host_controller_gets_its_own_bus() {
+        let records = [
+            record(r"USB\ROOT_HUB30\4&aaaa&0&0", Some(r"PCI\VEN_8086&DEV_A0ED\A")),
+            record(r"USB\ROOT_HUB30\4&bbbb&0&0", Some(r"pci\ven_8086&dev_9a13\b")),
+            record(r"USB\ROOT_HUB\4&cccc&0&0", None),
+            record(r"USB\VID_1532&PID_0F20\000000001", Some(r"USB\ROOT_HUB30\4&bbbb&0&0")),
+        ];
+        let usb_records = physical_usb_records(&records);
+        let buses = number_host_controllers(&usb_records);
+        assert_eq!(buses.len(), 3);
+        assert_eq!(buses.get(r"PCI\VEN_8086&DEV_A0ED\A"), Some(&1));
+        assert_eq!(buses.get(r"PCI\VEN_8086&DEV_9A13\B"), Some(&2));
+        // A root hub that names no parent stands in for its controller.
+        assert_eq!(buses.get(r"USB\ROOT_HUB\4&CCCC&0&0"), Some(&3));
+    }
+
+    #[test]
+    fn no_usb_devices_build_no_nodes() {
+        let records = [WinPnpUsbRecord {
+            class_name: Some("Net".to_string()),
+            ..record(r"PCI\VEN_8086&DEV_15F3\3&11583659&0&E8", None)
+        }];
+        assert!(build_windows_usb_nodes(&records).is_empty());
     }
 }
