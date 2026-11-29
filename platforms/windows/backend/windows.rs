@@ -34,6 +34,9 @@ use windows_sys::Win32::Foundation::{BOOL, LPARAM, POINT, RECT, TRUE};
 use windows_sys::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, MonitorFromPoint, HDC, HMONITOR, MONITOR_DEFAULTTONULL,
 };
+use windows_sys::Win32::System::Registry::{
+    RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use windows_sys::Win32::System::Power::{
     GetSystemPowerStatus, SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED,
@@ -44,6 +47,54 @@ use crate::PlatformBackend;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DOCK_SCAN_CACHE_TTL: Duration = Duration::from_secs(5);
+
+const GAME_BAR_KEY: &str = r"Software\Microsoft\GameBar";
+const GAME_MODE_VALUE: &str = "AutoGameModeEnabled";
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Reads HKCU\Software\Microsoft\GameBar\AutoGameModeEnabled without starting `reg.exe`.
+fn read_game_mode_enabled() -> Option<bool> {
+    let (key, value) = (wide(GAME_BAR_KEY), wide(GAME_MODE_VALUE));
+    let mut data: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: NUL-terminated names and a DWORD-sized buffer whose size is passed along.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut data as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    (status == 0).then_some(data != 0)
+}
+
+fn write_game_mode_enabled(enabled: bool) -> Result<(), String> {
+    let (key, value) = (wide(GAME_BAR_KEY), wide(GAME_MODE_VALUE));
+    let data: u32 = enabled.into();
+    // SAFETY: NUL-terminated names and a DWORD whose size is passed along.
+    let status = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            value.as_ptr(),
+            REG_DWORD,
+            (&data as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(format!("Unable to set Game Mode (error {status})"))
+    }
+}
 
 fn hidden_command(program: &str) -> Command {
     let mut cmd = Command::new(program);
@@ -575,17 +626,8 @@ impl PlatformBackend for WindowsBackend {
     }
 
     fn read_game_mode(&self) -> GameModeState {
-        let reg_enabled = hidden_command("reg")
-            .args([
-                "query",
-                r"HKCU\Software\Microsoft\GameBar",
-                "/v",
-                "AutoGameModeEnabled",
-            ])
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).contains("0x1"))
-            .unwrap_or(true);
+        // Game Mode is on unless the user turned it off; a missing value means the default.
+        let reg_enabled = read_game_mode_enabled().unwrap_or(true);
 
         let is_active = match self.game_mode_policy {
             GameModePolicy::ForcedOn => true,
@@ -603,25 +645,7 @@ impl PlatformBackend for WindowsBackend {
 
     fn set_game_mode_policy(&mut self, policy: GameModePolicy) -> Result<GameModeState, String> {
         self.game_mode_policy = policy;
-        let val = match policy {
-            GameModePolicy::ForcedOff => "0",
-            GameModePolicy::Automatic | GameModePolicy::ForcedOn => "1",
-        };
-        let _ = hidden_command("reg")
-            .args([
-                "add",
-                r"HKCU\Software\Microsoft\GameBar",
-                "/v",
-                "AutoGameModeEnabled",
-                "/t",
-                "REG_DWORD",
-                "/d",
-                val,
-                "/f",
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        write_game_mode_enabled(policy != GameModePolicy::ForcedOff)?;
         Ok(self.read_game_mode())
     }
 
