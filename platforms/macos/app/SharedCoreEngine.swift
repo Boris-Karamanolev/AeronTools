@@ -37,7 +37,7 @@ public final class SharedCoreEngine {
 
     public init() {}
 
-    /// Lazily initializes the underlying Rust `AeronCore` instance off the main thread
+    /// Lazily initializes the underlying Rust `AeronEngine` instance off the main thread
     /// and publishes the accessories it starts with.
     ///
     /// Callers that arrive while the engine is being built wait for that same build. Building a
@@ -57,8 +57,7 @@ public final class SharedCoreEngine {
                 return (EngineBox(engine), engine.accessoriesSnapshot())
             }.value
             self.box = created.0
-            self.accessories = created.1
-            self.reportBatteryAlerts()
+            self.publish(created.1)
         }
         starting = task
         await task.value
@@ -91,9 +90,15 @@ public final class SharedCoreEngine {
         let latest = await Task.detached(priority: .utility) {
             box.engine.accessoriesSnapshot()
         }.value
-        // Compared after the await: a mutation may have published newer accessories meanwhile.
-        guard latest != accessories else { return }
-        self.accessories = latest
+        publish(latest)
+    }
+
+    /// The one place accessories are published, whoever read them: the watcher, a refresh, wake or a
+    /// write. Always called after an await, so the snapshot is compared with what is shown now; an
+    /// identical one changes nothing, and a new one also shows the low-battery alerts that are due.
+    private func publish(_ snapshot: CoreAccessoriesSnapshot) {
+        guard snapshot != accessories else { return }
+        accessories = snapshot
         reportBatteryAlerts()
     }
 
@@ -175,24 +180,23 @@ public final class SharedCoreEngine {
     }
 
     public func refreshAccessoriesAndDocks() async {
-        await startIfNeeded()
-        guard let box else { return }
-        let updated = await Task.detached(priority: .utility) { () -> CoreAccessoriesSnapshot in
-            box.engine.refreshAccessoriesAndDocks()
-            return box.engine.accessoriesSnapshot()
-        }.value
-        self.accessories = updated
+        await reprobe { $0.refreshAccessoriesAndDocks() }
     }
 
     /// Wake re-probes HID on the watcher thread, including devices that reconnected while the Mac slept.
     public func systemDidWake() async {
+        await reprobe { $0.systemDidWake() }
+    }
+
+    /// Has the engine look at the hardware again, then publishes what it found.
+    private func reprobe(_ probe: @escaping @Sendable (AeronEngine) -> Void) async {
         await startIfNeeded()
         guard let box else { return }
         let updated = await Task.detached(priority: .utility) { () -> CoreAccessoriesSnapshot in
-            box.engine.systemDidWake()
+            probe(box.engine)
             return box.engine.accessoriesSnapshot()
         }.value
-        self.accessories = updated
+        publish(updated)
     }
 
     // MARK: Display writes. The engine queues the DDC/CI write and returns nothing to publish.
@@ -479,7 +483,7 @@ public final class SharedCoreEngine {
                 next(box.engine)
             }.value
             if let updated {
-                self.accessories = updated
+                publish(updated)
             }
         }
     }
