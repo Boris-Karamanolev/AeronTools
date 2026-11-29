@@ -94,18 +94,15 @@ extension DisplayStateModel {
     func makeDisplayInfo(id: CGDirectDisplayID, name: String, siblings: [CGDirectDisplayID]) -> ExternalDisplayInfo {
         let key = settingsKey(for: id, siblings: siblings)
         let saved = MonitorSettingsStore.shared.settings(for: key)
-        let defaults = UserDefaults.standard
-        // Older builds stored volume and mute by display name.
-        let legacyVolume = defaults.object(forKey: "monitorVolume_\(name)") as? Float
-        let legacyMuted = defaults.object(forKey: "monitorMuted_\(name)") as? Bool
 
         return ExternalDisplayInfo(
             id: id,
             settingsKey: key,
             name: name,
             brightness: DisplayHardwareManager.shared.nativeBrightness(for: id) ?? saved?.brightness ?? 0.75,
-            volume: saved?.volume ?? legacyVolume ?? 0.5,
-            isMuted: saved?.isMuted ?? legacyMuted ?? false,
+            // A monitor with nothing saved shows these until its own values are read over DDC.
+            volume: saved?.volume ?? 0.5,
+            isMuted: saved?.isMuted ?? false,
             inputSources: saved?.inputCodes ?? [],
             currentInput: nil,
             hasHardwareControl: true

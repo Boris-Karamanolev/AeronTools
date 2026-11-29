@@ -136,8 +136,8 @@ nonisolated enum LegacyPreferences {
         }
         prefs.wirelessDisplay = wireless
 
-        // Per-monitor levels. Volume and mute were once stored by display name; those are read
-        // when the monitor next connects (see `DisplayStateModel.makeDisplayInfo`).
+        // Per-monitor levels. The volume and mute that older builds stored by display name are
+        // not carried over.
         if let data = defaults.data(forKey: "monitorSettingsV1"),
            let monitors = try? JSONDecoder().decode([String: Monitor].self, from: data) {
             for (key, monitor) in monitors {
