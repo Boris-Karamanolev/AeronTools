@@ -7,7 +7,7 @@ import ApplicationServices
 /// Translates normalized `(0.0...1.0)` web canvas coordinates from a Tesla, iPad, or desktop browser
 /// into global CoreGraphics display coordinates for the specific virtual display and posts `CGEvent`s.
 nonisolated final class TouchInjectionManager: @unchecked Sendable {
-    private let eventQueue = DispatchQueue(label: "com.aeronlabs.idisplays.touch", qos: .userInteractive)
+    private let eventQueue = DispatchQueue(label: "com.aeronlabs.aerontools.touch", qos: .userInteractive)
     private let eventSource = CGEventSource(stateID: .hidSystemState)
     private let configLock = NSLock()
     private var _targetDisplayID: CGDirectDisplayID = CGMainDisplayID()
@@ -26,10 +26,10 @@ nonisolated final class TouchInjectionManager: @unchecked Sendable {
     }
 
     /// Fast-path injection directly from the network queue without hopping through `@MainActor`.
-    func injectTouch(_ payload: TouchEventPayload, intoDisplay explicitDisplayID: CGDirectDisplayID? = nil) {
+    func injectTouch(_ payload: TouchEventPayload) {
         configLock.lock()
         let enabled = _isEnabled
-        let targetID = explicitDisplayID ?? _targetDisplayID
+        let targetID = _targetDisplayID
         configLock.unlock()
 
         guard enabled else { return }

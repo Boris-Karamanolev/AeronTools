@@ -13,8 +13,7 @@ nonisolated final class ScreenCapturePipeline: NSObject, SCStreamOutput, SCStrea
     private(set) var height: Int
     private(set) var fps: Int
 
-    private var stream: SCStream?
-    private let sampleQueue = DispatchQueue(label: "com.aeronlabs.idisplays.capture", qos: .userInteractive)
+    private let sampleQueue = DispatchQueue(label: "com.aeronlabs.aerontools.capture", qos: .userInteractive)
     private let ciContext = CIContext(options: [
         .useSoftwareRenderer: false,
         .cacheIntermediates: false,
@@ -22,19 +21,20 @@ nonisolated final class ScreenCapturePipeline: NSObject, SCStreamOutput, SCStrea
     ])
     private let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
 
+    /// Guards everything below it: `start` and `stop` run in async contexts, frames arrive on `sampleQueue`,
+    /// and the web server asks for the latest frame on its own queue.
     private let frameLock = NSLock()
+    private var stream: SCStream?
     private var _jpegQuality: Double
     private var latestJPEGData: Data?
     /// The newest captured frame when it hasn't been encoded yet because nobody was watching.
     /// Holding one buffer from the stream's pool (depth 3) is safe; it's replaced by each new frame.
     private var pendingPixelBuffer: CVPixelBuffer?
     private var lastEncodedByteCount: Int = 0
-    private var latestCGImage: CGImage?
     private var frameCounter: UInt64 = 0
     private var lastFPSWindowStart: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
     private var framesInWindow: Int = 0
-    private(set) var measuredFPS: Double = 0
-    private(set) var isCapturing: Bool = false
+    private var measuredFPS: Double = 0
 
     /// Invoked immediately on `sampleQueue` whenever a new JPEG frame is encoded.
     var onEncodedFrame: (@Sendable (Data, UInt64) -> Void)?
@@ -76,9 +76,7 @@ nonisolated final class ScreenCapturePipeline: NSObject, SCStreamOutput, SCStrea
 
         // Seed with an initial diagnostic test-pattern frame so browser clients immediately render
         // even before the first window movement or ScreenCaptureKit callback arrives.
-        let initialPattern = Self.generateStandbyJPEG(width: width, height: height, displayID: targetDisplayID)
-        self.latestJPEGData = initialPattern.jpeg
-        self.latestCGImage = initialPattern.image
+        self.latestJPEGData = Self.generateStandbyJPEG(width: width, height: height)
         self.frameCounter = 1
     }
 
@@ -158,22 +156,31 @@ nonisolated final class ScreenCapturePipeline: NSObject, SCStreamOutput, SCStrea
         try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
         try await newStream.startCapture()
 
-        self.stream = newStream
-        self.isCapturing = true
+        setStream(newStream)
     }
 
     func stop() async {
-        isCapturing = false
-        if let activeStream = stream {
+        if let activeStream = takeStream() {
             try? await activeStream.stopCapture()
         }
-        stream = nil
-        releasePendingFrame()
+        // A frame delivered while the capture was stopping may have been held again.
+        frameLock.withLock { pendingPixelBuffer = nil }
     }
 
-    /// Returns the held capture buffer to the stream's pool. Synchronous so the lock is never held across an await.
-    private func releasePendingFrame() {
-        frameLock.withLock { pendingPixelBuffer = nil }
+    // Synchronous, so the lock is never held across an await.
+
+    private func setStream(_ newStream: SCStream) {
+        frameLock.withLock { stream = newStream }
+    }
+
+    /// Hands back the running stream and forgets it, returning the held capture buffer to the stream's pool.
+    private func takeStream() -> SCStream? {
+        frameLock.withLock {
+            let active = stream
+            stream = nil
+            pendingPixelBuffer = nil
+            return active
+        }
     }
 
     // MARK: - SCStreamOutput
@@ -247,28 +254,18 @@ nonisolated final class ScreenCapturePipeline: NSObject, SCStreamOutput, SCStrea
                     ? ciImage.transformed(by: CGAffineTransform(scaleX: scaleFactor, y: scaleFactor))
                     : ciImage
                 previewCG = ciContext.createCGImage(thumbCI, from: thumbCI.extent)
-                if let previewCG {
-                    frameLock.lock()
-                    latestCGImage = previewCG
-                    frameLock.unlock()
-                }
             }
             onPreviewFrame?(previewCG, currentFPS, byteCount)
         }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        isCapturing = false
         onError?(error.localizedDescription)
     }
 
     // MARK: - Standby / Diagnostic Frame Generator
 
-    static func generateStandbyJPEG(
-        width: Int,
-        height: Int,
-        displayID: CGDirectDisplayID
-    ) -> (jpeg: Data?, image: CGImage?) {
+    static func generateStandbyJPEG(width: Int, height: Int) -> Data? {
         let w = max(640, min(1920, width))
         let h = max(400, min(1200, height))
         let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -281,7 +278,7 @@ nonisolated final class ScreenCapturePipeline: NSObject, SCStreamOutput, SCStrea
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         ) else {
-            return (nil, nil)
+            return nil
         }
 
         // Deep slate background
@@ -307,14 +304,11 @@ nonisolated final class ScreenCapturePipeline: NSObject, SCStreamOutput, SCStrea
         ctx.setLineWidth(4.0)
         ctx.stroke(CGRect(x: 12, y: 12, width: w - 24, height: h - 24))
 
-        guard let cgImage = ctx.makeImage() else { return (nil, nil) }
-        let ciImg = CIImage(cgImage: cgImage)
-        let ciCtx = CIContext()
-        let jpeg = ciCtx.jpegRepresentation(
-            of: ciImg,
+        guard let cgImage = ctx.makeImage() else { return nil }
+        return CIContext().jpegRepresentation(
+            of: CIImage(cgImage: cgImage),
             colorSpace: colorSpace,
             options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.8]
         )
-        return (jpeg, cgImage)
     }
 }

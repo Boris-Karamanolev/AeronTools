@@ -168,6 +168,8 @@ nonisolated enum WebClientHTML {
             </div>
 
             <script>
+                // The session key from the address the Mac shows; the server refuses requests without it.
+                const sessionKey = encodeURIComponent(new URLSearchParams(window.location.search).get('k') || '');
                 let touchEnabled = \(touchEnabled ? "true" : "false");
                 let targetFPS = \(targetFPS);
                 let fillMode = false;
@@ -249,7 +251,7 @@ nonisolated enum WebClientHTML {
                     let pendingDecode = null;
                     while (true) {
                         try {
-                            const res = await fetch(`/frame.jpg?last=${lastFrameIndex}&wait=1`, {
+                            const res = await fetch(`/frame.jpg?k=${sessionKey}&last=${lastFrameIndex}&wait=1`, {
                                 cache: 'no-store'
                             });
                             if (res.status === 204) {
@@ -348,7 +350,7 @@ nonisolated enum WebClientHTML {
                     const coords = normalizedCanvasCoords(clientX, clientY);
                     const xStr = coords.x.toFixed(4);
                     const yStr = coords.y.toFixed(4);
-                    let url = `/api/touch?t=${type}&x=${xStr}&y=${yStr}`;
+                    let url = `/api/touch?k=${sessionKey}&t=${type}&x=${xStr}&y=${yStr}`;
                     if (deltaX || deltaY) {
                         url += `&dx=${Math.round(deltaX)}&dy=${Math.round(deltaY)}`;
                     }

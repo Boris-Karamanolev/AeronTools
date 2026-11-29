@@ -5,7 +5,6 @@ import Network
 
 nonisolated struct ParsedHTTPRequest: Sendable, Equatable {
     let method: String
-    let rawTarget: String
     let path: String
     let queryItems: [String: String]
     let headers: [String: String]
@@ -36,7 +35,6 @@ nonisolated enum HTTPRequestParser {
 
         let method = String(parts[0]).uppercased()
         let rawTargetSub = parts[1]
-        let rawTarget = String(rawTargetSub)
 
         var headers: [String: String] = [:]
         for line in lines.dropFirst() {
@@ -77,12 +75,11 @@ nonisolated enum HTTPRequestParser {
                 pairStart = querySub.index(after: pairEnd)
             }
         } else {
-            path = rawTarget
+            path = String(rawTargetSub)
         }
 
         return ParsedHTTPRequest(
             method: method,
-            rawTarget: rawTarget,
             path: path,
             queryItems: queryItems,
             headers: headers,
@@ -97,6 +94,78 @@ nonisolated enum HTTPRequestParser {
             return true
         default:
             return false
+        }
+    }
+}
+
+// MARK: - Request Authorization & Routing (Testable)
+
+/// What the server does with a request. Everything that shows the screen or moves the pointer is
+/// only reachable with the session token.
+nonisolated enum StreamRoute: Equatable, Sendable {
+    /// An operating system's connectivity check. Answered without a token so a hotspot client
+    /// doesn't put up its sign-in sheet; it carries no frame and no input.
+    case captiveProbe(noContent: Bool)
+    /// No token, or the wrong one.
+    case forbidden
+    /// A valid token on a method the endpoint doesn't take. `allow` is the method it does take.
+    case methodNotAllowed(allow: String)
+    case touch
+    case frame
+    case mjpeg
+    case status
+    case viewer
+}
+
+nonisolated enum StreamRequestRouter {
+    /// The query parameter that carries the session token on every request, e.g. `/?k=…`.
+    static let tokenQueryKey = "k"
+
+    /// Left out: characters that are easy to confuse when the address is typed on a car or tablet.
+    private static let tokenAlphabet = Array("abcdefghjkmnpqrstuvwxyz23456789")
+    private static let tokenLength = 12
+
+    /// A new random token for one streaming session: about 59 bits from the system's secure generator.
+    /// It is kept short because the address is often typed by hand; it can only be guessed over the
+    /// network, one request at a time, while the session runs.
+    static func makeSessionToken() -> String {
+        var generator = SystemRandomNumberGenerator()
+        return String((0..<tokenLength).map { _ in tokenAlphabet.randomElement(using: &generator)! })
+    }
+
+    /// True when the request carries the session's token. An empty session token matches nothing.
+    static func isAuthorized(_ request: ParsedHTTPRequest, sessionToken: String) -> Bool {
+        guard !sessionToken.isEmpty, let offered = request.queryItems[tokenQueryKey] else { return false }
+        // Compared without stopping at the first difference, so timing says nothing about the token.
+        let expected = Array(sessionToken.utf8)
+        let given = Array(offered.utf8)
+        var difference = UInt8(expected.count == given.count ? 0 : 1)
+        for index in 0..<expected.count {
+            difference |= expected[index] ^ (index < given.count ? given[index] : 0)
+        }
+        return difference == 0
+    }
+
+    static func route(
+        _ request: ParsedHTTPRequest,
+        sessionToken: String,
+        captivePortalBypass: Bool
+    ) -> StreamRoute {
+        if captivePortalBypass, HTTPRequestParser.isCaptivePortalProbe(path: request.path) {
+            return .captiveProbe(noContent: request.path == "/generate_204" || request.path == "/gen_204")
+        }
+        guard isAuthorized(request, sessionToken: sessionToken) else { return .forbidden }
+
+        // Input only by POST: a link, an image tag or a prefetch can't cause a click.
+        if request.path == "/api/touch" {
+            return request.method == "POST" ? .touch : .methodNotAllowed(allow: "POST")
+        }
+        guard request.method == "GET" else { return .methodNotAllowed(allow: "GET") }
+        switch request.path {
+        case "/frame.jpg": return .frame
+        case "/stream.mjpg": return .mjpeg
+        case "/api/status": return .status
+        default: return .viewer
         }
     }
 }
@@ -120,9 +189,34 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
         var isSending: Bool
     }
 
-    private var listener: NWListener?
-    private let serverQueue = DispatchQueue(label: "com.aeronlabs.idisplays.webserver", qos: .userInteractive)
+    /// Resumes the caller waiting in `start` exactly once, with the listener's first outcome.
+    private final class ListenerStartup: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Error>?
+
+        init(_ continuation: CheckedContinuation<Void, Error>) {
+            self.continuation = continuation
+        }
+
+        /// False when the caller was already resumed.
+        @discardableResult
+        func resume(with result: Result<Void, Error>) -> Bool {
+            lock.lock()
+            let waiting = continuation
+            continuation = nil
+            lock.unlock()
+            waiting?.resume(with: result)
+            return waiting != nil
+        }
+    }
+
+    private let serverQueue = DispatchQueue(label: "com.aeronlabs.aerontools.webserver", qos: .userInteractive)
+    /// Guards everything below it: the server is used from the main actor, its own queue and the capture queue.
     private let stateLock = NSLock()
+    private var listener: NWListener?
+    /// Bumped whenever the listener is replaced or stopped, so a late callback from an old listener is ignored.
+    private var listenerGeneration: UInt64 = 0
+    private var isRunning: Bool = false
     private var activeConnections: [UUID: NWConnection] = [:]
     private var frameWaiters: [UUID: FrameWaiter] = [:]
     private var mjpegClients: [UUID: MJPEGClient] = [:]
@@ -131,23 +225,26 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
     private var lastFrameRequestTime: CFAbsoluteTime = 0
     private static let viewerGracePeriod: CFAbsoluteTime = 2.0
 
-    private(set) var port: UInt16 = 8080
-    private(set) var isRunning: Bool = false
-
     private var _pipeline: ScreenCapturePipeline?
     private var _config: CoreWirelessDisplaySettings = SharedCoreEngine.defaultPreferences.wirelessDisplay
     private var _touchEnabled: Bool = true
     private var _captivePortalBypass: Bool = true
+    private var _sessionToken: String = ""
     private var _cachedHTMLData: Data = Data()
 
     var onTouchEvent: (@Sendable (TouchEventPayload) -> Void)?
     var onLog: (@Sendable (DiagnosticEntry.Level, String) -> Void)?
+    /// The listener failed after it had started. A failure while starting is thrown by `start` instead.
+    var onListenerFailure: (@Sendable (String) -> Void)?
 
     private static let captive204Response = Data(
-        "HTTP/1.1 204 No Content\r\nContent-Type: text/plain\r\nContent-Length: 0\r\nCache-Control: no-store, no-cache\r\nAccess-Control-Allow-Origin: *\r\nConnection: keep-alive\r\n\r\n".utf8
+        "HTTP/1.1 204 No Content\r\nContent-Type: text/plain\r\nContent-Length: 0\r\nCache-Control: no-store, no-cache\r\nConnection: keep-alive\r\n\r\n".utf8
     )
 
     private static let captiveHTMLBody = Data("<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>".utf8)
+    private static let forbiddenHTMLBody = Data(
+        "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Aeron Tools</title></head><body style=\"font-family:-apple-system,sans-serif;background:#0f141f;color:#e6e9ef;text-align:center;padding:12vh 24px\"><h2>Link needed</h2><p>Open the full address shown in Aeron Tools on your Mac, including the part after the question mark.</p></body></html>".utf8
+    )
     private static let mjpegPartTrailer = Data("\r\n".utf8)
 
     func updateConfiguration(
@@ -185,34 +282,29 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
 
     /// Called directly from `ScreenCapturePipeline` on `sampleQueue` as soon as a new JPEG frame is ready.
     func notifyNewFrame(data: Data, index: UInt64) {
-        guard isRunning else { return }
+        let running = stateLock.withLock { isRunning }
+        guard running else { return }
         serverQueue.async { [weak self] in
             self?.flushWaitingClients(jpegData: data, index: index)
         }
     }
 
+    /// Starts listening and returns once the listener is ready. Throws when it can't listen, for
+    /// example because another process has the port: the system reports that only after `start(queue:)`.
     func start(
         port: UInt16,
         pipeline: ScreenCapturePipeline?,
         config: CoreWirelessDisplaySettings,
         touchEnabled: Bool,
-        captivePortalBypass: Bool
-    ) throws {
+        captivePortalBypass: Bool,
+        sessionToken: String
+    ) async throws {
         stop()
 
-        self.port = port
         let renderedHTML = Data(WebClientHTML.render(
             config: config,
             touchEnabled: touchEnabled && config.allowTouch
         ).utf8)
-
-        stateLock.lock()
-        self._pipeline = pipeline
-        self._config = config
-        self._touchEnabled = touchEnabled
-        self._captivePortalBypass = captivePortalBypass
-        self._cachedHTMLData = renderedHTML
-        stateLock.unlock()
 
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
@@ -228,36 +320,94 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
         }
 
         let newListener = try NWListener(using: params, on: nwPort)
-        newListener.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            switch state {
-            case .ready:
-                self.isRunning = true
-                self.onLog?(.success, "HTTP & stream server listening on port \(port)")
-            case .failed(let error):
-                self.isRunning = false
-                self.onLog?(.error, "Web server failed: \(error.localizedDescription)")
-            case .cancelled:
-                self.isRunning = false
-            default:
-                break
-            }
+
+        let generation: UInt64 = stateLock.withLock {
+            _pipeline = pipeline
+            _config = config
+            _touchEnabled = touchEnabled
+            _captivePortalBypass = captivePortalBypass
+            _sessionToken = sessionToken
+            _cachedHTMLData = renderedHTML
+            listenerGeneration &+= 1
+            listener = newListener
+            return listenerGeneration
         }
 
         newListener.newConnectionHandler = { [weak self] connection in
             self?.handleNewConnection(connection)
         }
 
-        newListener.start(queue: serverQueue)
-        self.listener = newListener
+        let queue = serverQueue
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let startup = ListenerStartup(continuation)
+            newListener.stateUpdateHandler = { [weak self] state in
+                switch state {
+                case .ready:
+                    self?.setRunning(true, generation: generation)
+                    if startup.resume(with: .success(())) {
+                        self?.onLog?(.success, "HTTP & stream server listening on port \(port)")
+                    }
+                case .failed(let error):
+                    self?.cancelListener(generation: generation)
+                    if !startup.resume(with: .failure(error)) {
+                        self?.onListenerFailure?(error.localizedDescription)
+                    }
+                case .cancelled:
+                    self?.setRunning(false, generation: generation)
+                    startup.resume(with: .failure(CancellationError()))
+                default:
+                    break
+                }
+            }
+            newListener.start(queue: queue)
+
+            // A listener that is neither ready nor failed (it can wait indefinitely for a network) must not
+            // leave the session "starting" forever.
+            queue.asyncAfter(deadline: .now() + Self.startupTimeout) { [weak self] in
+                let timedOut = NSError(
+                    domain: "StreamingWebServer",
+                    code: -2,
+                    userInfo: [NSLocalizedDescriptionKey: "The server did not start listening on port \(port) in time"]
+                )
+                if startup.resume(with: .failure(timedOut)) {
+                    self?.cancelListener(generation: generation)
+                }
+            }
+        }
+    }
+
+    private static let startupTimeout: TimeInterval = 5
+
+    /// Records the listener's state, unless it has been replaced or stopped since.
+    private func setRunning(_ running: Bool, generation: UInt64) {
+        stateLock.lock()
+        if generation == listenerGeneration {
+            isRunning = running
+        }
+        stateLock.unlock()
+    }
+
+    /// Cancels the listener of `generation` if it is still the current one.
+    private func cancelListener(generation: UInt64) {
+        stateLock.lock()
+        guard generation == listenerGeneration else {
+            stateLock.unlock()
+            return
+        }
+        isRunning = false
+        let failed = listener
+        listener = nil
+        stateLock.unlock()
+        failed?.cancel()
     }
 
     func stop() {
-        isRunning = false
-        listener?.cancel()
-        listener = nil
-
         stateLock.lock()
+        isRunning = false
+        let stoppedListener = listener
+        listener = nil
+        listenerGeneration &+= 1
+        _sessionToken = ""
         let currentConnections = Array(activeConnections.values)
         activeConnections.removeAll()
         let waiters = Array(frameWaiters.values)
@@ -265,6 +415,7 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
         mjpegClients.removeAll()
         stateLock.unlock()
 
+        stoppedListener?.cancel()
         for waiter in waiters {
             waiter.timeoutWorkItem.cancel()
         }
@@ -278,11 +429,12 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
         config: CoreWirelessDisplaySettings,
         touchEnabled: Bool,
         captivePortalBypass: Bool,
+        sessionToken: String,
         htmlData: Data
     ) {
         stateLock.lock()
         defer { stateLock.unlock() }
-        return (_pipeline, _config, _touchEnabled, _captivePortalBypass, _cachedHTMLData)
+        return (_pipeline, _config, _touchEnabled, _captivePortalBypass, _sessionToken, _cachedHTMLData)
     }
 
     // MARK: - Connection & HTTP Loop
@@ -354,8 +506,42 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
         let snapshot = snapshotConfig()
         let keepAlive = (request.headers["connection"]?.lowercased() != "close")
 
+        let route = StreamRequestRouter.route(
+            request,
+            sessionToken: snapshot.sessionToken,
+            captivePortalBypass: snapshot.captivePortalBypass
+        )
+
+        switch route {
+        case .forbidden:
+            sendRawResponse(
+                status: "403 Forbidden",
+                contentType: "text/html; charset=utf-8",
+                body: Self.forbiddenHTMLBody,
+                keepAlive: keepAlive,
+                on: connection,
+                id: id,
+                remainingBuffer: remainingBuffer
+            )
+            return
+        case .methodNotAllowed(let allow):
+            sendRawResponse(
+                status: "405 Method Not Allowed",
+                contentType: "text/plain",
+                extraHeaders: ["Allow: \(allow)"],
+                body: Data(),
+                keepAlive: keepAlive,
+                on: connection,
+                id: id,
+                remainingBuffer: remainingBuffer
+            )
+            return
+        case .captiveProbe, .touch, .frame, .mjpeg, .status, .viewer:
+            break
+        }
+
         // 1. Fast-path Touch / Mouse / Scroll API endpoint
-        if request.path == "/api/touch" {
+        if route == .touch {
             if snapshot.touchEnabled {
                 if let type = request.queryItems["t"],
                    let x = Double(request.queryItems["x"] ?? ""),
@@ -393,7 +579,7 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
         }
 
         // 2. Single JPEG frame endpoint (/frame.jpg?last=42&wait=1)
-        if request.path == "/frame.jpg" {
+        if route == .frame {
             stateLock.lock()
             lastFrameRequestTime = CFAbsoluteTimeGetCurrent()
             stateLock.unlock()
@@ -451,8 +637,8 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
         }
 
         // 3. Captive Portal Bypass / Detection endpoints (Android / Tesla / Apple / Windows)
-        if snapshot.captivePortalBypass && HTTPRequestParser.isCaptivePortalProbe(path: request.path) {
-            if request.path == "/generate_204" || request.path == "/gen_204" {
+        if case .captiveProbe(let noContent) = route {
+            if noContent {
                 sendRawResponse(
                     status: "204 No Content",
                     contentType: "text/plain",
@@ -477,13 +663,13 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
         }
 
         // 4. Multipart MJPEG stream endpoint (/stream.mjpg)
-        if request.path == "/stream.mjpg" {
+        if route == .mjpeg {
             startMJPEGStream(on: connection, id: id)
             return
         }
 
         // 5. Status JSON endpoint
-        if request.path == "/api/status" {
+        if route == .status {
             let c = snapshot.config
             let body = Data("{\"ok\":true,\"width\":\(c.preset.width),\"height\":\(c.preset.height),\"fps\":\(c.fps)}".utf8)
             sendRawResponse(
@@ -598,6 +784,7 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
             "Content-Type: multipart/x-mixed-replace; boundary=frameboundary",
             "Cache-Control: no-store, no-cache, must-revalidate, max-age=0",
             "Pragma: no-cache",
+            "Referrer-Policy: no-referrer",
             "Connection: close",
             "\r\n"
         ].joined(separator: "\r\n")
@@ -610,8 +797,11 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
             }
             self.stateLock.lock()
             self.mjpegClients[id] = MJPEGClient(id: id, connection: connection, lastSentIndex: 0, isSending: false)
-            let initialFrame = self._pipeline?.latestFrame()
+            let pipeline = self._pipeline
             self.stateLock.unlock()
+            // Encoded outside the lock: this can compress a whole frame, and the capture queue takes
+            // the same lock for every frame it delivers.
+            let initialFrame = pipeline?.latestFrame()
 
             if let data = initialFrame?.data, let idx = initialFrame?.index {
                 self.sendMJPEGFrameIfReady(id: id, jpegData: data, index: idx)
@@ -620,10 +810,8 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
     }
 
     private func sendMJPEGFrameIfReady(id: UUID, jpegData: Data, index: UInt64) {
-        guard isRunning else { return }
-
         stateLock.lock()
-        guard var client = mjpegClients[id], !client.isSending, client.lastSentIndex != index else {
+        guard isRunning, var client = mjpegClients[id], !client.isSending, client.lastSentIndex != index else {
             stateLock.unlock()
             return
         }
@@ -651,8 +839,9 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
                 }
                 updated.isSending = false
                 self.mjpegClients[id] = updated
-                let latest = self._pipeline?.latestFrame()
+                let pipeline = self._pipeline
                 self.stateLock.unlock()
+                let latest = pipeline?.latestFrame()
 
                 if let latestData = latest?.data, let latestIdx = latest?.index, latestIdx != updated.lastSentIndex {
                     self.sendMJPEGFrameIfReady(id: id, jpegData: latestData, index: latestIdx)
@@ -676,7 +865,8 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
             "Content-Type: \(contentType)",
             "Content-Length: \(body.count)",
             "Cache-Control: no-store, no-cache, must-revalidate, max-age=0",
-            "Access-Control-Allow-Origin: *",
+            // The address carries the session token; never pass it on to another site.
+            "Referrer-Policy: no-referrer",
             "Connection: \(keepAlive ? "keep-alive" : "close")"
         ]
         headerLines.append(contentsOf: extraHeaders)
