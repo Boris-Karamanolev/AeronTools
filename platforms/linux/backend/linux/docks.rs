@@ -184,12 +184,20 @@ fn build_sysfs_usb_nodes(raw: &[RawSysfsUsb]) -> Vec<UsbNode> {
     out
 }
 
+/// One Thunderbolt switch as sysfs describes it, before ids are worked out.
+struct RawSysfsThunderbolt {
+    path: PathBuf,
+    vendor_id: Option<u16>,
+    model_id: Option<u16>,
+    vendor_name: Option<String>,
+    model_name: Option<String>,
+}
+
 fn scan_sysfs_thunderbolt_nodes() -> Vec<ThunderboltNode> {
     let Ok(entries) = fs::read_dir("/sys/bus/thunderbolt/devices") else {
         return Vec::new();
     };
-    let mut raw: Vec<(String, PathBuf, Option<u16>, Option<u16>, Option<String>, Option<String>)> =
-        Vec::new();
+    let mut raw: Vec<RawSysfsThunderbolt> = Vec::new();
 
     for entry in entries.flatten() {
         let dir = entry.path();
@@ -203,28 +211,35 @@ fn scan_sysfs_thunderbolt_nodes() -> Vec<ThunderboltNode> {
         let model_id = read_hex_u16(&dir.join("device"));
         let vendor_name = read_trimmed(&dir.join("vendor_name"));
         let model_name = read_trimmed(&dir.join("device_name"));
-        raw.push((name, canonical, vendor_id, model_id, vendor_name, model_name));
+        raw.push(RawSysfsThunderbolt {
+            path: canonical,
+            vendor_id,
+            model_id,
+            vendor_name,
+            model_name,
+        });
     }
 
     let path_to_id: HashMap<PathBuf, u64> = raw
         .iter()
         .enumerate()
-        .map(|(i, (_, path, _, _, _, _))| (path.clone(), (i as u64) + 1))
+        .map(|(i, item)| (item.path.clone(), (i as u64) + 1))
         .collect();
 
     raw.into_iter()
         .enumerate()
-        .map(|(i, (_, path, vendor_id, model_id, vendor_name, model_name))| {
-            let parent_switch_id = path
+        .map(|(i, item)| {
+            let parent_switch_id = item
+                .path
                 .parent()
                 .and_then(|parent| path_to_id.get(parent).copied());
             ThunderboltNode {
                 id: (i as u64) + 1,
                 parent_switch_id,
-                vendor_id,
-                model_id,
-                vendor_name,
-                model_name,
+                vendor_id: item.vendor_id,
+                model_id: item.model_id,
+                vendor_name: item.vendor_name,
+                model_name: item.model_name,
             }
         })
         .collect()
@@ -371,7 +386,7 @@ mod tests {
         }
     }
 
-    fn node<'a>(nodes: &'a [UsbNode], vid: u16, pid: u16) -> &'a UsbNode {
+    fn node(nodes: &[UsbNode], vid: u16, pid: u16) -> &UsbNode {
         nodes
             .iter()
             .find(|n| n.vendor_id == vid && n.product_id == pid)

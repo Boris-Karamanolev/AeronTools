@@ -108,7 +108,7 @@ pub(super) fn read_power_supply_wattage() -> WattageSnapshot {
                 amperage = read_i64(&dir.join("current_now")).map(|ua| ua.abs() as f64 / 1e6);
                 let power_w = read_u64(&dir.join("power_now"))
                     .map(|uw| uw as f64 / 1e6)
-                    .or_else(|| match (voltage, amperage) {
+                    .or(match (voltage, amperage) {
                         (Some(v), Some(a)) => Some(v * a),
                         _ => None,
                     });
