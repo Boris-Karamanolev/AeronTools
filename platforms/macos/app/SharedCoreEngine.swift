@@ -216,18 +216,6 @@ public final class SharedCoreEngine {
         }
     }
 
-    public func setBuiltinDisplayEnabled(_ enabled: Bool) async {
-        await runThrowingMutation { engine in
-            try engine.setBuiltinDisplayEnabled(enabled: enabled)
-        }
-    }
-
-    public func toggleBuiltinDisplay() async {
-        await runThrowingMutation(key: nil) { engine in
-            try engine.toggleBuiltinDisplay()
-        }
-    }
-
     public func setGameModePolicy(_ policy: CoreGameModePolicy) async {
         await runThrowingMutation { engine in
             try engine.setGameModePolicy(policy: policy)
