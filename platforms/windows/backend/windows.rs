@@ -549,6 +549,7 @@ impl PlatformBackend for WindowsBackend {
                 amperage: None,
                 battery_health_percent: None,
                 cycle_count: None,
+                design_cycle_count: None,
             };
         }
 
@@ -569,6 +570,7 @@ impl PlatformBackend for WindowsBackend {
             amperage: None,
             battery_health_percent: None,
             cycle_count: None,
+            design_cycle_count: None,
         }
     }
 

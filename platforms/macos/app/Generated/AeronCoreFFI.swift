@@ -583,9 +583,6 @@ nonisolated fileprivate struct FfiConverterData: FfiConverterRustBuffer {
  */
 nonisolated public protocol AeronEngineProtocol : AnyObject {
     
-    /**
-     * Accessory state only. `snapshot` also reads displays and sensors.
-     */
     func accessoriesSnapshot()  -> CoreAccessoriesSnapshot
     
     func prepareForTermination() 
@@ -643,6 +640,12 @@ nonisolated public protocol AeronEngineProtocol : AnyObject {
     func stepAllBrightness(delta: Float) throws  -> CoreAppSnapshot
     
     func systemDidWake() 
+    
+    /**
+     * Accessory state only. `snapshot` also reads displays and sensors.
+     * Power and temperatures only, for the sensor cards and menu bar stats.
+     */
+    func telemetry()  -> CoreTelemetry
     
     func toggleBuiltinDisplay() throws  -> CoreAppSnapshot
     
@@ -720,9 +723,6 @@ public convenience init() {
     
 
     
-    /**
-     * Accessory state only. `snapshot` also reads displays and sensors.
-     */
 open func accessoriesSnapshot() -> CoreAccessoriesSnapshot {
     return try!  FfiConverterTypeCoreAccessoriesSnapshot.lift(try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_accessories_snapshot(self.uniffiClonePointer(),$0
@@ -966,6 +966,17 @@ open func systemDidWake() {try! rustCall() {
     uniffi_aeron_ffi_fn_method_aeronengine_system_did_wake(self.uniffiClonePointer(),$0
     )
 }
+}
+    
+    /**
+     * Accessory state only. `snapshot` also reads displays and sensors.
+     * Power and temperatures only, for the sensor cards and menu bar stats.
+     */
+open func telemetry() -> CoreTelemetry {
+    return try!  FfiConverterTypeCoreTelemetry.lift(try! rustCall() {
+    uniffi_aeron_ffi_fn_method_aeronengine_telemetry(self.uniffiClonePointer(),$0
+    )
+})
 }
     
 open func toggleBuiltinDisplay()throws  -> CoreAppSnapshot {
@@ -2031,14 +2042,16 @@ nonisolated public struct CoreFanReading {
     public var name: String
     public var rpm: UInt32
     public var maxRpm: UInt32?
+    public var isManual: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(index: UInt32, name: String, rpm: UInt32, maxRpm: UInt32?) {
+    public init(index: UInt32, name: String, rpm: UInt32, maxRpm: UInt32?, isManual: Bool) {
         self.index = index
         self.name = name
         self.rpm = rpm
         self.maxRpm = maxRpm
+        self.isManual = isManual
     }
 }
 
@@ -2058,6 +2071,9 @@ nonisolated extension CoreFanReading: Equatable, Hashable {
         if lhs.maxRpm != rhs.maxRpm {
             return false
         }
+        if lhs.isManual != rhs.isManual {
+            return false
+        }
         return true
     }
 
@@ -2066,6 +2082,7 @@ nonisolated extension CoreFanReading: Equatable, Hashable {
         hasher.combine(name)
         hasher.combine(rpm)
         hasher.combine(maxRpm)
+        hasher.combine(isManual)
     }
 }
 
@@ -2080,7 +2097,8 @@ nonisolated public struct FfiConverterTypeCoreFanReading: FfiConverterRustBuffer
                 index: FfiConverterUInt32.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
                 rpm: FfiConverterUInt32.read(from: &buf), 
-                maxRpm: FfiConverterOptionUInt32.read(from: &buf)
+                maxRpm: FfiConverterOptionUInt32.read(from: &buf), 
+                isManual: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -2089,6 +2107,7 @@ nonisolated public struct FfiConverterTypeCoreFanReading: FfiConverterRustBuffer
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterUInt32.write(value.rpm, into: &buf)
         FfiConverterOptionUInt32.write(value.maxRpm, into: &buf)
+        FfiConverterBool.write(value.isManual, into: &buf)
     }
 }
 
@@ -4094,6 +4113,72 @@ nonisolated public func FfiConverterTypeCoreSatechiHubState_lower(_ value: CoreS
 }
 
 
+nonisolated public struct CoreTelemetry {
+    public var wattage: CoreWattageSnapshot
+    public var thermals: CoreThermalSnapshot
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(wattage: CoreWattageSnapshot, thermals: CoreThermalSnapshot) {
+        self.wattage = wattage
+        self.thermals = thermals
+    }
+}
+
+
+
+nonisolated extension CoreTelemetry: Equatable, Hashable {
+    public static func ==(lhs: CoreTelemetry, rhs: CoreTelemetry) -> Bool {
+        if lhs.wattage != rhs.wattage {
+            return false
+        }
+        if lhs.thermals != rhs.thermals {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(wattage)
+        hasher.combine(thermals)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public struct FfiConverterTypeCoreTelemetry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreTelemetry {
+        return
+            try CoreTelemetry(
+                wattage: FfiConverterTypeCoreWattageSnapshot.read(from: &buf), 
+                thermals: FfiConverterTypeCoreThermalSnapshot.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoreTelemetry, into buf: inout [UInt8]) {
+        FfiConverterTypeCoreWattageSnapshot.write(value.wattage, into: &buf)
+        FfiConverterTypeCoreThermalSnapshot.write(value.thermals, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreTelemetry_lift(_ buf: RustBuffer) throws -> CoreTelemetry {
+    return try FfiConverterTypeCoreTelemetry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+nonisolated public func FfiConverterTypeCoreTelemetry_lower(_ value: CoreTelemetry) -> RustBuffer {
+    return FfiConverterTypeCoreTelemetry.lower(value)
+}
+
+
 nonisolated public struct CoreThermalSnapshot {
     public var supported: Bool
     public var pressure: CoreThermalPressure
@@ -4279,10 +4364,11 @@ nonisolated public struct CoreWattageSnapshot {
     public var amperage: Double?
     public var batteryHealthPercent: UInt8?
     public var cycleCount: UInt32?
+    public var designCycleCount: UInt32?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(supported: Bool, isPluggedIn: Bool, isCharging: Bool, batteryLevel: UInt8?, systemLoadWatts: Double?, inputWatts: Double?, adapterWatts: UInt32?, batteryWatts: Double?, voltage: Double?, amperage: Double?, batteryHealthPercent: UInt8?, cycleCount: UInt32?) {
+    public init(supported: Bool, isPluggedIn: Bool, isCharging: Bool, batteryLevel: UInt8?, systemLoadWatts: Double?, inputWatts: Double?, adapterWatts: UInt32?, batteryWatts: Double?, voltage: Double?, amperage: Double?, batteryHealthPercent: UInt8?, cycleCount: UInt32?, designCycleCount: UInt32?) {
         self.supported = supported
         self.isPluggedIn = isPluggedIn
         self.isCharging = isCharging
@@ -4295,6 +4381,7 @@ nonisolated public struct CoreWattageSnapshot {
         self.amperage = amperage
         self.batteryHealthPercent = batteryHealthPercent
         self.cycleCount = cycleCount
+        self.designCycleCount = designCycleCount
     }
 }
 
@@ -4338,6 +4425,9 @@ nonisolated extension CoreWattageSnapshot: Equatable, Hashable {
         if lhs.cycleCount != rhs.cycleCount {
             return false
         }
+        if lhs.designCycleCount != rhs.designCycleCount {
+            return false
+        }
         return true
     }
 
@@ -4354,6 +4444,7 @@ nonisolated extension CoreWattageSnapshot: Equatable, Hashable {
         hasher.combine(amperage)
         hasher.combine(batteryHealthPercent)
         hasher.combine(cycleCount)
+        hasher.combine(designCycleCount)
     }
 }
 
@@ -4376,7 +4467,8 @@ nonisolated public struct FfiConverterTypeCoreWattageSnapshot: FfiConverterRustB
                 voltage: FfiConverterOptionDouble.read(from: &buf), 
                 amperage: FfiConverterOptionDouble.read(from: &buf), 
                 batteryHealthPercent: FfiConverterOptionUInt8.read(from: &buf), 
-                cycleCount: FfiConverterOptionUInt32.read(from: &buf)
+                cycleCount: FfiConverterOptionUInt32.read(from: &buf), 
+                designCycleCount: FfiConverterOptionUInt32.read(from: &buf)
         )
     }
 
@@ -4393,6 +4485,7 @@ nonisolated public struct FfiConverterTypeCoreWattageSnapshot: FfiConverterRustB
         FfiConverterOptionDouble.write(value.amperage, into: &buf)
         FfiConverterOptionUInt8.write(value.batteryHealthPercent, into: &buf)
         FfiConverterOptionUInt32.write(value.cycleCount, into: &buf)
+        FfiConverterOptionUInt32.write(value.designCycleCount, into: &buf)
     }
 }
 
@@ -6116,7 +6209,7 @@ nonisolated private let initializationResult: InitializationResult = {
     if (uniffi_aeron_ffi_checksum_func_aeron_engine_version() != 53734) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_accessories_snapshot() != 37003) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_accessories_snapshot() != 1959) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_prepare_for_termination() != 31823) {
@@ -6201,6 +6294,9 @@ nonisolated private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_system_did_wake() != 13554) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_telemetry() != 5479) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_toggle_builtin_display() != 46834) {

@@ -122,6 +122,7 @@ impl PlatformBackend for FallbackBackend {
             amperage: Some(1.15),
             battery_health_percent: Some(98),
             cycle_count: Some(42),
+            design_cycle_count: None,
         }
     }
 

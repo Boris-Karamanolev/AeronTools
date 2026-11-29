@@ -116,6 +116,13 @@ public final class SharedCoreEngine {
         }
     }
 
+    /// Power and temperatures, read off the main thread.
+    public func telemetry() async -> CoreTelemetry? {
+        await startIfNeeded()
+        guard let box else { return nil }
+        return await Task.detached(priority: .utility) { box.engine.telemetry() }.value
+    }
+
     public func refreshAccessoriesAndDocks() async {
         await startIfNeeded()
         guard let box else { return }

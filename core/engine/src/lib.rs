@@ -598,15 +598,7 @@ impl AeronCore {
         let builtin_display = guard.backend.builtin_display_state();
         let game_mode = Self::game_mode(&mut guard);
 
-        let (wattage, thermals) = match &guard.cached_telemetry {
-            Some((at, w, t)) if at.elapsed() < TELEMETRY_CACHE_TTL => (w.clone(), t.clone()),
-            _ => {
-                let w = guard.backend.read_wattage();
-                let t = guard.backend.read_thermals();
-                guard.cached_telemetry = Some((Instant::now(), w.clone(), t.clone()));
-                (w, t)
-            }
-        };
+        let (wattage, thermals) = Self::read_telemetry(&mut guard);
 
         let platform = guard.backend.platform_name().to_string();
         let is_steamos = guard.backend.is_steamos();
@@ -1012,6 +1004,25 @@ impl AeronCore {
         let state = guard.backend.read_game_mode();
         guard.cached_game_mode = Some((Instant::now(), state.clone()));
         state
+    }
+
+    /// Power and temperatures, read at most once per `TELEMETRY_CACHE_TTL`. A UI that only shows
+    /// sensors calls this instead of `snapshot`, which also reads displays and Game Mode.
+    pub fn telemetry(&self) -> (WattageSnapshot, ThermalSnapshot) {
+        let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
+        Self::read_telemetry(&mut guard)
+    }
+
+    fn read_telemetry(guard: &mut InnerState) -> (WattageSnapshot, ThermalSnapshot) {
+        match &guard.cached_telemetry {
+            Some((at, w, t)) if at.elapsed() < TELEMETRY_CACHE_TTL => (w.clone(), t.clone()),
+            _ => {
+                let w = guard.backend.read_wattage();
+                let t = guard.backend.read_thermals();
+                guard.cached_telemetry = Some((Instant::now(), w.clone(), t.clone()));
+                (w, t)
+            }
+        }
     }
 
     fn check_caffeine_expiry(guard: &mut InnerState) {

@@ -76,6 +76,9 @@ pub struct FanReading {
     pub name: String,
     pub rpm: u32,
     pub max_rpm: Option<u32>,
+    /// Software set the fan's speed instead of the system.
+    #[serde(default)]
+    pub is_manual: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -104,6 +107,9 @@ pub struct WattageSnapshot {
     pub amperage: Option<f64>,
     pub battery_health_percent: Option<u8>,
     pub cycle_count: Option<u32>,
+    /// The cycle count the battery is rated for.
+    #[serde(default)]
+    pub design_cycle_count: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
