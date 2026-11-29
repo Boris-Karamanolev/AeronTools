@@ -1,5 +1,8 @@
 //! The session thread and the report pump: spawning and stopping a session, its event loop,
 //! link notifications, and handing input effects to the host.
+//!
+//! The session thread never holds the shared state's lock while it talks to the device: every
+//! device step goes through `SessionState::with_device` (see `shared`).
 
 // Input sessions run only on macOS. The device manager compiles their types everywhere so its
 // setters read the same on every platform; elsewhere they are never started.
@@ -7,18 +10,17 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use aeron_protocols::hidpp::{self, SOFTWARE_ID};
-use hidapi::HidDevice;
 use tracing::debug;
 
 use super::apply::{apply, perform_write, release};
 use super::discovery::discover;
 use super::telemetry::absorb_telemetry;
-use super::{DeviceRuntime, DeviceWrite, Interest};
+use super::{DeviceRuntime, DeviceWrite, Interest, SessionState};
 use crate::aeron_core::now_ms;
 use crate::hid_devices::ChangeHook;
 use crate::hid_input::InputEffect;
@@ -43,22 +45,26 @@ enum Event {
 pub struct PathSession {
     pub path: String,
     pub interest: Interest,
-    pub runtime: Arc<Mutex<DeviceRuntime>>,
+    pub state: Arc<SessionState>,
     stop: Arc<AtomicBool>,
     events: Sender<Event>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl PathSession {
+    /// `device` sends commands and reads their replies; `reports` only reads. `after` holds the
+    /// threads of retired sessions on the same path: this one waits for them before it touches
+    /// the device, so their hand-back can't undo what it sets up.
     pub fn spawn(
         path: String,
         interest: Interest,
-        device: HidDevice,
-        reports: HidDevice,
+        device: impl HidTransport + Send + 'static,
+        reports: impl HidTransport + Send + 'static,
         runtime: DeviceRuntime,
         on_change: Option<ChangeHook>,
+        after: Vec<JoinHandle<()>>,
     ) -> Self {
-        let runtime = Arc::new(Mutex::new(runtime));
+        let state = Arc::new(SessionState::new(runtime));
         let stop = Arc::new(AtomicBool::new(false));
         let (events, inbox) = mpsc::channel();
         let label = interest_label(&interest);
@@ -71,17 +77,22 @@ impl PathSession {
             .name(format!("aeron-hid-read-{label}"))
             .spawn(move || pump(reports, pump_events, pump_stop));
 
-        let thread_runtime = Arc::clone(&runtime);
+        let thread_state = Arc::clone(&state);
         let thread_stop = Arc::clone(&stop);
         let thread_path = path.clone();
         let thread = thread::Builder::new()
             .name(format!("aeron-hid-{label}"))
-            .spawn(move || reader(thread_path, device, thread_runtime, thread_stop, inbox, on_change))
+            .spawn(move || {
+                for earlier in after {
+                    let _ = earlier.join();
+                }
+                reader(thread_path, device, thread_state, thread_stop, inbox, on_change)
+            })
             .ok();
         Self {
             path,
             interest,
-            runtime,
+            state,
             stop,
             events,
             thread,
@@ -93,17 +104,25 @@ impl PathSession {
         let _ = self.events.send(Event::Wake);
     }
 
-    pub fn stop(mut self) {
+    /// Tells the session to stop and returns at once. The thread finishes the device step it is
+    /// in, hands the device back and ends; join the handle to wait for that.
+    pub fn retire(mut self) -> Option<JoinHandle<()>> {
         self.stop.store(true, Ordering::Relaxed);
         self.wake();
-        if let Some(thread) = self.thread.take() {
+        self.thread.take()
+    }
+
+    /// Stops the session and waits until it has handed the device back. This can take as long as
+    /// the device step in progress; don't call it where a setter may be waiting.
+    pub fn stop(self) {
+        if let Some(thread) = self.retire() {
             let _ = thread.join();
         }
     }
 }
 
 /// Blocks on the report handle and forwards each report to the session.
-fn pump(dev: HidDevice, events: Sender<Event>, stop: Arc<AtomicBool>) {
+fn pump(dev: impl HidTransport, events: Sender<Event>, stop: Arc<AtomicBool>) {
     let mut buf = [0u8; 64];
     let mut backoff = Duration::from_millis(50);
     while !stop.load(Ordering::Relaxed) {
@@ -162,8 +181,8 @@ fn interest_label(interest: &Interest) -> String {
 
 fn reader(
     path: String,
-    dev: HidDevice,
-    runtime: Arc<Mutex<DeviceRuntime>>,
+    dev: impl HidTransport,
+    state: Arc<SessionState>,
     stop: Arc<AtomicBool>,
     inbox: Receiver<Event>,
     on_change: Option<ChangeHook>,
@@ -175,29 +194,26 @@ fn reader(
             hook();
         }
     };
-    {
-        let Ok(mut live) = runtime.lock() else {
-            return;
-        };
-        start(&dev, &mut live);
+    if state.with_device(|live| start(&dev, live)).is_none() {
+        return;
     }
     changed();
     let mut last_telemetry = Instant::now();
     let mut last_discover = Instant::now();
     let mut smoothing = false;
     while !stop.load(Ordering::Relaxed) {
-        let needs_discover = runtime.lock().ok().is_some_and(|live| {
+        let needs_discover = state.live().is_some_and(|live| {
             live.mx.as_ref().is_some_and(|mx| mx.features.reprog.is_none() && mx.features.wheel.is_none())
                 || live.keyboard.as_ref().is_some_and(|keyboard| keyboard.reprog.is_none() && !keyboard.actions.is_empty())
                 || live.g_mouse.as_ref().is_some_and(|mouse| mouse.spy.is_none() && mouse.wants_spy())
         });
         if needs_discover && last_discover.elapsed() >= DISCOVER_RETRY {
             last_discover = Instant::now();
-            if let Ok(mut live) = runtime.lock() {
-                discover(&dev, &mut live);
-                absorb_telemetry(&dev, &mut live);
-                apply(&dev, &mut live);
-            }
+            state.with_device(|live| {
+                discover(&dev, live);
+                absorb_telemetry(&dev, live);
+                apply(&dev, live);
+            });
             changed();
         }
         // Sleep until a report, a queued write or the next timed job.
@@ -225,11 +241,14 @@ fn reader(
         let mut writes = Vec::new();
         let mut relink = false;
         {
-            let Ok(mut live) = runtime.lock() else {
+            // No device I/O in this block: it only handles the report and collects the writes.
+            let Some(mut shared) = state.lock() else {
                 break;
             };
+            let shared = &mut *shared;
+            let live = &mut shared.live;
             if let Some(report) = report.as_deref() {
-                relink |= note_link_event(&mut live, report);
+                relink |= note_link_event(live, report);
             }
             let sign = scroll_sign(
                 live.mx
@@ -262,7 +281,7 @@ fn reader(
             }
             if let Some(keyboard) = live.keyboard.as_mut() {
                 if std::mem::take(&mut keyboard.backlight_changed) {
-                    DeviceWrite::KeyboardReadBacklight.queue_into(&mut live.pending);
+                    DeviceWrite::KeyboardReadBacklight.queue_into(&mut shared.pending);
                 }
             }
             if live.mx.as_ref().is_some_and(|mx| mx.dirty)
@@ -271,7 +290,7 @@ fn reader(
             {
                 writes.push(DeviceWrite::Reapply);
             }
-            writes.append(&mut live.pending);
+            writes.append(&mut shared.pending);
             if toggle_wheel {
                 if let Some(mx) = live.mx.as_mut() {
                     let mode = mx.toggle_wheel();
@@ -285,37 +304,35 @@ fn reader(
         }
         let mut state_changed = false;
         if !writes.is_empty() {
-            let Ok(mut live) = runtime.lock() else {
+            let performed = state.with_device(|live| {
+                for write in writes {
+                    perform_write(&dev, live, write);
+                }
+            });
+            if performed.is_none() {
                 break;
-            };
-            for write in writes {
-                perform_write(&dev, &mut live, write);
             }
             state_changed = true;
         }
         if relink {
-            if let Ok(mut live) = runtime.lock() {
-                discover(&dev, &mut live);
-                absorb_telemetry(&dev, &mut live);
-                apply(&dev, &mut live);
-            }
+            state.with_device(|live| {
+                discover(&dev, live);
+                absorb_telemetry(&dev, live);
+                apply(&dev, live);
+            });
             state_changed = true;
         }
         dispatch(&effects);
         if last_telemetry.elapsed() >= TELEMETRY_REFRESH {
             last_telemetry = Instant::now();
-            if let Ok(mut live) = runtime.lock() {
-                absorb_telemetry(&dev, &mut live);
-            }
+            state.with_device(|live| absorb_telemetry(&dev, live));
             state_changed = true;
         }
         if state_changed {
             changed();
         }
     }
-    if let Ok(mut live) = runtime.lock() {
-        release(&dev, &mut live);
-    }
+    state.with_device(|live| release(&dev, live));
     debug!("HID input loop stopped for {path}");
 }
 

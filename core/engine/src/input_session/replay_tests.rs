@@ -22,7 +22,6 @@ fn runtime() -> DeviceRuntime {
         mx: None,
         keyboard: None,
         g_mouse: None,
-        pending: Vec::new(),
     }
 }
 
