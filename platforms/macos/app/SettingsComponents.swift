@@ -151,8 +151,8 @@ extension ValueSlider {
 /// Picks the action a button (or gesture) performs.
 struct ActionPicker: View {
     let title: String
-    @Binding var selection: AccessoryButtonAction
-    var actions: [AccessoryButtonAction] = AccessoryButtonAction.general
+    @Binding var selection: CoreButtonAction
+    var actions: [CoreButtonAction] = CoreButtonAction.general
     /// Overrides the "System Default" label when the default does something specific on this control.
     var defaultTitle: String?
 
@@ -230,9 +230,9 @@ struct KeyCapInfo: Identifiable {
 /// action; remapped keys are outlined in the accent colour.
 struct KeyRowPicker: View {
     let keys: [KeyCapInfo]
-    let action: (Int) -> AccessoryButtonAction
-    let onSelect: (Int, AccessoryButtonAction) -> Void
-    var actions: [AccessoryButtonAction] = AccessoryButtonAction.general
+    let action: (Int) -> CoreButtonAction
+    let onSelect: (Int, CoreButtonAction) -> Void
+    var actions: [CoreButtonAction] = CoreButtonAction.general
     /// Names the key's own function in place of "System Default".
     var defaultTitle = "Key's Own Function"
 

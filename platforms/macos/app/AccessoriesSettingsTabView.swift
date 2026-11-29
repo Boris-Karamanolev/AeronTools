@@ -78,10 +78,10 @@ struct AccessoriesSettingsTabView: View {
         }
     }
 
-    func buttonPicker(_ title: String, _ selection: CoreButtonAction, _ set: @escaping (AccessoryButtonAction) -> Void) -> some View {
+    func buttonPicker(_ title: String, _ selection: CoreButtonAction, _ set: @escaping (CoreButtonAction) -> Void) -> some View {
         ActionPicker(title: title, selection: Binding(
-            get: { selection.swiftAction },
+            get: { selection },
             set: set
-        ), actions: AccessoryButtonAction.allCases)
+        ), actions: CoreButtonAction.allCases)
     }
 }

@@ -255,4 +255,34 @@ struct GameModeStatusTests {
     }
 }
 
+// MARK: - Accessory button actions
+
+@Suite("Accessory button actions")
+struct AccessoryButtonActionTests {
+    @Test("Each action is listed once and comes back from the token the engine sends for it")
+    func hostTokens() {
+        let actions = CoreButtonAction.allCases
+        #expect(Set(actions).count == actions.count)
+        #expect(Set(actions.map(\.hostToken)).count == actions.count)
+        #expect(Set(actions.map(\.title)).count == actions.count)
+        for action in actions {
+            #expect(CoreButtonAction(hostToken: action.hostToken) == action)
+        }
+    }
+
+    @Test("Tokens are the names the engine has always sent")
+    func hostTokenNames() {
+        #expect(CoreButtonAction(hostToken: "missionControl") == .missionControl)
+        #expect(CoreButtonAction(hostToken: "toggleMacBookScreen") == .toggleBuiltinScreen)
+        #expect(CoreButtonAction(hostToken: "toggleBuiltinScreen") == nil)
+        #expect(CoreButtonAction(hostToken: "brightnessUp") == nil)
+    }
+
+    @Test("Only an MX Master offers the wheel-mode toggle")
+    func generalActions() {
+        #expect(!CoreButtonAction.general.contains(.toggleWheelMode))
+        #expect(CoreButtonAction.general.count == CoreButtonAction.allCases.count - 1)
+    }
+}
+
 

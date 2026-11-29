@@ -4,28 +4,30 @@ import Carbon.HIToolbox
 
 // MARK: - Accessory Button Actions
 
-/// Action assignable to an accessory's buttons (or an MX Master's hold-and-drag gestures). The engine stores
-/// each assignment and sends the raw value back as a host-action token when the button is pressed (see
-/// `EngineHostActions`), so raw values must never change.
-public enum AccessoryButtonAction: String, CaseIterable, Codable, Identifiable, Sendable {
-    case systemDefault
-    case missionControl
-    case appExpose
-    case showDesktop
-    case launchpad
-    case spaceLeft
-    case spaceRight
-    case navigateBack
-    case navigateForward
-    case playPause
-    case mutePointerDisplay
-    case toggleMacBookScreen
-    case toggleCaffeine
-    case toggleWheelMode
-    case copy
-    case paste
+// An action assignable to an accessory's buttons (or an MX Master's hold-and-drag gestures). The engine
+// stores each assignment; this adds what the Mac UI shows for it.
+nonisolated extension CoreButtonAction: CaseIterable, Identifiable {
+    /// In picker order. The generated enum can't list its own cases.
+    public static let allCases: [CoreButtonAction] = [
+        .systemDefault,
+        .missionControl,
+        .appExpose,
+        .showDesktop,
+        .launchpad,
+        .spaceLeft,
+        .spaceRight,
+        .navigateBack,
+        .navigateForward,
+        .playPause,
+        .mutePointerDisplay,
+        .toggleBuiltinScreen,
+        .toggleCaffeine,
+        .toggleWheelMode,
+        .copy,
+        .paste,
+    ]
 
-    public var id: String { rawValue }
+    public var id: Self { self }
 
     public var title: String {
         switch self {
@@ -40,21 +42,47 @@ public enum AccessoryButtonAction: String, CaseIterable, Codable, Identifiable, 
         case .navigateForward: return "Forward (⌘])"
         case .playPause: return "Play / Pause Media"
         case .mutePointerDisplay: return "Mute Display Under Pointer"
-        case .toggleMacBookScreen: return "Toggle MacBook Screen"
+        case .toggleBuiltinScreen: return "Toggle MacBook Screen"
         case .toggleCaffeine: return "Toggle Caffeine"
         case .toggleWheelMode: return "Toggle Ratchet / Free-Spin"
         case .copy: return "Copy (⌘C)"
         case .paste: return "Paste (⌘V)"
         }
     }
-}
 
-extension AccessoryButtonAction {
+    /// The token the engine sends when a button with this action is pressed (see `EngineHostActions`).
+    /// These are the engine's `ButtonAction::host_token` values, so they must never change.
+    var hostToken: String {
+        switch self {
+        case .systemDefault: return "systemDefault"
+        case .missionControl: return "missionControl"
+        case .appExpose: return "appExpose"
+        case .showDesktop: return "showDesktop"
+        case .launchpad: return "launchpad"
+        case .spaceLeft: return "spaceLeft"
+        case .spaceRight: return "spaceRight"
+        case .navigateBack: return "navigateBack"
+        case .navigateForward: return "navigateForward"
+        case .playPause: return "playPause"
+        case .mutePointerDisplay: return "mutePointerDisplay"
+        case .toggleBuiltinScreen: return "toggleMacBookScreen"
+        case .toggleCaffeine: return "toggleCaffeine"
+        case .toggleWheelMode: return "toggleWheelMode"
+        case .copy: return "copy"
+        case .paste: return "paste"
+        }
+    }
+
+    init?(hostToken: String) {
+        guard let action = Self.allCases.first(where: { $0.hostToken == hostToken }) else { return nil }
+        self = action
+    }
+
     /// Actions any accessory can offer; the wheel-mode toggle needs an MX Master.
-    static let general: [AccessoryButtonAction] = allCases.filter { $0 != .toggleWheelMode }
+    static let general: [CoreButtonAction] = allCases.filter { $0 != .toggleWheelMode }
 
     /// Actions the Keychron's side buttons offer.
-    static let keychron: [AccessoryButtonAction] = [
+    static let keychron: [CoreButtonAction] = [
         .systemDefault,
         .navigateBack,
         .navigateForward,
@@ -71,7 +99,7 @@ extension AccessoryButtonAction {
 /// Performs button actions for every accessory by posting the system shortcut each action maps to.
 /// Shared code only: each accessory still decides which of its own buttons trigger which action.
 enum AccessoryActions {
-    static func perform(_ action: AccessoryButtonAction) {
+    static func perform(_ action: CoreButtonAction) {
         switch action {
         case .systemDefault:
             break
@@ -97,7 +125,7 @@ enum AccessoryActions {
             if let displayID = NSScreen.underPointer?.displayID {
                 _ = DisplayStateModel.shared.handleMediaKey(.mute, on: displayID)
             }
-        case .toggleMacBookScreen:
+        case .toggleBuiltinScreen:
             DisplayStateModel.shared.toggleBuiltinDisplay()
         case .toggleCaffeine:
             DisplayStateModel.shared.toggleCaffeine()

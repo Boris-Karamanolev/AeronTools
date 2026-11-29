@@ -72,50 +72,6 @@ extension CoreAccessoryConnection {
     }
 }
 
-extension CoreButtonAction {
-    var swiftAction: AccessoryButtonAction {
-        switch self {
-        case .systemDefault: return .systemDefault
-        case .missionControl: return .missionControl
-        case .appExpose: return .appExpose
-        case .showDesktop: return .showDesktop
-        case .launchpad: return .launchpad
-        case .spaceLeft: return .spaceLeft
-        case .spaceRight: return .spaceRight
-        case .navigateBack: return .navigateBack
-        case .navigateForward: return .navigateForward
-        case .playPause: return .playPause
-        case .mutePointerDisplay: return .mutePointerDisplay
-        case .toggleBuiltinScreen: return .toggleMacBookScreen
-        case .toggleCaffeine: return .toggleCaffeine
-        case .toggleWheelMode: return .toggleWheelMode
-        case .copy: return .copy
-        case .paste: return .paste
-        }
-    }
-
-    init(swift action: AccessoryButtonAction) {
-        switch action {
-        case .systemDefault: self = .systemDefault
-        case .missionControl: self = .missionControl
-        case .appExpose: self = .appExpose
-        case .showDesktop: self = .showDesktop
-        case .launchpad: self = .launchpad
-        case .spaceLeft: self = .spaceLeft
-        case .spaceRight: self = .spaceRight
-        case .navigateBack: self = .navigateBack
-        case .navigateForward: self = .navigateForward
-        case .playPause: self = .playPause
-        case .mutePointerDisplay: self = .mutePointerDisplay
-        case .toggleMacBookScreen: self = .toggleBuiltinScreen
-        case .toggleCaffeine: self = .toggleCaffeine
-        case .toggleWheelMode: self = .toggleWheelMode
-        case .copy: self = .copy
-        case .paste: self = .paste
-        }
-    }
-}
-
 extension CoreMxMasterState {
     func options() -> CoreMxMasterOptions {
         CoreMxMasterOptions(

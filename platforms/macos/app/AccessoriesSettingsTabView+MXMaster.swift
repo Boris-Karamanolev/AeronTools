@@ -54,20 +54,20 @@ extension AccessoriesSettingsTabView {
                     Toggle("Invert direction", isOn: mxBinding(\.invertThumbwheel))
                 }
                 SettingsSection(title: "Buttons", footer: "System Default keeps the button's normal behavior.") {
-                    buttonPicker("Middle", mx.middleButtonAction) { action in updateMx { $0.middleButtonAction = CoreButtonAction(swift: action) } }
-                    buttonPicker("Back", mx.backButtonAction) { action in updateMx { $0.backButtonAction = CoreButtonAction(swift: action) } }
-                    buttonPicker("Forward", mx.forwardButtonAction) { action in updateMx { $0.forwardButtonAction = CoreButtonAction(swift: action) } }
-                    buttonPicker("Gesture", mx.gestureButtonAction) { action in updateMx { $0.gestureButtonAction = CoreButtonAction(swift: action) } }
-                    buttonPicker("Mode Shift", mx.modeShiftButtonAction) { action in updateMx { $0.modeShiftButtonAction = CoreButtonAction(swift: action) } }
-                    buttonPicker("Haptic Panel", mx.hapticPanelButtonAction) { action in updateMx { $0.hapticPanelButtonAction = CoreButtonAction(swift: action) } }
+                    buttonPicker("Middle", mx.middleButtonAction) { action in updateMx { $0.middleButtonAction = action } }
+                    buttonPicker("Back", mx.backButtonAction) { action in updateMx { $0.backButtonAction = action } }
+                    buttonPicker("Forward", mx.forwardButtonAction) { action in updateMx { $0.forwardButtonAction = action } }
+                    buttonPicker("Gesture", mx.gestureButtonAction) { action in updateMx { $0.gestureButtonAction = action } }
+                    buttonPicker("Mode Shift", mx.modeShiftButtonAction) { action in updateMx { $0.modeShiftButtonAction = action } }
+                    buttonPicker("Haptic Panel", mx.hapticPanelButtonAction) { action in updateMx { $0.hapticPanelButtonAction = action } }
                 }
                 SettingsSection(title: "Gestures") {
                     Toggle("Hold-and-drag gestures", isOn: mxBinding(\.gesturesEnabled))
                     if mx.gesturesEnabled {
-                        buttonPicker("Up", mx.gestureUpAction) { action in updateMx { $0.gestureUpAction = CoreButtonAction(swift: action) } }
-                        buttonPicker("Down", mx.gestureDownAction) { action in updateMx { $0.gestureDownAction = CoreButtonAction(swift: action) } }
-                        buttonPicker("Left", mx.gestureLeftAction) { action in updateMx { $0.gestureLeftAction = CoreButtonAction(swift: action) } }
-                        buttonPicker("Right", mx.gestureRightAction) { action in updateMx { $0.gestureRightAction = CoreButtonAction(swift: action) } }
+                        buttonPicker("Up", mx.gestureUpAction) { action in updateMx { $0.gestureUpAction = action } }
+                        buttonPicker("Down", mx.gestureDownAction) { action in updateMx { $0.gestureDownAction = action } }
+                        buttonPicker("Left", mx.gestureLeftAction) { action in updateMx { $0.gestureLeftAction = action } }
+                        buttonPicker("Right", mx.gestureRightAction) { action in updateMx { $0.gestureRightAction = action } }
                     }
                 }
                 SettingsSection(
