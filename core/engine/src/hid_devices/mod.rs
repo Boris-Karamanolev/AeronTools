@@ -11,7 +11,7 @@ use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use aeron_protocols::dock_topology::DockLayout;
-use aeron_protocols::hidpp::{self, DeviceKind, MxWheelMode, PairedDevice, ReceiverFamily};
+use aeron_protocols::hidpp::{self, DeviceKind, MxWheelMode, PairedDevice, ReceiverFamily, Reply};
 use aeron_protocols::keychron::{self, KeychronSettingsBlock};
 use aeron_protocols::logitech_g::{self, TriggerSettings};
 use aeron_protocols::logitech_keyboard::{

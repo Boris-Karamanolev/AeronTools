@@ -115,7 +115,5 @@ fn read_key_controls(dev: &dyn HidTransport, device_index: u8, feature: u8) -> V
 }
 
 pub(super) fn resolve(dev: &dyn HidTransport, device_index: u8, feature_id: u16) -> Option<u8> {
-    let packet = hidpp::get_feature_index_packet(device_index, feature_id);
-    let reply = exchange(dev, &packet)?;
-    hidpp::parse_feature_index_reply(&reply)
+    hidpp::resolve_feature(device_index, feature_id, |packet| exchange(dev, packet))
 }

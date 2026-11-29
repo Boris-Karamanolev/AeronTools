@@ -130,6 +130,10 @@ impl DeviceKind {
     }
 }
 
+/// HID++ 1.0 register `0x00` write that turns on a receiver's wireless link notifications (`0x41`).
+pub const ENABLE_RECEIVER_NOTIFICATIONS: [u8; SHORT_REPORT_LENGTH] =
+    [SHORT_REPORT_ID, 0xFF, 0x80, 0x00, 0x00, 0x01, 0x00];
+
 /// Builds a 7-byte HID++ 1.0 receiver long-register read (`0x83`, register `0xB5`).
 pub fn receiver_register_read_packet(sub: u8, page: u8) -> [u8; SHORT_REPORT_LENGTH] {
     [SHORT_REPORT_ID, 0xFF, READ_LONG_REGISTER, 0xB5, sub, page, 0x00]
@@ -468,6 +472,47 @@ pub fn is_error_response(report: &[u8]) -> bool {
     }
 }
 
+/// What an incoming report is to a request this app sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reply {
+    /// Another device's report, an event, or the answer to a different request.
+    Unrelated,
+    /// The device refused the request (HID++ 1.0 `0x8F` or 2.0 `0xFF`).
+    Error,
+    /// The answer, normalized.
+    Answer(Vec<u8>),
+}
+
+/// Matches `report` against `request` on device index and the two bytes after it: feature index
+/// and function | software ID for HID++ 2.0, sub-ID and register for 1.0. A long-register read
+/// must also come back for the same sub-address.
+pub fn classify_reply(request: &[u8], report: &[u8]) -> Reply {
+    let Some(norm) = normalize_report(report) else {
+        return Reply::Unrelated;
+    };
+    if norm.len() < 5 || norm[1] != request[1] {
+        return Reply::Unrelated;
+    }
+    if (norm[2] == 0x8F || norm[2] == 0xFF) && norm[3] == request[2] && norm[4] == request[3] {
+        return Reply::Error;
+    }
+    let long_register = request[0] == SHORT_REPORT_ID && request[2] == READ_LONG_REGISTER;
+    if norm[2] == request[2] && norm[3] == request[3] && (!long_register || norm[4] == request[4]) {
+        return Reply::Answer(norm);
+    }
+    Reply::Unrelated
+}
+
+/// Looks up a feature's index through `request`, the caller's request/reply exchange.
+pub fn resolve_feature(
+    device_index: u8,
+    feature_id: u16,
+    request: impl FnOnce(&[u8; LONG_REPORT_LENGTH]) -> Option<Vec<u8>>,
+) -> Option<u8> {
+    let reply = request(&get_feature_index_packet(device_index, feature_id))?;
+    parse_feature_index_reply(&reply)
+}
+
 pub fn parse_feature_index_reply(report: &[u8]) -> Option<u8> {
     let norm = normalize_report(report)?;
     if is_error_response(&norm) || norm[2] != 0x00 || (norm[3] >> 4) != 0x00 || norm.len() < 5 {
@@ -627,6 +672,35 @@ pub fn parse_raw_xy_event(report: &[u8], expected_feature_index: u8) -> Option<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classifies_reports_against_the_request() {
+        let request = get_unified_battery_status_packet(1, 6);
+        let mut answer = [0u8; LONG_REPORT_LENGTH];
+        answer[..5].copy_from_slice(&[LONG_REPORT_ID, 1, 6, request[3], 0x55]);
+        assert_eq!(classify_reply(&request, &answer), Reply::Answer(answer.to_vec()));
+        // Over Bluetooth the report ID is left out.
+        assert_eq!(classify_reply(&request, &answer[1..]), Reply::Answer(answer.to_vec()));
+        let mut other_device = answer;
+        other_device[1] = 2;
+        assert_eq!(classify_reply(&request, &other_device), Reply::Unrelated);
+        let mut other_function = answer;
+        other_function[3] = 0x0A;
+        assert_eq!(classify_reply(&request, &other_function), Reply::Unrelated);
+        let mut error = [0u8; LONG_REPORT_LENGTH];
+        error[..6].copy_from_slice(&[LONG_REPORT_ID, 1, 0xFF, 6, request[3], 0x05]);
+        assert_eq!(classify_reply(&request, &error), Reply::Error);
+
+        // A long-register read is answered only by the same sub-address.
+        let register = receiver_register_read_packet(0x52, 0);
+        let mut slot_1 = [0u8; LONG_REPORT_LENGTH];
+        slot_1[..5].copy_from_slice(&[LONG_REPORT_ID, 0xFF, READ_LONG_REGISTER, 0xB5, 0x51]);
+        assert_eq!(classify_reply(&register, &slot_1), Reply::Unrelated);
+        slot_1[4] = 0x52;
+        assert_eq!(classify_reply(&register, &slot_1), Reply::Answer(slot_1.to_vec()));
+        let refused = [SHORT_REPORT_ID, 0xFF, 0x8F, READ_LONG_REGISTER, 0xB5, 0x02, 0x00];
+        assert_eq!(classify_reply(&register, &refused), Reply::Error);
+    }
 
     #[test]
     fn parses_receiver_link_events_per_device() {

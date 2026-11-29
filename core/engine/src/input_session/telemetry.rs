@@ -169,9 +169,10 @@ pub(super) fn read_backlight(dev: &dyn HidTransport, keyboard: &mut KeyboardLive
 /// The cached Backlight feature index, looked up (patiently) only when the link didn't have it.
 pub(super) fn backlight_feature(dev: &dyn HidTransport, keyboard: &mut KeyboardLive) -> Option<u8> {
     if keyboard.backlight_feature.is_none() {
-        let packet = hidpp::get_feature_index_packet(keyboard.device_index, logitech_keyboard::FEATURE_BACKLIGHT);
         keyboard.backlight_feature =
-            exchange_patient(dev, &packet).and_then(|reply| hidpp::parse_feature_index_reply(&reply));
+            hidpp::resolve_feature(keyboard.device_index, logitech_keyboard::FEATURE_BACKLIGHT, |packet| {
+                exchange_patient(dev, packet)
+            });
     }
     keyboard.backlight_feature
 }
