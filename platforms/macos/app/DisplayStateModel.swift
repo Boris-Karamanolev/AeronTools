@@ -45,8 +45,9 @@ public final class DisplayStateModel {
         get { prefs.values.autoTurnOffBuiltin }
         set {
             prefs.update { $0.autoTurnOffBuiltin = newValue }
-            if newValue && hasExternalDisplays && !isBuiltinTurnedOff {
-                checkAutoTurnOff()
+            if newValue {
+                // Switching it on with a monitor already connected counts as that monitor arriving.
+                applyBuiltinPolicy(externalAdded: false, previousExternalCount: 0)
             }
         }
     }

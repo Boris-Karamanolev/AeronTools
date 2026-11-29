@@ -210,14 +210,6 @@ extension DisplayStateModel {
         }
     }
 
-    /// Applies the auto-off setting right away, e.g. when it's switched on with a monitor already connected.
-    public func checkAutoTurnOff() {
-        guard autoTurnOffBuiltin, hasExternalDisplays, !isBuiltinTurnedOff, !isTransitioning, builtinDisplayID != nil else {
-            return
-        }
-        turnOffBuiltinDisplay()
-    }
-
     public func toggleBuiltinDisplay() {
         if isBuiltinTurnedOff {
             turnOnBuiltin()
