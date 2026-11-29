@@ -1,7 +1,7 @@
 //! Windows hardware backend:
 //! - External Monitor DDC/CI via Win32 `dxva2.dll` (`GetVCPFeatureAndVCPFeatureReply` / `SetVCPFeature`),
 //!   written through the engine's coalescing queue so slider drags never stall
-//! - Caffeine keep-awake via `SetThreadExecutionState`
+//! - Caffeine keep-awake via a power request (`PowerCreateRequest` / `PowerSetRequest`), which no thread owns
 //! - Battery & power status via `GetSystemPowerStatus`
 //! - USB / Thunderbolt 4 dock port topology via the SetupAPI PnP USB tree -> `dock_topology::build_layout()`
 //! - ACPI thermal zone temperatures via the Performance Data Helper (no admin rights, no child processes)
@@ -21,6 +21,7 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::ddc_queue::DdcWriteQueue;
 use crate::{DisplayList, PlatformBackend};
+use backend::KeepAwakeRequest;
 use thermals::ThermalQuery;
 
 pub(crate) use docks::scan_windows_usb_docks;
@@ -38,6 +39,8 @@ pub struct WindowsBackend {
     /// The thermal zone query, opened on the first read and kept for later reads.
     /// `None` inside means the counters aren't available on this machine.
     thermal_query: OnceLock<Option<Mutex<ThermalQuery>>>,
+    /// The power request keeping the PC awake, while keep-awake is on. Dropping it lets go.
+    keep_awake_request: Option<KeepAwakeRequest>,
 }
 
 impl Default for WindowsBackend {
@@ -53,6 +56,7 @@ impl WindowsBackend {
             display_monitors: Vec::new(),
             ddc_queue: ddc::write_queue(),
             thermal_query: OnceLock::new(),
+            keep_awake_request: None,
         };
         backend.refresh_displays();
         backend
