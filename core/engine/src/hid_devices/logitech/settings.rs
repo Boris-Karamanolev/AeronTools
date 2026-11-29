@@ -17,7 +17,7 @@ impl HidManager {
         accessory_store::save(&self.state, &self.stored);
         if let Some((ref path, dev_idx)) = self.mx_master_path.clone() {
             if self.session_interest(path).is_some() {
-                self.update_live(path, |live| {
+                self.update_live(path, move |live| {
                     if let Some(mx) = live.mx.as_mut() {
                         mx.dpi = clamped;
                         mx.reapply_dpi = true;
@@ -51,7 +51,7 @@ impl HidManager {
         accessory_store::save(&self.state, &self.stored);
         if let Some((ref path, dev_idx)) = self.mx_master_path.clone() {
             if self.session_interest(path).is_some() {
-                self.update_live(path, |live| {
+                self.update_live(path, move |live| {
                     if let Some(mx) = live.mx.as_mut() {
                         mx.wheel_mode = wheel_mode;
                         mx.smart_shift_enabled = smart_shift_enabled;
@@ -100,9 +100,9 @@ impl HidManager {
             ..opts.clone()
         };
         if let Some((path, _)) = self.mx_master_path.clone() {
-            self.update_live(&path, |live| {
+            self.update_live(&path, move |live| {
                 if let Some(mx) = live.mx.as_mut() {
-                    mx.apply_options(opts);
+                    mx.apply_options(opts.clone());
                 }
             });
         }
@@ -120,7 +120,7 @@ impl HidManager {
         let lod = self.state.logitech_g_mouse.lift_off_distance;
         if let Some((ref path, dev_idx)) = self.logitech_g_mouse_path.clone() {
             if self.session_interest(path).is_some() {
-                self.update_live(path, |live| {
+                self.update_live(path, move |live| {
                     if let Some(mouse) = live.g_mouse.as_mut() {
                         mouse.dpi = clamped;
                     }
@@ -143,7 +143,7 @@ impl HidManager {
         accessory_store::save(&self.state, &self.stored);
         if let Some((ref path, dev_idx)) = self.logitech_g_mouse_path.clone() {
             if self.session_interest(path).is_some() {
-                self.update_live(path, |live| {
+                self.update_live(path, move |live| {
                     if let Some(mouse) = live.g_mouse.as_mut() {
                         mouse.report_rate_hz = hz;
                     }
@@ -163,7 +163,7 @@ impl HidManager {
         accessory_store::save(&self.state, &self.stored);
         if let Some((ref path, dev_idx)) = self.logitech_g_mouse_path.clone() {
             if self.session_interest(path).is_some() {
-                self.update_live(path, |live| {
+                self.update_live(path, move |live| {
                     if let Some(mouse) = live.g_mouse.as_mut() {
                         mouse.triggers = triggers;
                     }
@@ -187,7 +187,7 @@ impl HidManager {
         self.state.logitech_g_mouse.forward_button_action = forward_button;
         self.state.logitech_g_mouse.saves_to_onboard_profile = saves_to_onboard_profile;
         if let Some((path, _)) = self.logitech_g_mouse_path.clone() {
-            self.update_live(&path, |live| {
+            self.update_live(&path, move |live| {
                 if let Some(mouse) = live.g_mouse.as_mut() {
                     mouse.back = back_button;
                     mouse.forward = forward_button;
@@ -229,7 +229,7 @@ impl HidManager {
             return;
         };
         if self.session_interest(path).is_some() {
-            self.update_live(path, |live| {
+            self.update_live(path, move |live| {
                 if let Some(keyboard) = live.keyboard.as_mut() {
                     if let Some(cfg) = keyboard.backlight.as_mut() {
                         cfg.is_enabled = enabled;
@@ -303,7 +303,7 @@ impl HidManager {
         if let Some((ref path, dev_idx)) = self.mx_keyboard_path.clone() {
             if self.session_interest(path).is_some() {
                 let host = self.state.mx_keyboard.current_host.unwrap_or(0);
-                self.update_live(path, |live| {
+                self.update_live(path, move |live| {
                     if let Some(keyboard) = live.keyboard.as_mut() {
                         keyboard.fn_standard = Some(standard_fn);
                     }
@@ -336,7 +336,7 @@ impl HidManager {
             self.state.mx_keyboard.key_actions.insert(position, action);
         }
         if let Some((path, _)) = self.mx_keyboard_path.clone() {
-            self.update_live(&path, |live| {
+            self.update_live(&path, move |live| {
                 if let Some(keyboard) = live.keyboard.as_mut() {
                     if action == AccessoryButtonAction::SystemDefault {
                         keyboard.actions.remove(&position);

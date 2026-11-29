@@ -1,10 +1,13 @@
-//! Unit tests: telling this app's own replies from device events, and coalescing queued writes.
+//! Unit tests: telling this app's own replies from device events, coalescing queued writes, and
+//! what a setter and the snapshot see while the session is in a device step.
 
 use aeron_protocols::hidpp::{MxWheelMode, SOFTWARE_ID};
 use aeron_protocols::logitech_keyboard::BacklightEffect;
 
 use super::session::is_own_reply;
-use super::DeviceWrite;
+use super::{DeviceRuntime, DeviceWrite, SessionState};
+use crate::hid_devices::default_accessories_snapshot;
+use crate::hid_input::MxLive;
 
 #[test]
 fn drops_replies_to_this_app_and_keeps_device_events() {
@@ -69,4 +72,44 @@ fn other_writes_are_kept_in_order() {
     DeviceWrite::GReportRate(500).queue_into(&mut pending);
     DeviceWrite::GReportRate(1000).queue_into(&mut pending);
     assert_eq!(pending.len(), 2);
+}
+
+fn mx_state() -> SessionState {
+    SessionState::new(DeviceRuntime {
+        mx: Some(MxLive::from_state(1, &default_accessories_snapshot().mx_master, false, false)),
+        keyboard: None,
+        g_mouse: None,
+    })
+}
+
+fn dpi_and_battery(state: &SessionState) -> (u16, Option<u8>) {
+    let live = state.live().unwrap();
+    let mx = live.mx.as_ref().unwrap();
+    (mx.dpi, mx.battery.percent)
+}
+
+#[test]
+fn a_device_step_runs_unlocked_and_an_edit_made_during_it_lands_on_its_result() {
+    let state = mx_state();
+    let stepped = state.with_device(|work| {
+        // What the step learns from the device.
+        let mx = work.mx.as_mut().unwrap();
+        mx.dpi = 1750;
+        mx.battery.percent = Some(85);
+        // The lock is free: a setter and the snapshot get through on this same thread.
+        state.edit(|live| live.mx.as_mut().unwrap().dpi = 2400);
+        state.enqueue(DeviceWrite::MxDpi(2400));
+        assert_eq!(dpi_and_battery(&state), (2400, None), "the edit, and nothing of the unfinished step");
+    });
+    assert!(stepped.is_some());
+    assert_eq!(dpi_and_battery(&state), (2400, Some(85)), "the step's result with the edit on top");
+    assert_eq!(state.lock().unwrap().pending.len(), 1);
+}
+
+#[test]
+fn an_edit_made_between_device_steps_is_not_run_again() {
+    let state = mx_state();
+    state.edit(|live| live.mx.as_mut().unwrap().dpi = 2400);
+    state.with_device(|work| work.mx.as_mut().unwrap().dpi = 1000);
+    assert_eq!(dpi_and_battery(&state).0, 1000);
 }

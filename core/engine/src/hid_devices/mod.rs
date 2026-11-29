@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::thread::ThreadId;
+use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
 use aeron_protocols::dock_topology::DockLayout;
@@ -61,6 +61,9 @@ pub struct HidManager {
     forced_scan: bool,
     razer_dock_path: Option<String>,
     sessions: Vec<PathSession>,
+    /// Sessions told to stop that may still be handing their device back, by path. They are not
+    /// waited for under the `hid` lock: a later session on the same path waits for them itself.
+    retiring: Vec<(String, JoinHandle<()>)>,
     stored: accessory_store::Stored,
     mx_backlight: Option<BacklightConfig>,
     g_mouse_primed: bool,
@@ -146,6 +149,7 @@ impl HidManager {
             forced_scan: false,
             razer_dock_path: None,
             sessions: Vec::new(),
+            retiring: Vec::new(),
             stored,
             mx_backlight: None,
             g_mouse_primed: false,
@@ -183,10 +187,12 @@ impl HidManager {
         }
     }
 
+    /// Never waits for a device: a session that is talking to its device shows the values from
+    /// before that step, plus any setter changes since.
     pub fn snapshot(&self) -> AccessoriesSnapshot {
         let mut snap = self.state.clone();
         for session in &self.sessions {
-            let Ok(live) = session.runtime.lock() else {
+            let Some(live) = session.state.live() else {
                 continue;
             };
             if let Some(mx) = &live.mx {
@@ -261,6 +267,9 @@ impl HidManager {
         let sessions = std::mem::take(&mut self.sessions);
         for session in sessions {
             session.stop();
+        }
+        for (_, thread) in std::mem::take(&mut self.retiring) {
+            let _ = thread.join();
         }
         // macOS sessions hand the G mouse back on stop. Elsewhere there's no session, so leave host mode
         // here; otherwise the mouse ignores its onboard profile (and G HUB) until it's power-cycled.
@@ -490,22 +499,27 @@ impl HidManager {
 
     /// Updates a session's live state before its reader thread runs the write, so the snapshot taken
     /// right after a setter shows the new value instead of the old one until the next poll.
-    fn update_live(&self, path: &str, f: impl FnOnce(&mut crate::input_session::DeviceRuntime)) {
+    ///
+    /// Doesn't wait for the session's device I/O. A change made while the session is talking to
+    /// the device is run a second time on that step's result, so `f` must set values, not toggle
+    /// or count.
+    fn update_live(
+        &self,
+        path: &str,
+        f: impl Fn(&mut crate::input_session::DeviceRuntime) + Send + 'static,
+    ) {
         if let Some(session) = self.sessions.iter().find(|session| session.path == path) {
-            if let Ok(mut live) = session.runtime.lock() {
-                f(&mut live);
-            }
+            session.state.edit(f);
             session.wake();
         }
     }
 
+    /// Doesn't wait for the session's device I/O either.
     fn enqueue(&self, path: &str, write: DeviceWrite) {
         let Some(session) = self.sessions.iter().find(|session| session.path == path) else {
             return;
         };
-        if let Ok(mut live) = session.runtime.lock() {
-            write.queue_into(&mut live.pending);
-        }
+        session.state.enqueue(write);
         session.wake();
     }
 
@@ -542,8 +556,15 @@ impl HidManager {
             })
             .map(|(index, _)| index)
             .collect();
+        // Stopping a session can take as long as the device exchanges it is in the middle of, and
+        // this runs under the `hid` lock, so it is only told to stop here.
+        self.retiring.retain(|(_, thread)| !thread.is_finished());
         for index in stale.into_iter().rev() {
-            self.sessions.remove(index).stop();
+            let session = self.sessions.remove(index);
+            let path = session.path.clone();
+            if let Some(thread) = session.retire() {
+                self.retiring.push((path, thread));
+            }
         }
         for (path, interest) in wanted {
             if self
@@ -596,10 +617,27 @@ impl HidManager {
                 mouse.profile_dirty = true;
                 mouse
             }),
-            pending: Vec::new(),
         };
-        self.sessions
-            .push(PathSession::spawn(path, interest, device, reports, runtime, self.change_hook.clone()));
+        // A session this one replaces may still be handing the device back. Its last writes must
+        // land before this one's first, so the new thread waits for it.
+        let mut after = Vec::new();
+        let mut index = 0;
+        while index < self.retiring.len() {
+            if self.retiring[index].0 == path {
+                after.push(self.retiring.remove(index).1);
+            } else {
+                index += 1;
+            }
+        }
+        self.sessions.push(PathSession::spawn(
+            path,
+            interest,
+            device,
+            reports,
+            runtime,
+            self.change_hook.clone(),
+            after,
+        ));
     }
 
     fn open_path(&self, path: &str) -> Option<HidDevice> {
