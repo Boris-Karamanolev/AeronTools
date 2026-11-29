@@ -1,9 +1,9 @@
 //! The `PlatformBackend` impl for Linux and SteamOS. Display writes and keep-awake are handled
-//! here; thermals, wattage and Game Mode come from their own files.
+//! here; thermals and wattage come from their own files.
 
 use std::process::{Command, Stdio};
 
-use aeron_protocols::models::{GameModePolicy, GameModeState, ThermalSnapshot, WattageSnapshot};
+use aeron_protocols::models::{ThermalSnapshot, WattageSnapshot};
 
 use super::power::read_power_supply_wattage;
 use super::thermals::read_hwmon_thermals;
@@ -69,14 +69,5 @@ impl PlatformBackend for LinuxBackend {
 
     fn read_wattage(&self) -> WattageSnapshot {
         read_power_supply_wattage()
-    }
-
-    fn read_game_mode(&self) -> GameModeState {
-        self.game_mode_state()
-    }
-
-    fn set_game_mode_policy(&mut self, policy: GameModePolicy) -> Result<GameModeState, String> {
-        self.game_mode_policy = policy;
-        Ok(self.read_game_mode())
     }
 }

@@ -691,11 +691,6 @@ impl Default for AppPreferences {
                     label: "Toggle Caffeine".into(),
                     accelerator: Some("Ctrl+Alt+C".into()),
                 },
-                HotkeyBinding {
-                    action: "toggleGameMode".into(),
-                    label: "Toggle Game Mode".into(),
-                    accelerator: Some("Ctrl+Alt+G".into()),
-                },
             ],
             monitor_settings: HashMap::new(),
         }
@@ -740,6 +735,8 @@ pub struct PlatformCapabilities {
     pub supports_caffeine_rules: bool,
     /// Notify when an accessory's battery runs low.
     pub supports_battery_alerts: bool,
+    /// Game Mode, which only macOS has. Elsewhere `AppSnapshot::game_mode` reports unsupported.
+    pub supports_game_mode: bool,
 }
 
 impl PlatformCapabilities {
@@ -754,6 +751,7 @@ impl PlatformCapabilities {
             supports_battery_alerts: desktop,
             supports_media_keys_follow_pointer: mac || cfg!(windows),
             supports_caffeine_rules: mac,
+            supports_game_mode: mac,
         }
     }
 }
@@ -803,6 +801,15 @@ mod tests {
         }
         assert_eq!(options.as_object().unwrap().len(), 17);
         assert_eq!(whole.as_object().unwrap().len(), 29);
+    }
+
+    #[test]
+    fn game_mode_is_a_capability_of_the_mac_alone() {
+        assert_eq!(PlatformCapabilities::current().supports_game_mode, cfg!(target_os = "macos"));
+        // What a snapshot without capabilities (an older daemon) reads as.
+        assert!(!PlatformCapabilities::default().supports_game_mode);
+        // The Windows and Linux app's shortcuts have none for it.
+        assert!(AppPreferences::default().hotkeys.iter().all(|hotkey| hotkey.action != "toggleGameMode"));
     }
 
     #[test]

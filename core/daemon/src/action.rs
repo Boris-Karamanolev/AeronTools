@@ -5,7 +5,7 @@ use aeron_platform::AeronCore;
 use aeron_protocols::hidpp::MxWheelMode;
 use aeron_protocols::logitech_g::TriggerSettings;
 use aeron_protocols::logitech_keyboard::{BacklightEffect, RgbLighting};
-use aeron_protocols::models::{AppPreferences, AppSnapshot, GameModePolicy};
+use aeron_protocols::models::{AppPreferences, AppSnapshot};
 use aeron_protocols::razer_chroma::RazerLighting;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -22,8 +22,6 @@ pub enum Action {
     SetDisplayInput { display_id: String, code: u8 },
     SetCaffeine { active: bool, duration_seconds: Option<u64> },
     ToggleCaffeine,
-    SetGameMode { policy: GameModePolicy },
-    ToggleGameModeForced,
     /// The preferences' own fields sit next to `type`.
     UpdatePreferences(AppPreferences),
     SetMxMasterDpi { dpi: u16 },
@@ -90,12 +88,6 @@ pub fn apply(core: &AeronCore, action: Action) -> Result<AppSnapshot, String> {
         }
         Action::ToggleCaffeine => {
             core.toggle_keep_awake()?;
-        }
-        Action::SetGameMode { policy } => {
-            core.set_game_mode(policy)?;
-        }
-        Action::ToggleGameModeForced => {
-            core.toggle_game_mode_forced()?;
         }
         Action::UpdatePreferences(prefs) => core.update_preferences(prefs),
         Action::SetMxMasterDpi { dpi } => {
