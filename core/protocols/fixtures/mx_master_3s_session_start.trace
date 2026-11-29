@@ -1,0 +1,94 @@
+# MX Master 3S, device 1 on a Bolt receiver: the macOS input session starting up.
+# Link notifications on, then feature discovery, telemetry, and applying the default options
+# (wheel diverted, thumbwheel native, gesture/back/forward diverted, buttons kept on the mouse).
+# Reports the mouse sends on its own are mixed in where they would arrive.
+# Reconstructed from the HID++ 2.0 feature documentation, not captured.
+
+# Before the session: a gesture button press already queued on the command handle.
+< 11 01 08 00 00 C3 00*14   # diverted buttons event, software ID 0
+
+# Receiver register 00: enable wireless link notifications. Nobody reads the reply.
+> 10 FF 80 00 00 01 00
+< 10 FF 80 00*4
+
+# Discovery.
+> 11 01 00 0A 1B 04 00*14
+< 11 01 00 0A 08 00 05 00*13   # ReprogControlsV4
+> 11 01 00 0A 21 21 00*14
+< 11 01 0C 00 00 05 00*14   # thumbwheel event first
+< 11 01 00 0A 0B 00 01 00*13   # HiResWheel
+> 11 01 00 0A 21 50 00*14
+< 11 01 00 0A 0C 00*15   # Thumbwheel
+> 11 01 00 0A 22 01 00*14
+< 11 01 00 0A 09 00 02 00*13   # AdjustableDPI
+> 11 01 00 0A 10 04 00*14
+< 11 01 00 0A 06 00 02 00*13   # UnifiedBattery
+> 11 01 00 0A 10 00*15
+< 11 01 00 0A 00*16   # BatteryStatus: not supported (index 0)
+> 11 01 00 0A 21 11 00*14
+< 11 01 00 0A 0A 00*15   # SmartShift Enhanced
+
+# Telemetry. The keyboard on slot 2 reports its battery in between; not this reply.
+> 11 01 06 1A 00*16
+< 11 02 05 00 3C 04 00*14
+< 11 01 06 1A 55 08 00*14   # 85 %, discharging
+> 11 01 09 2A 00*16
+< 11 01 09 2A 00 06 D6 03 E8 00*11   # 1750 DPI
+> 11 01 0A 1A 00*16
+< 11 01 0A 1A 02 0F 32 00*13   # ratchet, auto-disengage 15
+
+# Apply: wheel diverted, thumbwheel native.
+> 11 01 0B 2A 01 00*15
+< 11 01 0B 2A 01 00*15
+> 11 01 0C 2A 00*16
+< 11 01 0C 2A 00*16
+
+# Button diversions (setCidReporting). Gesture button with raw XY for gestures.
+> 11 01 08 3A 00 C3 33 00*13
+< 11 01 08 3A 00 C3 33 00*13
+> 11 01 08 3A 00 52 22 00*13
+< 11 01 08 3A 00 52 22 00*13   # middle: native
+> 11 01 08 3A 00 53 23 00*13
+< 11 01 08 3A 00 53 23 00*13   # back: diverted
+> 11 01 08 3A 00 56 23 00*13
+< 11 01 08 3A 00 56 23 00*13   # forward: diverted
+> 11 01 08 3A 00 C4 22 00*13
+< 11 01 08 3A 00 C4 22 00*13   # mode shift: native
+
+# The 3S has no haptic panel (CID 01A0): invalid argument, then again without raw XY.
+> 11 01 08 3A 01 A0 33 00*13
+< 11 01 FF 08 3A 02 00*14
+> 11 01 08 3A 01 A0 23 00*13
+< 11 01 FF 08 3A 02 00*14
+
+# Remaps saved on the mouse: read the control table (getCount, getCidInfo per slot).
+> 11 01 08 0A 00*16
+< 11 01 08 0A 07 00*15
+> 11 01 08 1A 00*16
+< 11 01 08 1A 00 50 00 38 01 01 00*10
+> 11 01 08 1A 01 00*15
+< 11 01 08 1A 00 51 00 39 01 02 00*10
+> 11 01 08 1A 02 00*15
+< 11 01 08 1A 00 52 00 3A 31 03 01 03 00*8
+> 11 01 08 1A 03 00*15
+< 11 01 08 1A 00 53 00 3C 31 04 01 03 00*8
+> 11 01 08 1A 04 00*15
+< 11 01 08 1A 00 56 00 3E 31 05 01 03 00*8
+> 11 01 08 1A 05 00*15
+< 11 01 08 1A 00 C3 00 A9 30 06 02 00*9
+> 11 01 08 1A 06 00*15
+< 11 01 08 1A 00 C4 00 AD 30 07 02 00*9
+
+# getCidReporting per button. Back is still remapped to forward from an old setting; put it back.
+> 11 01 08 2A 00 52 00*14
+< 11 01 08 2A 00 52 22 00*13
+> 11 01 08 2A 00 53 00*14
+< 11 01 08 2A 00 53 23 00 56 00*11
+> 11 01 08 3A 00 53 00 00 53 00*11
+< 11 01 08 3A 00 53 00 00 53 00*11
+> 11 01 08 2A 00 56 00*14
+< 11 01 08 2A 00 56 23 00*13
+> 11 01 08 2A 00 C3 00*14
+< 11 01 08 2A 00 C3 33 00*13
+> 11 01 08 2A 00 C4 00*14
+< 11 01 08 2A 00 C4 22 00*13

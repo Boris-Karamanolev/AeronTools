@@ -1,0 +1,58 @@
+# Logitech G502 X LIGHTSPEED behind its LIGHTSPEED receiver (046D:C547), slot 1.
+# The device manager's scan with nothing saved by the user: pairing record, identity (the name
+# comes in two chunks), battery, the G features, then priming (host mode).
+# Reconstructed from the HID++ 1.0 register and HID++ 2.0 feature documentation, not captured.
+
+# Pairing info (register B5, sub 20): kind 2 (mouse) at byte 11.
+> 10 FF 83 B5 20 00 00
+< 11 FF 83 B5 20 07 08 40 B4 11 00 02 00*8
+> 10 FF 83 B5 40 00 00
+< 11 FF 83 B5 40 09 "G502 X LS" 00*5
+> 11 01 00 0A 00 05 00*14
+< 11 01 00 0A 03 00*15
+> 11 01 03 0A 00*16
+< 11 01 03 0A 11 00*15   # 17 characters
+> 11 01 03 1A 00*16
+< 11 01 03 1A "G502 X LIGHTSPEE"
+> 11 01 03 1A 10 00*15
+< 11 01 03 1A 44 00*15
+> 11 01 03 2A 00*16
+< 11 01 03 2A 03 00*15
+
+# UnifiedBattery: 64 %, charging (status 1).
+> 11 01 00 0A 10 04 00*14
+< 11 01 00 0A 06 00 02 00*13
+> 11 01 06 1A 00*16
+< 11 01 06 1A 40 04 01 01 00*12
+
+# No SmartShift: not an MX Master.
+> 11 01 00 0A 21 11 00*14
+< 11 01 00 0A 00*16
+> 11 01 00 0A 21 10 00*14
+< 11 01 00 0A 00*16
+
+# ExtendedAdjustableDpi 2202 at 10: getSensorDpi(0) -> 2400 X and Y, lift-off 2.
+> 11 01 00 0A 22 02 00*14
+< 11 01 00 0A 0A 00*15
+> 11 01 0A 5A 00*16
+< 11 01 0A 5A 00 09 60 09 60 00*4 02 00*6
+
+# ExtendedReportRate 8061 at 11: 125..2000 Hz supported (flags 001F), 1000 Hz now (index 3).
+> 11 01 00 0A 80 61 00*14
+< 11 01 00 0A 0B 00*15
+> 11 01 0B 1A 00*16
+< 11 01 0B 1A 00 1F 00*14
+> 11 01 0B 2A 00*16
+< 11 01 0B 2A 03 00*15
+
+# No analog triggers on this mouse.
+> 11 01 00 0A 1B 0C 00*14
+< 11 01 00 0A 00*16
+
+# Priming: OnboardProfiles 8100 at 12, setOnboardMode(host).
+> 11 01 00 0A 81 00*15
+< 11 01 00 0A 0C 00*15
+> 11 01 0C 1A 02 00*15
+< 11 01 0C 1A 00*16
+> 11 01 00 0A 1B 0C 00*14
+< 11 01 00 0A 00*16

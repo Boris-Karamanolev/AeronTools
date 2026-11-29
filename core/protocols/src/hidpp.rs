@@ -695,3 +695,153 @@ mod tests {
         assert_eq!(bolt.kind, PairedKind::Mouse);
     }
 }
+
+/// Packet builders and reply parsers against the recorded traffic in `fixtures/`.
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use crate::trace::fixture;
+
+    #[test]
+    fn bolt_scan_pairing_records_and_empty_slots() {
+        let trace = fixture("mx_master_3s_bolt_scan");
+        let info = trace.reply_to(&receiver_register_read_packet(0x51, 0x00)).unwrap();
+        let name = trace.reply_to(&receiver_register_read_packet(0x61, 0x01)).unwrap();
+        let paired = parse_paired_device(info[4 + 1], name, 6).unwrap();
+        assert_eq!(paired.name, "MX Master 3S");
+        assert_eq!(paired.kind, PairedKind::Mouse);
+        for slot in 2..=6 {
+            let reply = trace.reply_to(&receiver_register_read_packet(0x50 + slot, 0x00)).unwrap();
+            assert!(is_error_response(reply), "slot {slot}");
+        }
+    }
+
+    #[test]
+    fn mx_master_battery_dpi_and_smart_shift_reads() {
+        let trace = fixture("mx_master_3s_bolt_scan");
+        let index = |feature| parse_feature_index_reply(trace.reply_to(&get_feature_index_packet(1, feature)).unwrap());
+        assert_eq!(index(FEATURE_DEVICE_NAME), Some(3));
+        assert_eq!(index(FEATURE_UNIFIED_BATTERY), Some(6));
+        assert_eq!(index(FEATURE_ADJUSTABLE_DPI), Some(9));
+        assert_eq!(index(FEATURE_SMART_SHIFT_ENHANCED), Some(0x0A));
+
+        let kind = trace.reply_to(&make_long_packet(1, 3, 2, SOFTWARE_ID, &[])).unwrap();
+        assert_eq!(DeviceKind::from_u8(kind[4]), DeviceKind::Mouse);
+
+        let battery = trace.reply_to(&get_unified_battery_status_packet(1, 6)).unwrap();
+        assert_eq!(
+            parse_battery_reply(battery, 6, true),
+            Some(BatteryReading { percentage: 85, is_charging: false })
+        );
+        // A reply is only taken for the feature it was asked of.
+        assert_eq!(parse_battery_reply(battery, 7, true), None);
+
+        let dpi = trace.reply_to(&get_sensor_dpi_packet(1, 9, 0)).unwrap();
+        assert_eq!(parse_sensor_dpi_reply(dpi, 9), Some(1600));
+
+        let smart = trace.reply_to(&get_smart_shift_packet(1, 0x0A, true)).unwrap();
+        assert_eq!(
+            parse_smart_shift_reply(smart, 0x0A),
+            Some(SmartShiftReading {
+                wheel_mode: MxWheelMode::Ratchet,
+                smart_shift_enabled: true,
+                threshold: 10,
+            })
+        );
+    }
+
+    #[test]
+    fn unsupported_feature_and_error_replies() {
+        let trace = fixture("mx_master_3s_session_start");
+        let legacy = trace.reply_to(&get_feature_index_packet(1, FEATURE_BATTERY_STATUS)).unwrap();
+        assert_eq!(parse_feature_index_reply(legacy), None);
+        assert!(!is_error_response(legacy));
+
+        let haptic = set_control_reporting_packet(1, 0x08, CID_HAPTIC_PANEL_BUTTON, true, true);
+        let error = trace.reply_to(&haptic).unwrap();
+        assert!(is_error_response(error));
+        assert_eq!(parse_control_info(error), None);
+    }
+
+    #[test]
+    fn session_start_diversion_packets_match_the_recording() {
+        let trace = fixture("mx_master_3s_session_start");
+        for (cid, diverted, raw_xy) in [
+            (CID_GESTURE_THUMB_BUTTON, true, true),
+            (CID_MIDDLE_BUTTON, false, false),
+            (CID_BACK_BUTTON, true, false),
+            (CID_FORWARD_BUTTON, true, false),
+            (CID_MODE_SHIFT_BUTTON, false, false),
+            (CID_HAPTIC_PANEL_BUTTON, true, false),
+        ] {
+            let packet = set_control_reporting_packet(1, 0x08, cid, diverted, raw_xy);
+            assert!(trace.reply_to(&packet).is_some(), "no recorded reply to CID {cid:04X}");
+        }
+        assert!(trace.reply_to(&set_wheel_mode_packet(1, 0x0B, true)).is_some());
+        assert!(trace.reply_to(&set_thumbwheel_reporting_packet(1, 0x0C, false)).is_some());
+    }
+
+    #[test]
+    fn control_table_and_remaps() {
+        let trace = fixture("mx_master_3s_session_start");
+        let infos: Vec<ControlInfo> = (0..7)
+            .map(|slot| parse_control_info(trace.reply_to(&make_long_packet(1, 0x08, 1, SOFTWARE_ID, &[slot])).unwrap()).unwrap())
+            .collect();
+        let cids: Vec<u16> = infos.iter().map(|info| info.cid).collect();
+        assert_eq!(cids, [0x50, 0x51, 0x52, 0x53, 0x56, 0xC3, 0xC4]);
+        let (back, forward, gesture) = (infos[3], infos[4], infos[5]);
+        assert!(back.can_remap_to(forward));
+        assert!(back.can_remap_to(back));
+        // Group 2 controls can't take a group 1 action.
+        assert!(!gesture.can_remap_to(back));
+
+        let get = |cid: u16| make_long_packet(1, 0x08, 2, SOFTWARE_ID, &[(cid >> 8) as u8, cid as u8]);
+        assert_eq!(parse_control_remap(trace.reply_to(&get(CID_BACK_BUTTON)).unwrap(), CID_BACK_BUTTON), Some(CID_FORWARD_BUTTON));
+        assert_eq!(parse_control_remap(trace.reply_to(&get(CID_FORWARD_BUTTON)).unwrap(), CID_FORWARD_BUTTON), Some(CID_FORWARD_BUTTON));
+        // A reply about another control is not this control's remap.
+        assert_eq!(parse_control_remap(trace.reply_to(&get(CID_BACK_BUTTON)).unwrap(), CID_FORWARD_BUTTON), None);
+        let restore = set_control_remap_packet(1, 0x08, CID_BACK_BUTTON, CID_BACK_BUTTON);
+        assert!(trace.reply_to(&restore).is_some());
+    }
+
+    #[test]
+    fn events_the_mouse_sends_on_its_own() {
+        let trace = fixture("mx_master_3s_session_start");
+        let queued = trace.queued();
+        assert_eq!(parse_diverted_buttons_event(queued[0], 0x08), Some(vec![CID_GESTURE_THUMB_BUTTON]));
+        let thumb = trace.reports().into_iter().find(|r| r[2] == 0x0C && r[3] == 0x00).unwrap();
+        assert_eq!(parse_thumbwheel_event(thumb, 0x0C), Some(5));
+        assert_eq!(parse_wheel_movement_event(thumb, 0x0B), None);
+    }
+
+    #[test]
+    fn bolt_link_notifications() {
+        let trace = fixture("bolt_link_notifications");
+        let events: Vec<_> = trace.reports().into_iter().map(receiver_link_event).collect();
+        assert_eq!(events, [Some((2, false)), Some((2, true)), Some((1, true))]);
+        // 0x41 notifications carry the device kind in the low nibble.
+        assert_eq!(PairedKind::from_nibble(trace.reports()[1][4]), PairedKind::Keyboard);
+        assert_eq!(PairedKind::from_nibble(trace.reports()[2][4]), PairedKind::Mouse);
+    }
+
+    #[test]
+    fn lightspeed_pairing_record_and_chunked_name() {
+        let trace = fixture("g502_x_lightspeed_scan");
+        let info = trace.reply_to(&receiver_register_read_packet(0x20, 0x00)).unwrap();
+        let name = trace.reply_to(&receiver_register_read_packet(0x40, 0x00)).unwrap();
+        let paired = parse_paired_device(info[4 + 7], name, 5).unwrap();
+        assert_eq!(paired.name, "G502 X LS");
+        assert_eq!(paired.kind, PairedKind::Mouse);
+        let count = trace.reply_to(&make_long_packet(1, 3, 0, SOFTWARE_ID, &[])).unwrap();
+        assert_eq!(count[4], 17);
+        let first = trace.reply_to(&make_long_packet(1, 3, 1, SOFTWARE_ID, &[0])).unwrap();
+        let second = trace.reply_to(&make_long_packet(1, 3, 1, SOFTWARE_ID, &[16])).unwrap();
+        assert_eq!(&first[4..20], b"G502 X LIGHTSPEE");
+        assert_eq!(second[4], b'D');
+        let battery = trace.reply_to(&get_unified_battery_status_packet(1, 6)).unwrap();
+        assert_eq!(
+            parse_battery_reply(battery, 6, true),
+            Some(BatteryReading { percentage: 64, is_charging: true })
+        );
+    }
+}

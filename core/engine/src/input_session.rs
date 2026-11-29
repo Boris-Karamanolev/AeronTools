@@ -22,6 +22,8 @@ use aeron_protocols::logitech_g::{self, TriggerSettings, SIDE_BUTTON_BACK, SIDE_
 use aeron_protocols::logitech_keyboard::{self, BacklightEffect};
 use aeron_protocols::models::AccessoryButtonAction;
 use hidapi::HidDevice;
+
+use crate::hid_transport::HidTransport;
 use tracing::debug;
 
 use crate::hid_devices::ChangeHook;
@@ -281,10 +283,7 @@ fn reader(
         let Ok(mut live) = runtime.lock() else {
             return;
         };
-        let _ = dev.write(&RECEIVER_NOTIFICATIONS);
-        discover(&dev, &mut live);
-        absorb_telemetry(&dev, &mut live);
-        apply(&dev, &mut live);
+        start(&dev, &mut live);
     }
     changed();
     let mut last_battery = Instant::now();
@@ -336,26 +335,8 @@ fn reader(
             let Ok(mut live) = runtime.lock() else {
                 break;
             };
-            if let Some((index, up)) = report.as_deref().and_then(hidpp::receiver_link_event) {
-                // Only the device that linked: a keyboard waking on the same Bolt receiver must not
-                // re-run the mouse's diversions and profile read.
-                if let Some(mx) = live.mx.as_mut().filter(|mx| mx.device_index == index) {
-                    mx.dirty |= up;
-                    relink |= up;
-                }
-                if let Some(keyboard) = live.keyboard.as_mut().filter(|k| k.device_index == index) {
-                    keyboard.dirty |= up;
-                    relink |= up;
-                }
-                if let Some(mouse) = live.g_mouse.as_mut().filter(|m| m.device_index == index) {
-                    // A power-cycled mouse has dropped spy reporting and its button map either way.
-                    mouse.link_changed();
-                    if up {
-                        mouse.dirty = true;
-                        mouse.profile_dirty = true;
-                        relink = true;
-                    }
-                }
+            if let Some(report) = report.as_deref() {
+                relink |= note_link_event(&mut live, report);
             }
             let sign = scroll_sign(
                 live.mx
@@ -446,6 +427,35 @@ fn reader(
     debug!("HID input loop stopped for {path}");
 }
 
+/// Handles a receiver link notification. True if the device it names linked up and must be set
+/// up again.
+fn note_link_event(live: &mut DeviceRuntime, report: &[u8]) -> bool {
+    let Some((index, up)) = hidpp::receiver_link_event(report) else {
+        return false;
+    };
+    let mut relink = false;
+    // Only the device that linked: a keyboard waking on the same Bolt receiver must not
+    // re-run the mouse's diversions and profile read.
+    if let Some(mx) = live.mx.as_mut().filter(|mx| mx.device_index == index) {
+        mx.dirty |= up;
+        relink |= up;
+    }
+    if let Some(keyboard) = live.keyboard.as_mut().filter(|k| k.device_index == index) {
+        keyboard.dirty |= up;
+        relink |= up;
+    }
+    if let Some(mouse) = live.g_mouse.as_mut().filter(|m| m.device_index == index) {
+        // A power-cycled mouse has dropped spy reporting and its button map either way.
+        mouse.link_changed();
+        if up {
+            mouse.dirty = true;
+            mouse.profile_dirty = true;
+            relink = true;
+        }
+    }
+    relink
+}
+
 fn scroll_sign(standard: bool) -> f64 {
     #[cfg(target_os = "macos")]
     {
@@ -474,11 +484,20 @@ fn dispatch(effects: &[InputEffect]) {
 
 const RECEIVER_NOTIFICATIONS: [u8; 7] = [0x10, 0xFF, 0x80, 0x00, 0x00, 0x01, 0x00];
 
+/// The session's first contact: link notifications on, then discovery, telemetry and the
+/// settings the app wants on the device.
+fn start(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
+    let _ = dev.write(&RECEIVER_NOTIFICATIONS);
+    discover(dev, live);
+    absorb_telemetry(dev, live);
+    apply(dev, live);
+}
+
 fn gained(before: Option<u8>, after: Option<u8>) -> bool {
     before.is_none() && after.is_some()
 }
 
-fn discover(dev: &HidDevice, live: &mut DeviceRuntime) {
+fn discover(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
     if let Some(mx) = live.mx.as_mut() {
         let index = mx.device_index;
         let before = mx.features;
@@ -553,7 +572,7 @@ fn discover(dev: &HidDevice, live: &mut DeviceRuntime) {
     }
 }
 
-fn read_key_controls(dev: &HidDevice, device_index: u8, feature: u8) -> Vec<hidpp::KeyControl> {
+fn read_key_controls(dev: &dyn HidTransport, device_index: u8, feature: u8) -> Vec<hidpp::KeyControl> {
     let count_packet = hidpp::make_long_packet(device_index, feature, 0, SOFTWARE_ID, &[]);
     let Some(count_reply) = exchange(dev, &count_packet) else {
         return Vec::new();
@@ -576,7 +595,7 @@ fn read_key_controls(dev: &HidDevice, device_index: u8, feature: u8) -> Vec<hidp
     keys
 }
 
-fn perform_write(dev: &HidDevice, live: &mut DeviceRuntime, write: DeviceWrite) {
+fn perform_write(dev: &dyn HidTransport, live: &mut DeviceRuntime, write: DeviceWrite) {
     match write {
         DeviceWrite::Reapply => apply(dev, live),
         DeviceWrite::MxDpi(dpi) => {
@@ -745,7 +764,7 @@ fn perform_write(dev: &HidDevice, live: &mut DeviceRuntime, write: DeviceWrite) 
     }
 }
 
-fn apply(dev: &HidDevice, live: &mut DeviceRuntime) {
+fn apply(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
     if let Some(mx) = live.mx.as_mut() {
         if mx.dirty {
             apply_mx(dev, mx);
@@ -766,7 +785,7 @@ fn apply(dev: &HidDevice, live: &mut DeviceRuntime) {
     }
 }
 
-fn release(dev: &HidDevice, live: &mut DeviceRuntime) {
+fn release(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
     if let Some(mx) = live.mx.as_mut() {
         release_mx(dev, mx);
     }
@@ -778,7 +797,7 @@ fn release(dev: &HidDevice, live: &mut DeviceRuntime) {
     }
 }
 
-fn apply_mx(dev: &HidDevice, mx: &MxLive) {
+fn apply_mx(dev: &dyn HidTransport, mx: &MxLive) {
     let index = mx.device_index;
     if let Some(feature) = mx.features.wheel {
         let packet = hidpp::set_wheel_mode_packet(index, feature, diverts_wheel(&mx.options));
@@ -819,7 +838,7 @@ fn apply_mx(dev: &HidDevice, mx: &MxLive) {
     }
 }
 
-fn release_mx(dev: &HidDevice, mx: &MxLive) {
+fn release_mx(dev: &dyn HidTransport, mx: &MxLive) {
     let index = mx.device_index;
     if let Some(feature) = mx.features.wheel {
         let _ = exchange(dev, &hidpp::set_wheel_mode_packet(index, feature, false));
@@ -834,7 +853,7 @@ fn release_mx(dev: &HidDevice, mx: &MxLive) {
     }
 }
 
-fn send_control(dev: &HidDevice, device_index: u8, feature: u8, cid: u16, diverted: bool, raw_xy: bool) {
+fn send_control(dev: &dyn HidTransport, device_index: u8, feature: u8, cid: u16, diverted: bool, raw_xy: bool) {
     let packet = hidpp::set_control_reporting_packet(device_index, feature, cid, diverted, raw_xy);
     let reply = exchange(dev, &packet);
     // `exchange` returns None for an error reply as well as a timeout; fall back on either, like the old app.
@@ -844,7 +863,7 @@ fn send_control(dev: &HidDevice, device_index: u8, feature: u8, cid: u16, divert
     }
 }
 
-fn apply_keyboard(dev: &HidDevice, keyboard: &mut KeyboardLive, release_all: bool) {
+fn apply_keyboard(dev: &dyn HidTransport, keyboard: &mut KeyboardLive, release_all: bool) {
     let Some(feature) = keyboard.reprog else {
         return;
     };
@@ -878,7 +897,7 @@ fn apply_keyboard(dev: &HidDevice, keyboard: &mut KeyboardLive, release_all: boo
     }
 }
 
-fn apply_g_mouse(dev: &HidDevice, mouse: &mut GMouseLive, release_all: bool) {
+fn apply_g_mouse(dev: &dyn HidTransport, mouse: &mut GMouseLive, release_all: bool) {
     if release_all {
         release_g_buttons(dev, mouse, true);
         set_host_mode(dev, mouse.device_index, false);
@@ -909,7 +928,7 @@ fn apply_g_mouse(dev: &HidDevice, mouse: &mut GMouseLive, release_all: bool) {
     }
 }
 
-fn release_g_buttons(dev: &HidDevice, mouse: &mut GMouseLive, hand_back: bool) {
+fn release_g_buttons(dev: &dyn HidTransport, mouse: &mut GMouseLive, hand_back: bool) {
     let Some(feature) = mouse.spy else {
         return;
     };
@@ -945,7 +964,7 @@ fn release_g_buttons(dev: &HidDevice, mouse: &mut GMouseLive, hand_back: bool) {
     }
 }
 
-fn poll_battery(dev: &HidDevice, live: &mut DeviceRuntime) {
+fn poll_battery(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
     if let Some(mx) = live.mx.as_mut() {
         read_battery(
             dev,
@@ -979,7 +998,7 @@ fn poll_battery(dev: &HidDevice, live: &mut DeviceRuntime) {
 }
 
 fn read_battery(
-    dev: &HidDevice,
+    dev: &dyn HidTransport,
     index: u8,
     unified: Option<u8>,
     legacy: Option<u8>,
@@ -1007,7 +1026,7 @@ fn read_battery(
     }
 }
 
-fn absorb_telemetry(dev: &HidDevice, live: &mut DeviceRuntime) {
+fn absorb_telemetry(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
     poll_battery(dev, live);
     if let Some(mx) = live.mx.as_mut() {
         let index = mx.device_index;
@@ -1079,7 +1098,7 @@ fn absorb_telemetry(dev: &HidDevice, live: &mut DeviceRuntime) {
     }
 }
 
-fn read_backlight(dev: &HidDevice, keyboard: &mut KeyboardLive, feature: u8) {
+fn read_backlight(dev: &dyn HidTransport, keyboard: &mut KeyboardLive, feature: u8) {
     let packet = hidpp::make_long_packet(keyboard.device_index, feature, 0, SOFTWARE_ID, &[]);
     if let Some(config) = exchange(dev, &packet)
         .as_deref()
@@ -1097,7 +1116,7 @@ fn read_backlight(dev: &HidDevice, keyboard: &mut KeyboardLive, feature: u8) {
 }
 
 /// The cached Backlight feature index, looked up (patiently) only when the link didn't have it.
-fn backlight_feature(dev: &HidDevice, keyboard: &mut KeyboardLive) -> Option<u8> {
+fn backlight_feature(dev: &dyn HidTransport, keyboard: &mut KeyboardLive) -> Option<u8> {
     if keyboard.backlight_feature.is_none() {
         let packet = hidpp::get_feature_index_packet(keyboard.device_index, logitech_keyboard::FEATURE_BACKLIGHT);
         keyboard.backlight_feature =
@@ -1106,7 +1125,7 @@ fn backlight_feature(dev: &HidDevice, keyboard: &mut KeyboardLive) -> Option<u8>
     keyboard.backlight_feature
 }
 
-fn set_host_mode(dev: &HidDevice, device_index: u8, host: bool) {
+fn set_host_mode(dev: &dyn HidTransport, device_index: u8, host: bool) {
     let Some(feature) = resolve(dev, device_index, logitech_g::FEATURE_ONBOARD_PROFILES) else {
         return;
     };
@@ -1115,7 +1134,7 @@ fn set_host_mode(dev: &HidDevice, device_index: u8, host: bool) {
     let _ = exchange(dev, &packet);
 }
 
-fn write_g_triggers(dev: &HidDevice, device_index: u8, triggers: TriggerSettings) {
+fn write_g_triggers(dev: &dyn HidTransport, device_index: u8, triggers: TriggerSettings) {
     let Some(feature) = resolve(dev, device_index, logitech_g::FEATURE_ANALOG_TRIGGERS) else {
         return;
     };
@@ -1147,7 +1166,7 @@ fn native_cid(action: AccessoryButtonAction) -> Option<u16> {
     }
 }
 
-fn save_mx_remaps(dev: &HidDevice, mx: &MxLive) {
+fn save_mx_remaps(dev: &dyn HidTransport, mx: &MxLive) {
     let Some(feature) = mx.features.reprog else {
         return;
     };
@@ -1197,7 +1216,7 @@ fn save_mx_remaps(dev: &HidDevice, mx: &MxLive) {
     }
 }
 
-fn read_control_infos(dev: &HidDevice, index: u8, feature: u8) -> HashMap<u16, ControlInfo> {
+fn read_control_infos(dev: &dyn HidTransport, index: u8, feature: u8) -> HashMap<u16, ControlInfo> {
     let mut infos = HashMap::new();
     let count_packet = hidpp::make_long_packet(index, feature, 0, SOFTWARE_ID, &[]);
     let Some(count_reply) = exchange(dev, &count_packet) else {
@@ -1230,7 +1249,7 @@ fn g_binding(action: AccessoryButtonAction, button: usize) -> [u8; 4] {
     logitech_g::mouse_button_binding(button)
 }
 
-fn save_g_profile(dev: &HidDevice, mouse: &GMouseLive) -> bool {
+fn save_g_profile(dev: &dyn HidTransport, mouse: &GMouseLive) -> bool {
     let Some(feature) = resolve(dev, mouse.device_index, logitech_g::FEATURE_ONBOARD_PROFILES) else {
         return false;
     };
@@ -1289,7 +1308,7 @@ fn save_g_profile(dev: &HidDevice, mouse: &GMouseLive) -> bool {
 }
 
 fn read_profile_sector(
-    dev: &HidDevice,
+    dev: &dyn HidTransport,
     index: u8,
     feature: u8,
     sector: u16,
@@ -1309,7 +1328,7 @@ fn read_profile_sector(
 }
 
 fn write_profile_sector(
-    dev: &HidDevice,
+    dev: &dyn HidTransport,
     index: u8,
     feature: u8,
     sector: u16,
@@ -1329,25 +1348,25 @@ fn write_profile_sector(
     exchange(dev, &end).is_some()
 }
 
-fn resolve(dev: &HidDevice, device_index: u8, feature_id: u16) -> Option<u8> {
+fn resolve(dev: &dyn HidTransport, device_index: u8, feature_id: u16) -> Option<u8> {
     let packet = hidpp::get_feature_index_packet(device_index, feature_id);
     let reply = exchange(dev, &packet)?;
     hidpp::parse_feature_index_reply(&reply)
 }
 
-fn exchange(dev: &HidDevice, packet: &[u8; 20]) -> Option<Vec<u8>> {
+fn exchange(dev: &dyn HidTransport, packet: &[u8; 20]) -> Option<Vec<u8>> {
     exchange_within(dev, packet, Duration::from_millis(180))
 }
 
 /// For writes the user asked for: a wireless keyboard dozing between keystrokes can take several
 /// hundred milliseconds to answer through its receiver. The old app waited a second.
-fn exchange_patient(dev: &HidDevice, packet: &[u8; 20]) -> Option<Vec<u8>> {
+fn exchange_patient(dev: &dyn HidTransport, packet: &[u8; 20]) -> Option<Vec<u8>> {
     exchange_within(dev, packet, Duration::from_millis(1000))
 }
 
 /// Other reports read here (button presses, wheel motion) are dropped: the report handle has its
 /// own copy, which the session handles.
-fn exchange_within(dev: &HidDevice, packet: &[u8; 20], wait: Duration) -> Option<Vec<u8>> {
+fn exchange_within(dev: &dyn HidTransport, packet: &[u8; 20], wait: Duration) -> Option<Vec<u8>> {
     let mut buf = [0u8; 64];
     // This handle queues every report the device sends between commands. None of them is the
     // reply to a request not yet sent.
@@ -1437,5 +1456,290 @@ mod queue_tests {
         DeviceWrite::GReportRate(500).queue_into(&mut pending);
         DeviceWrite::GReportRate(1000).queue_into(&mut pending);
         assert_eq!(pending.len(), 2);
+    }
+}
+
+/// The session's request/reply logic against the recorded traffic in `core/protocols/fixtures`.
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use crate::hid_devices::default_accessories_snapshot;
+    use crate::hid_transport::replay::Replay;
+    use aeron_protocols::logitech_keyboard::BacklightConfig;
+    use aeron_protocols::trace::{fixture, Exchange, Incoming, Trace};
+
+    fn runtime() -> DeviceRuntime {
+        DeviceRuntime {
+            mx: None,
+            keyboard: None,
+            g_mouse: None,
+            pending: Vec::new(),
+        }
+    }
+
+    fn mx_master(index: u8) -> MxLive {
+        MxLive::from_state(index, &default_accessories_snapshot().mx_master, false, false)
+    }
+
+    #[test]
+    fn mx_master_session_start() {
+        let replay = Replay::new(fixture("mx_master_3s_session_start"));
+        let mut live = runtime();
+        live.mx = Some(mx_master(1));
+        start(&replay, &mut live);
+        replay.assert_done();
+
+        let mx = live.mx.unwrap();
+        assert_eq!(mx.features.reprog, Some(0x08));
+        assert_eq!(mx.features.wheel, Some(0x0B));
+        assert_eq!(mx.features.thumb, Some(0x0C));
+        assert_eq!(mx.features.dpi, Some(0x09));
+        assert_eq!(mx.features.battery_unified, Some(0x06));
+        assert_eq!(mx.features.battery_legacy, None);
+        assert_eq!(mx.features.smart, Some(0x0A));
+        assert!(mx.features.smart_enhanced);
+        assert_eq!(mx.battery_percent, Some(85));
+        assert!(!mx.is_charging);
+        assert_eq!(mx.dpi, 1750);
+        assert_eq!(mx.wheel_mode, MxWheelMode::Ratchet);
+        assert!(mx.smart_shift_enabled);
+        assert_eq!(mx.smart_shift_threshold, 15);
+        assert!(!mx.dirty, "applied");
+    }
+
+    #[test]
+    fn report_handle_keeps_device_events_and_drops_this_apps_replies() {
+        let trace = fixture("mx_master_3s_session_start");
+        for exchange in &trace.exchanges {
+            let reports: Vec<&[u8]> = exchange
+                .replies
+                .iter()
+                .filter_map(|incoming| match incoming {
+                    Incoming::Report(bytes) => Some(bytes.as_slice()),
+                    Incoming::Error => None,
+                })
+                .collect();
+            // In this recording the answer is the last report of each exchange; anything before
+            // it, or queued before the first request, is the device speaking on its own.
+            let answered = exchange.request.is_some();
+            for (at, report) in reports.iter().enumerate() {
+                let own = answered && at + 1 == reports.len();
+                assert_eq!(is_own_reply(report), own, "trace line {}: {:02X?}", exchange.line, report);
+            }
+        }
+    }
+
+    #[test]
+    fn bolt_link_notifications_set_up_only_the_device_that_linked() {
+        let reports = fixture("bolt_link_notifications");
+        let reports = reports.reports();
+        let mut live = runtime();
+        live.mx = Some(mx_master(1));
+        live.keyboard = Some(KeyboardLive::new(2, HashMap::new()));
+        live.mx.as_mut().unwrap().dirty = false;
+        live.keyboard.as_mut().unwrap().dirty = false;
+
+        assert!(!note_link_event(&mut live, reports[0]), "keyboard went to sleep");
+        assert!(!live.keyboard.as_ref().unwrap().dirty);
+
+        assert!(note_link_event(&mut live, reports[1]), "keyboard woke");
+        assert!(live.keyboard.as_ref().unwrap().dirty);
+        assert!(!live.mx.as_ref().unwrap().dirty, "the mouse on the same receiver is left alone");
+
+        assert!(note_link_event(&mut live, reports[2]));
+        assert!(live.mx.as_ref().unwrap().dirty);
+
+        // Not a link notification.
+        let event = [0x11, 0x01, 0x08, 0x00, 0x00, 0xC3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(!note_link_event(&mut live, &event));
+    }
+
+    #[test]
+    fn a_g_mouse_losing_its_link_stops_spying() {
+        let mut live = runtime();
+        let mut mouse = GMouseLive::new(2, AccessoryButtonAction::NavigateBack, AccessoryButtonAction::SystemDefault);
+        mouse.spying = true;
+        mouse.dirty = false;
+        mouse.profile_dirty = false;
+        live.g_mouse = Some(mouse);
+        let reports = fixture("bolt_link_notifications");
+        assert!(!note_link_event(&mut live, reports.reports()[0]));
+        let mouse = live.g_mouse.as_ref().unwrap();
+        assert!(!mouse.spying);
+        assert!(!mouse.dirty && !mouse.profile_dirty);
+        assert!(note_link_event(&mut live, reports.reports()[1]));
+        let mouse = live.g_mouse.as_ref().unwrap();
+        assert!(mouse.dirty && mouse.profile_dirty);
+    }
+
+    #[test]
+    fn mx_mechanical_backlight_write_keeps_the_timeouts() {
+        let replay = Replay::new(fixture("mx_mechanical_backlight_config"));
+        let mut live = runtime();
+        live.keyboard = Some(KeyboardLive::new(2, HashMap::new()));
+        perform_write(
+            &replay,
+            &mut live,
+            DeviceWrite::KeyboardBacklightConfig {
+                enabled: true,
+                auto_brightness: false,
+                battery_saving: true,
+                level: 6,
+                duration_seconds: None,
+            },
+        );
+        replay.assert_done();
+
+        let keyboard = live.keyboard.unwrap();
+        assert_eq!(keyboard.backlight_feature, Some(0x0E));
+        assert_eq!(
+            keyboard.backlight,
+            Some(BacklightConfig {
+                is_enabled: true,
+                options: 0x1C,
+                supported: 0x1C,
+                effects: 0x007D,
+                level: 6,
+                duration_away: 60,
+                duration_typing: 6,
+                duration_charging: 60,
+            })
+        );
+        assert_eq!(keyboard.backlight_effect, Some(BacklightEffect::Contrast));
+    }
+
+    #[test]
+    fn mx_mechanical_backlight_effect_is_read_back() {
+        let replay = Replay::new(fixture("mx_mechanical_backlight_effect"));
+        let mut live = runtime();
+        let mut keyboard = KeyboardLive::new(2, HashMap::new());
+        keyboard.backlight_feature = Some(0x0E);
+        keyboard.backlight_effect = Some(BacklightEffect::Contrast);
+        live.keyboard = Some(keyboard);
+        perform_write(&replay, &mut live, DeviceWrite::KeyboardBacklightEffect(BacklightEffect::Breathing));
+        replay.assert_done();
+        let keyboard = live.keyboard.unwrap();
+        assert_eq!(keyboard.backlight_effect, Some(BacklightEffect::Breathing));
+        assert_eq!(keyboard.backlight.map(|config| config.level), Some(6));
+    }
+
+    #[test]
+    fn backlight_write_waits_for_a_config_it_can_keep() {
+        // The keyboard is asleep: the patient lookup finds the feature, the read gets no answer, so
+        // nothing is written over settings the keyboard hasn't reported.
+        let trace = Trace::parse(
+            "> 11 02 00 0A 19 82 00*14\n\
+             < 11 02 00 0A 0E 00 02 00*13\n\
+             > 11 02 0E 0A 00*16\n\
+             > 11 02 0E 2A 00*16\n",
+        )
+        .unwrap();
+        let replay = Replay::new(trace);
+        let mut live = runtime();
+        live.keyboard = Some(KeyboardLive::new(2, HashMap::new()));
+        perform_write(
+            &replay,
+            &mut live,
+            DeviceWrite::KeyboardBacklightConfig {
+                enabled: true,
+                auto_brightness: true,
+                battery_saving: false,
+                level: 3,
+                duration_seconds: Some(60),
+            },
+        );
+        replay.assert_done();
+        assert_eq!(live.keyboard.unwrap().backlight, None);
+    }
+
+    fn g502(index: u8) -> GMouseLive {
+        let mut mouse = GMouseLive::new(index, AccessoryButtonAction::SystemDefault, AccessoryButtonAction::SystemDefault);
+        mouse.dpi = 2400;
+        mouse.report_rate_hz = 1000;
+        mouse.triggers = TriggerSettings::default();
+        mouse
+    }
+
+    #[test]
+    fn g502_onboard_profile_save_writes_and_verifies() {
+        let replay = Replay::new(fixture("g502_x_onboard_profile_save"));
+        assert!(save_g_profile(&replay, &g502(1)));
+        replay.assert_done();
+    }
+
+    #[test]
+    fn g502_onboard_profile_save_puts_the_original_back_when_the_read_back_differs() {
+        let recorded = fixture("g502_x_onboard_profile_save");
+        let mut exchanges = recorded.exchanges.clone();
+        // Corrupt the last piece of the read-back.
+        let last = exchanges.last_mut().unwrap();
+        let Incoming::Report(reply) = &mut last.replies[0] else { panic!() };
+        reply[10] ^= 0xFF;
+
+        // The original sector, as the first read returned it.
+        let read = |offset: usize| {
+            hidpp::make_long_packet(1, 0x0C, 5, SOFTWARE_ID, &logitech_g::read_memory_params(1, offset))
+        };
+        let chunks: Vec<Vec<u8>> = logitech_g::sector_read_offsets(255)
+            .into_iter()
+            .map(|offset| recorded.reply_to(&read(offset)).unwrap()[4..20].to_vec())
+            .collect();
+        let original = logitech_g::assemble_sector(&chunks, 255).unwrap();
+
+        let ack = |function: u8| Incoming::Report(hidpp::make_long_packet(1, 0x0C, function, SOFTWARE_ID, &[]).to_vec());
+        let mut restore = |function: u8, params: &[u8]| {
+            exchanges.push(Exchange {
+                request: Some(hidpp::make_long_packet(1, 0x0C, function, SOFTWARE_ID, params).to_vec()),
+                replies: vec![ack(function)],
+                line: 0,
+            })
+        };
+        restore(6, &logitech_g::write_memory_start_params(1, original.len()));
+        for chunk in original.chunks(16) {
+            restore(7, chunk);
+        }
+        restore(8, &[]);
+
+        let replay = Replay::new(Trace { exchanges });
+        assert!(!save_g_profile(&replay, &g502(1)));
+        replay.assert_done();
+    }
+
+    #[test]
+    fn a_failed_raw_xy_diversion_falls_back_to_plain_diversion() {
+        let error = "< 11 01 FF 08 3A 02 00*14\n";
+        let trace = Trace::parse(&format!(
+            "> 11 01 08 3A 01 A0 33 00*13\n{error}\
+             > 11 01 08 3A 01 A0 23 00*13\n< 11 01 08 3A 01 A0 23 00*13\n"
+        ))
+        .unwrap();
+        let replay = Replay::new(trace);
+        send_control(&replay, 1, 0x08, CID_HAPTIC_PANEL_BUTTON, true, true);
+        replay.assert_done();
+    }
+
+    #[test]
+    fn exchange_skips_other_reports_and_stops_at_an_error_or_silence() {
+        // A late answer to an earlier battery read is drained before the write, or it would be
+        // taken for this one; a report from device 2 and an event on another feature are skipped;
+        // then the answer.
+        let replay = Replay::new(
+            Trace::parse(
+                "< 11 01 06 1A 32 00*15\n\
+                 > 11 01 06 1A 00*16\n\
+                 < 11 02 06 1A 32 00*15\n\
+                 < 11 01 0C 00 00 03 00*14\n\
+                 < 11 01 06 1A 55 08 00*14\n\
+                 > 11 01 09 2A 00*16\n\
+                 < 11 01 FF 09 2A 05 00*14\n\
+                 > 11 01 0A 1A 00*16\n",
+            )
+            .unwrap(),
+        );
+        let reply = exchange(&replay, &hidpp::get_unified_battery_status_packet(1, 0x06)).unwrap();
+        assert_eq!(reply[4], 0x55);
+        assert_eq!(exchange(&replay, &hidpp::get_sensor_dpi_packet(1, 0x09, 0)), None, "error reply");
+        assert_eq!(exchange(&replay, &hidpp::get_smart_shift_packet(1, 0x0A, true)), None, "no reply");
+        replay.assert_done();
     }
 }

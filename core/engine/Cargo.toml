@@ -12,6 +12,9 @@ tracing = { workspace = true }
 hidapi = { workspace = true }
 dirs = { workspace = true }
 
+[dev-dependencies]
+aeron-protocols = { path = "../protocols", features = ["trace"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 plist = "1.7"

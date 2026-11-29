@@ -12,3 +12,5 @@ pub mod logitech_g;
 pub mod logitech_keyboard;
 pub mod models;
 pub mod razer_chroma;
+#[cfg(any(test, feature = "trace"))]
+pub mod trace;

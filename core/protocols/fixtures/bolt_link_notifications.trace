@@ -1,0 +1,7 @@
+# Logi Bolt receiver link notifications (HID++ 1.0 sub-ID 41), as an input session hears them:
+# the MX Mechanical on slot 2 sleeps and wakes; the MX Master 3S on slot 1 stays linked.
+# Byte 3 is the protocol (10 = Bolt), byte 4 bit 6 set means the link dropped, low nibble the
+# device kind, bytes 5-6 the wireless PID. Reconstructed from the HID++ 1.0 documentation.
+< 10 02 41 10 41 66 B3   # slot 2 keyboard: link lost
+< 10 02 41 10 01 66 B3   # slot 2 keyboard: linked
+< 10 01 41 10 02 34 B0   # slot 1 mouse: linked

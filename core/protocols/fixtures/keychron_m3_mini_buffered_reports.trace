@@ -1,0 +1,5 @@
+# Reports the Keychron 4K receiver handle buffered between scans: the user pressed the DPI
+# button (the mouse reports power: charging, 90 %, stage 3), then the mouse left the receiver
+# (the receiver's own power report, not routed, link state 00).
+< 41 00 81 01 00 01 5A 00 03 00 05 00*52 7B
+< 01 00 81 01 00*59 1E
