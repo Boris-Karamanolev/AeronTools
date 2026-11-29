@@ -1,26 +1,6 @@
-import AppKit
-import SwiftUI
-import IOKit.hid
+import Foundation
+import Observation
 import UserNotifications
-
-// MARK: - Input Monitoring
-
-/// HID access for the engine's input loop. macOS posts no change notification, so the settings
-/// screen re-checks when the app becomes active.
-enum InputMonitoringPermission {
-    static var isGranted: Bool {
-        IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
-    }
-
-    static func request() {
-        Task.detached(priority: .utility) {
-            _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
-        }
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-}
 
 // MARK: - Low Battery Alerts
 
