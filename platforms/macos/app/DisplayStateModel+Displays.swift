@@ -1,0 +1,244 @@
+import SwiftUI
+import CoreGraphics
+import AppKit
+import Observation
+
+// The list of external displays, connecting new ones, and turning the built-in screen off and on.
+
+extension DisplayStateModel {
+    // MARK: - Refresh Display Hierarchy
+
+    /// Runs after every display event, so it only publishes when something actually changed.
+    public func refreshDisplays() {
+        guard !isTransitioning else { return }
+
+        let screenMap = getScreenNames()
+
+        if let builtin = DisplayHardwareManager.shared.findBuiltinDisplayID() {
+            if builtinDisplayID != builtin {
+                builtinDisplayID = builtin
+                UserDefaults.standard.set(Int(builtin), forKey: "cachedBuiltinDisplayID")
+            }
+            if !isBuiltinPresent {
+                isBuiltinPresent = true
+            }
+        }
+
+        // Exclude Aeron Tools' Wireless Virtual Display so it is managed solely by the Wireless Display card.
+        let ids = DisplayHardwareManager.shared.getExternalDisplayIDs(builtinID: builtinDisplayID)
+            .filter { !VirtualDisplayManager.isVirtualDisplay($0) }
+        var detected: [ExternalDisplayInfo] = []
+        var connected: [CGDirectDisplayID] = []
+        for id in ids {
+            let name = screenMap[id] ?? "External Display"
+            if var existing = externalDisplays.first(where: { $0.id == id }) {
+                existing.name = name
+                detected.append(existing)
+            } else {
+                detected.append(makeDisplayInfo(id: id, name: name, siblings: ids))
+                connected.append(id)
+            }
+        }
+
+        let removed = externalDisplays.map(\.id).filter { !ids.contains($0) }
+        for id in removed {
+            connectTasks.removeValue(forKey: id)?.cancel()
+            DisplayHardwareManager.shared.forgetGamma(for: id)
+        }
+        if detected != externalDisplays {
+            externalDisplays = detected
+        }
+        for id in connected {
+            monitorConnected(id)
+        }
+
+        if let bID = builtinDisplayID {
+            let turnedOff = !isDisplayActive(bID)
+            if turnedOff != isBuiltinTurnedOff {
+                isBuiltinTurnedOff = turnedOff
+            }
+        }
+        // Also seed when empty: the panel may already be off at launch (e.g. left off by a killed previous run).
+        if !isBuiltinTurnedOff || realExternalIDs.isEmpty {
+            realExternalIDs = Set(detected.map(\.id))
+        }
+
+        // Covers launch with a monitor already attached, where no "display added" event arrives.
+        let newPhysicalExternalCount = detected.count
+        if autoTurnOffBuiltin && previousExternalCount == 0 && newPhysicalExternalCount > 0 && !isBuiltinTurnedOff {
+            checkAutoTurnOff()
+        }
+        previousExternalCount = newPhysicalExternalCount
+
+        updateBrightnessObservers()
+        updateCaffeine()
+    }
+
+    func getScreenNames() -> [CGDirectDisplayID: String] {
+        var dict: [CGDirectDisplayID: String] = [:]
+        for screen in NSScreen.screens {
+            if let num = screen.displayID {
+                dict[num] = screen.localizedName
+            }
+        }
+        return dict
+    }
+
+    /// Identical monitors without serial numbers share an identity, so later twins get a numbered key.
+    func settingsKey(for id: CGDirectDisplayID, siblings: [CGDirectDisplayID]) -> String {
+        let identity = MonitorIdentity(displayID: id)
+        let twins = siblings.filter { MonitorIdentity(displayID: $0) == identity }.sorted()
+        let index = twins.firstIndex(of: id) ?? 0
+        return index == 0 ? identity.key : "\(identity.key)#\(index + 1)"
+    }
+
+    func makeDisplayInfo(id: CGDirectDisplayID, name: String, siblings: [CGDirectDisplayID]) -> ExternalDisplayInfo {
+        let key = settingsKey(for: id, siblings: siblings)
+        let saved = MonitorSettingsStore.shared.settings(for: key)
+        let defaults = UserDefaults.standard
+        // Older builds stored volume and mute by display name.
+        let legacyVolume = defaults.object(forKey: "monitorVolume_\(name)") as? Float
+        let legacyMuted = defaults.object(forKey: "monitorMuted_\(name)") as? Bool
+
+        return ExternalDisplayInfo(
+            id: id,
+            settingsKey: key,
+            name: name,
+            brightness: DisplayHardwareManager.shared.nativeBrightness(for: id) ?? saved?.brightness ?? 0.75,
+            volume: saved?.volume ?? legacyVolume ?? 0.5,
+            isMuted: saved?.isMuted ?? legacyMuted ?? false,
+            inputSources: saved?.inputSources ?? [],
+            currentInput: nil,
+            hasHardwareControl: true
+        )
+    }
+
+    /// Brings a newly seen monitor in sync: re-applies the levels saved for it, or reads its real values over DDC
+    /// the first time it's seen. A level set by hand stays across disconnects.
+    func monitorConnected(_ id: CGDirectDisplayID) {
+        connectTasks[id]?.cancel()
+        connectTasks[id] = Task { @MainActor in
+            // A replacement task may already own the slot if this one was cancelled.
+            defer {
+                if !Task.isCancelled {
+                    connectTasks[id] = nil
+                }
+            }
+            guard let display = externalDisplays.first(where: { $0.id == id }) else { return }
+            let saved = MonitorSettingsStore.shared.settings(for: display.settingsKey)
+            let isNative = DisplayHardwareManager.shared.supportsNativeBrightness(id)
+            let engine = SharedCoreEngine.shared
+            let engineID = Self.engineDisplayID(id)
+            let hasDDC = await engine.displayHasDDC(engineID)
+            guard !Task.isCancelled else { return }
+
+            mutateDisplay(id) { $0.hasHardwareControl = isNative || hasDDC }
+            applyGamma(for: id)
+
+            // Brightness: automation wins, then saved settings, then whatever the monitor reports.
+            if let level = automationBrightness() {
+                updateBrightness(for: id, level: level)
+            } else if let brightness = saved?.brightness, !isNative {
+                updateBrightness(for: id, level: brightness)
+            } else if hasDDC, !isNative, let reading = await engine.readDisplayValue(DDCVCP.brightness, from: engineID), reading.max > 0 {
+                guard !Task.isCancelled else { return }
+                mutateDisplay(id) { $0.brightness = Float(reading.current) / Float(reading.max) }
+            }
+
+            guard hasDDC, !Task.isCancelled else { return }
+
+            if let volume = saved?.volume {
+                updateVolume(for: id, level: volume)
+                if saved?.isMuted == true {
+                    setMonitorMuted(true, for: id)
+                }
+            } else if let reading = await engine.readDisplayValue(DDCVCP.volume, from: engineID), reading.max > 0 {
+                guard !Task.isCancelled else { return }
+                mutateDisplay(id) { $0.volume = Float(reading.current) / Float(reading.max) }
+            }
+
+            await refreshInputSource(for: id)
+            if saved?.inputSources == nil {
+                await loadInputSources(for: id)
+            }
+        }
+    }
+
+    func mutateDisplay(_ id: CGDirectDisplayID, _ change: (inout ExternalDisplayInfo) -> Void) {
+        guard let index = externalDisplays.firstIndex(where: { $0.id == id }) else { return }
+        var display = externalDisplays[index]
+        change(&display)
+        if display != externalDisplays[index] {
+            externalDisplays[index] = display
+        }
+    }
+
+    // MARK: - Built-in Screen Control
+
+    var savedPanelID: CGDirectDisplayID? {
+        let id = CGDirectDisplayID(UserDefaults.standard.integer(forKey: DisplayHardwareManager.disabledPanelIDKey))
+        return id != 0 ? id : nil
+    }
+
+    public func checkAutoTurnOff() {
+        guard autoTurnOffBuiltin, hasExternalDisplays, !isBuiltinTurnedOff, !isTransitioning, let bID = builtinDisplayID else {
+            return
+        }
+        turnOffBuiltinDisplay(displayID: bID)
+    }
+
+    public func toggleBuiltinDisplay() {
+        if isBuiltinTurnedOff {
+            turnOnBuiltin()
+        } else if canTurnOffBuiltin, let bID = builtinDisplayID {
+            turnOffBuiltinDisplay(displayID: bID)
+        }
+    }
+
+    func turnOffBuiltinDisplay(displayID: CGDirectDisplayID) {
+        guard canTurnOffBuiltin, !isTransitioning else { return }
+        isTransitioning = true
+
+        if DisplayHardwareManager.shared.turnOffBuiltinDisplay(displayID: displayID) {
+            isBuiltinTurnedOff = true
+            keyboardRestoreTask?.cancel()
+            if turnOffKeyboardWithScreen {
+                DisplayHardwareManager.shared.turnOffKeyboardBacklight()
+            }
+        }
+
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            self.isTransitioning = false
+        }
+    }
+
+    /// Re-enables the panel by the ID saved at turn-off. Built-in detection is unreliable while the
+    /// panel is off, so the current guess is only tried alongside it.
+    public func turnOnBuiltin() {
+        let ids = Set([savedPanelID, builtinDisplayID].compactMap { $0 })
+        for id in ids {
+            DisplayHardwareManager.shared.turnOnBuiltinDisplay(displayID: id)
+        }
+        // Restore regardless of the current setting so the backlight is never left off.
+        restoreKeyboardBacklight()
+        isTransitioning = false
+        refreshDisplays()
+    }
+
+    /// After an unplug, macOS re-applies its own (dark) keyboard backlight state once the display
+    /// reconfiguration settles, overriding an immediate restore. The first attempt is synchronous so quitting
+    /// still restores it; the saved state is only cleared after the last retry (or at next launch).
+    func restoreKeyboardBacklight() {
+        keyboardRestoreTask?.cancel()
+        DisplayHardwareManager.shared.restoreKeyboardBacklight(clearSaved: false)
+        keyboardRestoreTask = Task { @MainActor in
+            let delays: [Int] = [500, 1500, 3000]
+            for (index, delay) in delays.enumerated() {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled else { return }
+                DisplayHardwareManager.shared.restoreKeyboardBacklight(clearSaved: index == delays.count - 1)
+            }
+        }
+    }
+}
