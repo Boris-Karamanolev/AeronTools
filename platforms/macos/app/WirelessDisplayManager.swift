@@ -64,7 +64,9 @@ public final class WirelessDisplayManager {
 
     private(set) var networkInterfaces: [NetworkInterfaceAddress] = []
     private(set) var hasScreenRecordingPermission: Bool = false
-    private(set) var isVirtualDisplaySupported: Bool = false
+    /// The random token of the running session. The stream server refuses every request without it,
+    /// so it is part of the address the user opens. Nil while nothing is streaming.
+    private(set) var sessionToken: String?
 
     private(set) var diagnostics: [DiagnosticEntry] = []
 
@@ -81,10 +83,11 @@ public final class WirelessDisplayManager {
     @ObservationIgnored private var rebuildTask: Task<Void, Never>?
     @ObservationIgnored private let previewVisibilityLock = NSLock()
     @ObservationIgnored private nonisolated(unsafe) var _isPreviewVisible: Bool = false
+    /// Exists while the hotspot bridge is set up. Deleting it makes the helper started with the bridge
+    /// take the redirect and the address alias down again.
+    @ObservationIgnored private var hotspotBridgeSentinel: URL?
 
     private init() {
-        self.isVirtualDisplaySupported = virtualDisplayManager.isRuntimeSupported
-
         guard !AppDelegate.isRunningTests else { return }
 
         refreshPermissions()
@@ -95,10 +98,23 @@ public final class WirelessDisplayManager {
     // MARK: - Computed Properties
 
     var primaryStreamURL: String {
-        if let preferred = networkInterfaces.first {
-            return "http://\(preferred.ipAddress):\(serverPort)"
-        }
-        return "http://127.0.0.1:\(serverPort)"
+        streamURL(host: networkInterfaces.first?.ipAddress ?? "127.0.0.1")
+    }
+
+    /// The address for the Tesla browser once the hotspot bridge is configured.
+    var hotspotStreamURL: String {
+        streamURL(host: HotspotBridge.aliasAddress)
+    }
+
+    /// The viewer's address on `host`. While a session runs it carries that session's token.
+    private func streamURL(host: String) -> String {
+        Self.streamURL(host: host, port: serverPort, sessionToken: sessionToken)
+    }
+
+    nonisolated static func streamURL(host: String, port: UInt16, sessionToken: String?) -> String {
+        let base = "http://\(host):\(port)"
+        guard let sessionToken, !sessionToken.isEmpty else { return base }
+        return "\(base)/?\(StreamRequestRouter.tokenQueryKey)=\(sessionToken)"
     }
 
     var hasActiveVirtualDisplay: Bool {
@@ -168,6 +184,14 @@ public final class WirelessDisplayManager {
             }
         }
 
+        webServer.onListenerFailure = { [weak self] message in
+            Task { @MainActor [weak self] in
+                guard let self, self.isStreaming else { return }
+                self.log(.error, "Web server failed: \(message)")
+                await self.stopSession()
+            }
+        }
+
         let touchMgr = self.touchManager
         webServer.onTouchEvent = { payload in
             // Direct low-latency injection on `touchManager.eventQueue` without waiting for `@MainActor`
@@ -187,7 +211,6 @@ public final class WirelessDisplayManager {
 
     func refreshPermissions() {
         hasScreenRecordingPermission = CGPreflightScreenCaptureAccess()
-        isVirtualDisplaySupported = virtualDisplayManager.isRuntimeSupported
     }
 
     func requestScreenRecordingPermission() {
@@ -241,21 +264,30 @@ public final class WirelessDisplayManager {
         self.pipeline = createdPipeline
         self.touchManager.updateTarget(displayID: displayID, isEnabled: config.allowTouch)
 
+        // The port is only known to be free once the listener reports ready, so the session isn't
+        // called started before that.
+        let token = StreamRequestRouter.makeSessionToken()
         do {
-            try webServer.start(
+            try await webServer.start(
                 port: serverPort,
                 pipeline: createdPipeline,
                 config: config,
                 touchEnabled: config.allowTouch,
-                captivePortalBypass: captivePortalBypassEnabled
+                captivePortalBypass: captivePortalBypassEnabled,
+                sessionToken: token
             )
-            isStreaming = true
-            DisplayStateModel.shared.refreshDisplays()
-            log(.success, "Wireless Display ready at \(primaryStreamURL)")
         } catch {
+            // A stop while the listener was starting has already torn the session down.
+            guard generation == sessionGeneration else { return }
             log(.error, "Failed to start web server on port \(serverPort): \(error.localizedDescription)")
             await stopSession()
+            return
         }
+        guard generation == sessionGeneration else { return }
+        sessionToken = token
+        isStreaming = true
+        DisplayStateModel.shared.refreshDisplays()
+        log(.success, "Wireless Display ready at \(primaryStreamURL)")
     }
 
     func stopSession() async {
@@ -278,6 +310,7 @@ public final class WirelessDisplayManager {
         }
 
         webServer.stop()
+        removeHotspotBridge()
 
         if let existingPipeline = pipeline {
             await existingPipeline.stop()
@@ -289,6 +322,7 @@ public final class WirelessDisplayManager {
         measuredFPS = 0
         frameKB = 0
         activeDisplayID = nil
+        sessionToken = nil
         isStreaming = false
 
         displayModel.refreshDisplays()
@@ -298,9 +332,11 @@ public final class WirelessDisplayManager {
     /// Synchronous teardown used during `applicationWillTerminate`.
     func stopSessionForTermination() {
         webServer.stop()
+        removeHotspotBridge()
         virtualDisplayManager.destroyVirtualDisplay()
         pipeline = nil
         activeDisplayID = nil
+        sessionToken = nil
         isStreaming = false
     }
 
@@ -417,26 +453,61 @@ public final class WirelessDisplayManager {
 
     // MARK: - Tesla Hotspot Bridge Helper (`198.18.0.1` Alias)
 
+    /// Adds the `198.18.0.1` alias and a port-80 redirect for the Tesla browser, after an administrator
+    /// prompt. Both are taken down again when the session stops or the app exits.
     func applyTeslaHotspotAliasWithAdminPrompt() {
         let port = max(1024, serverPort)
-        let cmd = "ifconfig bridge100 alias 198.18.0.1 netmask 255.255.255.0 up && (echo 'rdr pass on bridge100 inet proto tcp from any to 198.18.0.1 port 80 -> 127.0.0.1 port \(port)' | pfctl -ef - || true)"
-        let appleScriptSource = "do shell script \"\(cmd)\" with administrator privileges"
 
-        log(.info, "Configuring bridge100 alias 198.18.0.1 for Tesla browser…")
-        Task.detached {
+        // A helper from an earlier setup takes that one down; this setup gets its own marker file.
+        removeHotspotBridge()
+        let sentinel = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aerontools-hotspot-bridge-\(UUID().uuidString)")
+        guard FileManager.default.createFile(atPath: sentinel.path, contents: nil) else {
+            log(.error, "Hotspot alias failed: could not write to the temporary folder.")
+            return
+        }
+        hotspotBridgeSentinel = sentinel
+
+        let command = HotspotBridge.installCommand(
+            port: port,
+            appProcessID: ProcessInfo.processInfo.processIdentifier,
+            sentinelPath: sentinel.path
+        )
+        let appleScriptSource = HotspotBridge.appleScript(runningAsAdministrator: command)
+
+        log(.info, "Configuring bridge100 alias \(HotspotBridge.aliasAddress) for Tesla browser…")
+        // NSAppleScript is documented as main-thread only, so the script runs here rather than on a
+        // detached task. The administrator prompt belongs to another process and the helper goes to
+        // the background, so the main thread waits only for the password. The stream itself runs on
+        // its own queues and keeps going meanwhile. The next turn of the run loop lets the log line
+        // above show first.
+        Task { @MainActor [weak self] in
             var errorDict: NSDictionary?
             let script = NSAppleScript(source: appleScriptSource)
             _ = script?.executeAndReturnError(&errorDict)
-            let errMessage = errorDict?[NSAppleScript.errorMessage] as? String
-            await MainActor.run {
-                if let errMessage {
-                    self.log(.error, "Hotspot alias failed: \(errMessage)")
+            guard let self else { return }
+            if script == nil || errorDict != nil {
+                let errMessage = errorDict?[NSAppleScript.errorMessage] as? String ?? "the script could not be run"
+                self.log(.error, "Hotspot alias failed: \(errMessage)")
+                // Nothing was set up, or the helper that would undo it never started.
+                if self.hotspotBridgeSentinel == sentinel {
+                    self.removeHotspotBridge()
                 } else {
-                    self.log(.success, "Configured 198.18.0.1 on bridge100! Open http://198.18.0.1:\(port) in Tesla browser.")
-                    self.refreshNetworkInterfaces()
+                    try? FileManager.default.removeItem(at: sentinel)
                 }
+            } else {
+                self.log(.success, "Configured \(HotspotBridge.aliasAddress) on bridge100! Open \(self.hotspotStreamURL) in Tesla browser.")
+                self.refreshNetworkInterfaces()
             }
         }
+    }
+
+    /// Tells the helper started with the hotspot bridge to remove the redirect and the alias. It runs as
+    /// root already, so this needs no second administrator prompt; it also acts when the app exits.
+    private func removeHotspotBridge() {
+        guard let sentinel = hotspotBridgeSentinel else { return }
+        hotspotBridgeSentinel = nil
+        try? FileManager.default.removeItem(at: sentinel)
     }
 
     // MARK: - Utilities
@@ -460,5 +531,55 @@ public final class WirelessDisplayManager {
         if diagnostics.count > 80 {
             diagnostics.removeLast(diagnostics.count - 80)
         }
+    }
+}
+
+// MARK: - Hotspot Bridge Script
+
+/// The root shell command behind "Configure 198.18.0.1": an interface alias plus a port-80 redirect.
+nonisolated enum HotspotBridge {
+    static let aliasAddress = "198.18.0.1"
+    static let interface = "bridge100"
+
+    /// The redirect lives in its own pf anchor, so the main ruleset and other software's rules are
+    /// never replaced and removing it is one flush of this anchor.
+    ///
+    /// The anchor sits under `com.apple/`: pf only evaluates anchors the main ruleset refers to, and
+    /// the ruleset macOS ships (`/etc/pf.conf`) refers to `rdr-anchor "com.apple/*"` and nothing else.
+    /// A top-level anchor would load without error and never match a packet.
+    static let pfAnchor = "com.apple/com.aeronlabs.aerontools"
+
+    /// Sets the bridge up, then leaves a root helper in the background that takes it down again as
+    /// soon as the app's process is gone or the file at `sentinelPath` is deleted.
+    ///
+    /// pf is switched on with `-E`, which hands out a reference; the helper gives exactly that
+    /// reference back with `-X`, so pf stays on for Internet Sharing or anything else that needs it.
+    static func installCommand(port: UInt16, appProcessID: Int32, sentinelPath: String) -> String {
+        let anchor = shellQuoted(pfAnchor)
+        let sentinel = shellQuoted(sentinelPath)
+        let rule = "rdr pass on \(interface) inet proto tcp from any to \(aliasAddress) port 80 -> 127.0.0.1 port \(port)"
+        let teardown = [
+            "pfctl -a \(anchor) -F all 2>/dev/null",
+            "[ -n \"$T\" ] && pfctl -X \"$T\" 2>/dev/null",
+            "ifconfig \(interface) -alias \(aliasAddress) 2>/dev/null"
+        ].joined(separator: "; ")
+        return [
+            "ifconfig \(interface) alias \(aliasAddress) netmask 255.255.255.0 up || exit 1",
+            "echo \(shellQuoted(rule)) | pfctl -a \(anchor) -f - 2>/dev/null",
+            "T=$(pfctl -E 2>&1 | awk '/Token/ {print $NF}')",
+            "(while kill -0 \(appProcessID) 2>/dev/null && [ -e \(sentinel) ]; do sleep 1; done; \(teardown)) >/dev/null 2>&1 &"
+        ].joined(separator: "; ")
+    }
+
+    /// AppleScript that runs `command` as root after the system's administrator prompt.
+    static func appleScript(runningAsAdministrator command: String) -> String {
+        let escaped = command
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return "do shell script \"\(escaped)\" with administrator privileges"
+    }
+
+    private static func shellQuoted(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }

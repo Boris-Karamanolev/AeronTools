@@ -270,7 +270,7 @@ struct TeslaSetupGuideSheet: View {
 
                 Text("Option B · Direct Mac Wi-Fi Hotspot (198.18.0.1 Bridge)")
                     .font(.subheadline.weight(.semibold))
-                Text("Tesla's browser blocks standard local RFC1918 IPs (`192.168.x.x`), but allows benchmark subnet **`198.18.0.1`**:\n1. Enable Internet Sharing in **System Settings → General → Sharing → Internet Sharing** (share to Wi-Fi).\n2. Connect your Tesla Wi-Fi to your Mac's hotspot and check **Remain connected in Drive**.\n3. Click **Configure 198.18.0.1** below and open **`http://198.18.0.1:\(wireless.serverPort)`** in the Tesla browser.")
+                Text("Tesla's browser blocks standard local RFC1918 IPs (`192.168.x.x`), but allows benchmark subnet **`198.18.0.1`**:\n1. Enable Internet Sharing in **System Settings → General → Sharing → Internet Sharing** (share to Wi-Fi).\n2. Connect your Tesla Wi-Fi to your Mac's hotspot and check **Remain connected in Drive**.\n3. Click **Configure 198.18.0.1** below and open **`\(wireless.hotspotStreamURL)`** in the Tesla browser.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -281,9 +281,10 @@ struct TeslaSetupGuideSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
 
-                Button("Copy http://198.18.0.1:\(wireless.serverPort)") {
-                    wireless.copyURLToClipboard("http://198.18.0.1:\(wireless.serverPort)")
+                Button("Copy Tesla Address") {
+                    wireless.copyURLToClipboard(wireless.hotspotStreamURL)
                 }
+                .help(wireless.hotspotStreamURL)
                 .buttonStyle(.bordered)
             }
         }
