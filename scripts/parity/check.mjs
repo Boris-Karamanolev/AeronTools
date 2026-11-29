@@ -46,6 +46,12 @@ const STRUCTS = {
   "core/protocols/src/dock_topology.rs": ["DockLayout"],
 };
 
+/**
+ * Structs whose field names other structs share (`isActive`, `supported`), with the snapshot key
+ * that carries them. A frontend that hides such a field must not read that key at all.
+ */
+const SNAPSHOT_KEYS = { GameModeState: "gameMode" };
+
 const FRONTENDS = {
   mac: { dir: "platforms/macos/app", ext: [".swift"], skip: ["Generated"] },
   desktop: { dir: "ui/src", ext: [".ts", ".tsx"], skip: ["types.ts"] },
@@ -137,11 +143,12 @@ for (const { key, name } of fields) {
   }
   for (const id of Object.keys(FRONTENDS)) {
     const decision = entry[id];
-    const used = uses(sources[id], name);
+    const snapshotKey = decision === "hidden" ? SNAPSHOT_KEYS[key.split(".")[0]] : undefined;
+    const used = uses(sources[id], snapshotKey ?? name);
     if (decision === "shown" && !used) {
       errors.push(`${key}: marked shown on ${id}, but ${FRONTENDS[id].dir} never uses ${name}.`);
     } else if (decision === "hidden" && used) {
-      errors.push(`${key}: marked hidden on ${id}, but ${FRONTENDS[id].dir} uses ${name}. Show it on every frontend, gate it behind a capability, or update manifest.json.`);
+      errors.push(`${key}: marked hidden on ${id}, but ${FRONTENDS[id].dir} uses ${snapshotKey ?? name}. Show it on every frontend, gate it behind a capability, or update manifest.json.`);
     } else if (decision?.startsWith("gated:")) {
       const cap = decision.slice("gated:".length);
       if (!fields.some((f) => f.key === `PlatformCapabilities.${cap.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)}`)) {

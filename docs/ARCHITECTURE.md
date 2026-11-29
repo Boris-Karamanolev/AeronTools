@@ -31,7 +31,7 @@ Windows/Linux app and the Steam Deck panel alike.
 | Built-in screen off/on, new-monitor levels, brightness schedule | `display_policy.rs` (tested); switching the screen in `platforms/macos/backend/macos/displays.rs`, with the panel kept in `builtin_state.rs` | Mac app: watching the screens and acting on the decisions; Apple displays' native brightness and gamma in `DisplayHardwareManager.swift` |
 | Keep-awake | `keep_awake.rs`, `aeron_core/caffeine.rs` | the power assertion per OS |
 | Temperatures and power | the backends' `thermals.rs` and `power.rs` | SMC/IOKit, hwmon/sysfs, PDH/`GetSystemPowerStatus` |
-| Game Mode | the backends' `game_mode.rs` | `gamepolicyctl`, `gamemoded`, the registry |
+| Game Mode (Mac only) | `aeron_core/game_mode.rs`; `platforms/macos/backend/macos/game_mode.rs` drives Apple's `gamepolicyctl` | none: the other backends keep the trait's unsupported default, and neither the Windows/Linux app, the Steam Deck panel nor the daemon's API has it (`supports_game_mode`) |
 | Preferences | `preferences.rs` (`preferences.json`, one file for every app) | none |
 | Which settings each platform supports | `PlatformCapabilities` in `core/protocols/src/models.rs` | each UI hides what its platform lacks; `scripts/parity` checks it in CI |
 
