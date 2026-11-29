@@ -320,4 +320,28 @@ export interface AppSnapshot {
   caffeine: CaffeineState;
   gameMode: GameModeState;
   preferences: AppPreferences;
+  /** Missing from an older daemon: treat every capability as false. */
+  capabilities?: PlatformCapabilities;
 }
+
+/** Features some platforms lack. A setting whose capability is false stays hidden. */
+export interface PlatformCapabilities {
+  /** Mouse button, gesture, scroll and key remapping. macOS only. */
+  supportsInputRemapping: boolean;
+  supportsLaunchAtLogin: boolean;
+  supportsExtraDimming: boolean;
+  supportsMediaKeysFollowPointer: boolean;
+  supportsRestoreMonitorSettings: boolean;
+  supportsCaffeineRules: boolean;
+  supportsBatteryAlerts: boolean;
+}
+
+export const NO_CAPABILITIES: PlatformCapabilities = {
+  supportsInputRemapping: false,
+  supportsLaunchAtLogin: false,
+  supportsExtraDimming: false,
+  supportsMediaKeysFollowPointer: false,
+  supportsRestoreMonitorSettings: false,
+  supportsCaffeineRules: false,
+  supportsBatteryAlerts: false,
+};

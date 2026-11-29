@@ -64,7 +64,75 @@ pub fn link_active(interface: &str) -> Option<bool> {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+/// On Windows the dock scan names the adapter by its device name ("Realtek USB GbE Family
+/// Controller"), which IP Helper reports as the adapter's description. The connection name
+/// ("Ethernet 2") is matched too.
+#[cfg(windows)]
+pub fn link_active(interface: &str) -> Option<bool> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
+        GAA_FLAG_SKIP_UNICAST, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
+
+    const ERROR_SUCCESS: u32 = 0;
+    const ERROR_BUFFER_OVERFLOW: u32 = 111;
+
+    fn wide(ptr: windows_sys::core::PWSTR) -> Option<String> {
+        if ptr.is_null() {
+            return None;
+        }
+        // SAFETY: IP Helper strings are NUL-terminated and live as long as the buffer.
+        unsafe {
+            let len = (0..).take_while(|&i| *ptr.add(i) != 0).count();
+            Some(String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len)))
+        }
+    }
+
+    if interface.is_empty() {
+        return None;
+    }
+    let flags = GAA_FLAG_SKIP_UNICAST | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut size: u32 = 16 * 1024;
+    // u64 words keep the buffer aligned for IP_ADAPTER_ADDRESSES_LH.
+    let mut buffer: Vec<u64> = Vec::new();
+    for _ in 0..3 {
+        buffer = vec![0u64; (size as usize).div_ceil(8)];
+        // SAFETY: `buffer` holds `size` bytes; the call writes the adapter list into it.
+        let result = unsafe {
+            GetAdaptersAddresses(
+                AF_UNSPEC as u32,
+                flags,
+                std::ptr::null(),
+                buffer.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH,
+                &mut size,
+            )
+        };
+        match result {
+            ERROR_SUCCESS => break,
+            ERROR_BUFFER_OVERFLOW => continue,
+            _ => return None,
+        }
+    }
+    let wanted = interface.trim();
+    let mut node = buffer.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+    while !node.is_null() {
+        // SAFETY: `node` points into `buffer`, which outlives this loop.
+        let adapter = unsafe { &*node };
+        let matches = [adapter.Description, adapter.FriendlyName]
+            .into_iter()
+            .filter_map(wide)
+            .any(|name| name.trim().eq_ignore_ascii_case(wanted));
+        if matches {
+            return Some(adapter.OperStatus == IfOperStatusUp);
+        }
+        node = adapter.Next;
+    }
+    None
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn link_active(_interface: &str) -> Option<bool> {
     None
 }

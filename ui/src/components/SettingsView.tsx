@@ -24,6 +24,7 @@ import type {
   TriggerSettings,
   WaveDirection,
 } from "../types";
+import { NO_CAPABILITIES } from "../types";
 import type { AccessoryKey } from "./AccessoriesSection";
 import { formatConnectionLabel } from "./AccessoriesSection";
 import { DisplayCard } from "./DisplayCard";
@@ -210,6 +211,7 @@ export function SettingsView({
   ]);
 
   const prefs = snapshot.preferences;
+  const caps = snapshot.capabilities ?? NO_CAPABILITIES;
   const acc = snapshot.accessories;
 
   const setPref = <K extends keyof AppPreferences>(key: K, value: AppPreferences[K]) => {
@@ -364,14 +366,16 @@ export function SettingsView({
         {/* ======================== GENERAL TAB ======================== */}
         {tab === "general" && (
           <div className="mx-auto max-w-[540px] space-y-6">
-            <SettingsSection title="App">
-              <LabeledRow title="Launch at login">
-                <MacToggle
-                  checked={prefs.launchAtLogin}
-                  onChange={(v) => setPref("launchAtLogin", v)}
-                />
-              </LabeledRow>
-            </SettingsSection>
+            {caps.supportsLaunchAtLogin && (
+              <SettingsSection title="App">
+                <LabeledRow title="Launch at login">
+                  <MacToggle
+                    checked={prefs.launchAtLogin}
+                    onChange={(v) => setPref("launchAtLogin", v)}
+                  />
+                </LabeledRow>
+              </SettingsSection>
+            )}
 
             <SettingsSection
               title="Menu Bar Popover"
@@ -448,18 +452,22 @@ export function SettingsView({
                   onChange={(v) => onSetCaffeine(v, null)}
                 />
               </LabeledRow>
-              <LabeledRow title="Keep awake while external display connected">
-                <MacToggle
-                  checked={prefs.caffeineWithExternalDisplay}
-                  onChange={(v) => setPref("caffeineWithExternalDisplay", v)}
-                />
-              </LabeledRow>
-              <LabeledRow title="Keep awake while on power adapter">
-                <MacToggle
-                  checked={prefs.caffeineOnPowerAdapter}
-                  onChange={(v) => setPref("caffeineOnPowerAdapter", v)}
-                />
-              </LabeledRow>
+              {caps.supportsCaffeineRules && (
+                <>
+                  <LabeledRow title="Keep awake while external display connected">
+                    <MacToggle
+                      checked={prefs.caffeineWithExternalDisplay}
+                      onChange={(v) => setPref("caffeineWithExternalDisplay", v)}
+                    />
+                  </LabeledRow>
+                  <LabeledRow title="Keep awake while on power adapter">
+                    <MacToggle
+                      checked={prefs.caffeineOnPowerAdapter}
+                      onChange={(v) => setPref("caffeineOnPowerAdapter", v)}
+                    />
+                  </LabeledRow>
+                </>
+              )}
             </SettingsSection>
 
             <SettingsSection title="Global Shortcuts">
@@ -492,7 +500,11 @@ export function SettingsView({
           <div className="mx-auto max-w-[540px] space-y-6">
             <SettingsSection
               title="Monitor Controls"
-              footer="Settings are saved per display EDID identity and restored automatically when monitors reconnect."
+              footer={
+                caps.supportsRestoreMonitorSettings
+                  ? "Settings are saved per display EDID identity and restored automatically when monitors reconnect."
+                  : undefined
+              }
             >
               <LabeledRow
                 title="Input source switching"
@@ -503,33 +515,39 @@ export function SettingsView({
                   onChange={(v) => setPref("showInputSwitching", v)}
                 />
               </LabeledRow>
-              <LabeledRow
-                title="Restore monitor brightness & volume"
-                subtitle="Reapply saved levels on reconnect"
-              >
-                <MacToggle
-                  checked={prefs.restoreMonitorSettings}
-                  onChange={(v) => setPref("restoreMonitorSettings", v)}
-                />
-              </LabeledRow>
-              <LabeledRow
-                title="Extra software dimming"
-                subtitle="Allow dimming below hardware minimum brightness"
-              >
-                <MacToggle
-                  checked={prefs.extraDimmingEnabled}
-                  onChange={(v) => setPref("extraDimmingEnabled", v)}
-                />
-              </LabeledRow>
-              <LabeledRow
-                title="Media keys follow pointer display"
-                subtitle="Adjust brightness and volume on the screen under the cursor"
-              >
-                <MacToggle
-                  checked={prefs.mediaKeysControlPointerDisplay}
-                  onChange={(v) => setPref("mediaKeysControlPointerDisplay", v)}
-                />
-              </LabeledRow>
+              {caps.supportsRestoreMonitorSettings && (
+                <LabeledRow
+                  title="Restore monitor brightness & volume"
+                  subtitle="Reapply saved levels on reconnect"
+                >
+                  <MacToggle
+                    checked={prefs.restoreMonitorSettings}
+                    onChange={(v) => setPref("restoreMonitorSettings", v)}
+                  />
+                </LabeledRow>
+              )}
+              {caps.supportsExtraDimming && (
+                <LabeledRow
+                  title="Extra software dimming"
+                  subtitle="Allow dimming below hardware minimum brightness"
+                >
+                  <MacToggle
+                    checked={prefs.extraDimmingEnabled}
+                    onChange={(v) => setPref("extraDimmingEnabled", v)}
+                  />
+                </LabeledRow>
+              )}
+              {caps.supportsMediaKeysFollowPointer && (
+                <LabeledRow
+                  title="Media keys follow pointer display"
+                  subtitle="Adjust brightness and volume on the screen under the cursor"
+                >
+                  <MacToggle
+                    checked={prefs.mediaKeysControlPointerDisplay}
+                    onChange={(v) => setPref("mediaKeysControlPointerDisplay", v)}
+                  />
+                </LabeledRow>
+              )}
             </SettingsSection>
 
             <div className="space-y-2.5">
@@ -1356,7 +1374,7 @@ export function SettingsView({
             </fieldset>
 
             {/* Shared Battery Alerts Section (matches AccessoryBatteryAlerts in AccessoryConnector.swift) */}
-            {activeCatalogItem.hasBattery && (
+            {activeCatalogItem.hasBattery && caps.supportsBatteryAlerts && (
               <SettingsSection
                 title="Battery"
                 footer="Applies to every battery-powered accessory. You're notified once per discharge cycle."

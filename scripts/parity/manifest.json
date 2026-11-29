@@ -1,0 +1,913 @@
+{
+  "_about": "For every user-facing model field, how each frontend handles it: mac = SwiftUI app, desktop = Windows/Linux React app (ui/src), deck = Steam Deck Decky panel. shown = used; hidden = must not be used; gated:<cap> = used only behind that PlatformCapabilities flag; internal = not a user-facing value there, not checked. Checked by scripts/parity/check.mjs in CI.",
+  "ExternalDisplayInfo.id": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "ExternalDisplayInfo.settings_key": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "ExternalDisplayInfo.name": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "ExternalDisplayInfo.brightness": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "ExternalDisplayInfo.volume": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "ExternalDisplayInfo.is_muted": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "ExternalDisplayInfo.extra_dimming": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "ExternalDisplayInfo.input_sources": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "ExternalDisplayInfo.current_input": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "ExternalDisplayInfo.has_hardware_control": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "ExternalDisplayInfo.is_builtin": {
+    "mac": "internal",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "ExternalDisplayInfo.is_enabled": {
+    "mac": "shown",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "BuiltinDisplayState.present": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "BuiltinDisplayState.is_turned_off": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "BuiltinDisplayState.can_turn_off": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "ThermalSnapshot.supported": {
+    "mac": "internal",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "ThermalSnapshot.pressure": {
+    "mac": "internal",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "ThermalSnapshot.cpu_celsius": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "ThermalSnapshot.gpu_celsius": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "ThermalSnapshot.battery_celsius": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "ThermalSnapshot.fans": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "WattageSnapshot.supported": {
+    "mac": "internal",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "WattageSnapshot.is_plugged_in": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "WattageSnapshot.is_charging": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "WattageSnapshot.battery_level": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "WattageSnapshot.system_load_watts": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "WattageSnapshot.input_watts": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "WattageSnapshot.adapter_watts": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "WattageSnapshot.battery_watts": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "WattageSnapshot.voltage": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "WattageSnapshot.amperage": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "WattageSnapshot.battery_health_percent": {
+    "mac": "internal",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "WattageSnapshot.cycle_count": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "GameModeState.supported": {
+    "mac": "internal",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "GameModeState.is_active": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "GameModeState.policy": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "GameModeState.backend_name": {
+    "mac": "internal",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "CaffeineState.is_active": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "CaffeineState.ends_at_ms": {
+    "mac": "internal",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "CaffeineState.is_automatic": {
+    "mac": "internal",
+    "desktop": "hidden",
+    "deck": "shown"
+  },
+  "MxMasterOptions.standard_vertical_scroll": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.smooth_scrolling": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.scroll_speed_multiplier": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.thumbwheel_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.invert_thumbwheel": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.middle_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.back_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.forward_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.gesture_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.mode_shift_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.haptic_panel_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.gestures_enabled": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.gesture_up_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.gesture_down_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.gesture_left_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.gesture_right_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterOptions.saves_to_mouse": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.connected": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxMasterState.name": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxMasterState.connection": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxMasterState.battery_percent": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxMasterState.is_charging": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxMasterState.dpi": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxMasterState.min_dpi": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxMasterState.max_dpi": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxMasterState.dpi_step": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "shown"
+  },
+  "MxMasterState.wheel_mode": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxMasterState.smart_shift_enabled": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxMasterState.smart_shift_threshold": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxMasterState.standard_vertical_scroll": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.smooth_scrolling": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.scroll_speed_multiplier": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.thumbwheel_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.invert_thumbwheel": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.middle_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.back_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.forward_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.gesture_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.mode_shift_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.haptic_panel_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.gestures_enabled": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.gesture_up_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.gesture_down_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.gesture_left_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.gesture_right_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxMasterState.saves_to_mouse": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxKeyboardState.connected": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxKeyboardState.name": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxKeyboardState.connection": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxKeyboardState.battery_percent": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxKeyboardState.is_charging": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxKeyboardState.backlight_enabled": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxKeyboardState.automatic_brightness": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxKeyboardState.battery_saving": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxKeyboardState.backlight_level": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxKeyboardState.backlight_effect": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxKeyboardState.supported_effects": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxKeyboardState.duration_seconds": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxKeyboardState.fn_inversion": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxKeyboardState.current_host": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "MxKeyboardState.key_actions": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "MxKeyboardState.backlight_available": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "MxKeyboardState.keys": {
+    "mac": "shown",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "LogitechGMouseState.connected": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGMouseState.name": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGMouseState.connection": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGMouseState.battery_percent": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGMouseState.is_charging": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGMouseState.dpi": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGMouseState.min_dpi": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGMouseState.max_dpi": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGMouseState.report_rate_hz": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGMouseState.supported_report_rates": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGMouseState.lift_off_distance": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "LogitechGMouseState.triggers": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGMouseState.back_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "LogitechGMouseState.forward_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "LogitechGMouseState.saves_to_onboard_profile": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "LogitechGKeyboardState.connected": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGKeyboardState.name": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGKeyboardState.connection": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGKeyboardState.battery_percent": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGKeyboardState.is_charging": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGKeyboardState.brightness": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGKeyboardState.max_brightness": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGKeyboardState.lighting": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGKeyboardState.supported_effects": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "LogitechGKeyboardState.game_mode_on": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "KeychronM3MiniState.connected": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "KeychronM3MiniState.name": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "KeychronM3MiniState.connection": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "KeychronM3MiniState.battery_percent": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "KeychronM3MiniState.is_charging": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "KeychronM3MiniState.active_stage": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "KeychronM3MiniState.stage_dpis": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "KeychronM3MiniState.report_rate_hz": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "KeychronM3MiniState.max_report_rate_hz": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "KeychronM3MiniState.lift_off_mm": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "KeychronM3MiniState.motion_sync": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "KeychronM3MiniState.angle_snapping": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "KeychronM3MiniState.back_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "KeychronM3MiniState.forward_button_action": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "hidden"
+  },
+  "RazerDockState.connected": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "RazerDockState.name": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "RazerDockState.firmware": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "RazerDockState.serial_number": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "RazerDockState.brightness": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "RazerDockState.lighting": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "RazerDockState.ports": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "SatechiHubState.connected": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "SatechiHubState.name": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "SatechiHubState.ports": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "AppPreferences.show_accessories_card": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "internal"
+  },
+  "AppPreferences.show_wattage_meter": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "internal"
+  },
+  "AppPreferences.show_battery_health": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "internal"
+  },
+  "AppPreferences.show_thermals": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "internal"
+  },
+  "AppPreferences.auto_turn_off_builtin": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
+  "AppPreferences.show_input_switching": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "internal"
+  },
+  "AppPreferences.extra_dimming_enabled": {
+    "mac": "shown",
+    "desktop": "gated:supportsExtraDimming",
+    "deck": "internal"
+  },
+  "AppPreferences.restore_monitor_settings": {
+    "mac": "shown",
+    "desktop": "gated:supportsRestoreMonitorSettings",
+    "deck": "internal"
+  },
+  "AppPreferences.media_keys_control_pointer_display": {
+    "mac": "shown",
+    "desktop": "gated:supportsMediaKeysFollowPointer",
+    "deck": "internal"
+  },
+  "AppPreferences.launch_at_login": {
+    "mac": "shown",
+    "desktop": "gated:supportsLaunchAtLogin",
+    "deck": "internal"
+  },
+  "AppPreferences.low_battery_alert_enabled": {
+    "mac": "shown",
+    "desktop": "gated:supportsBatteryAlerts",
+    "deck": "internal"
+  },
+  "AppPreferences.low_battery_threshold": {
+    "mac": "shown",
+    "desktop": "gated:supportsBatteryAlerts",
+    "deck": "internal"
+  },
+  "AppPreferences.caffeine_with_external_display": {
+    "mac": "internal",
+    "desktop": "gated:supportsCaffeineRules",
+    "deck": "internal"
+  },
+  "AppPreferences.caffeine_on_power_adapter": {
+    "mac": "internal",
+    "desktop": "gated:supportsCaffeineRules",
+    "deck": "internal"
+  },
+  "AppPreferences.daemon_port": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "AppPreferences.hotkeys": {
+    "mac": "internal",
+    "desktop": "shown",
+    "deck": "internal"
+  },
+  "AppPreferences.monitor_settings": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "PlatformCapabilities.supports_input_remapping": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "PlatformCapabilities.supports_launch_at_login": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "PlatformCapabilities.supports_extra_dimming": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "PlatformCapabilities.supports_media_keys_follow_pointer": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "PlatformCapabilities.supports_restore_monitor_settings": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "PlatformCapabilities.supports_caffeine_rules": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "PlatformCapabilities.supports_battery_alerts": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "DockLayout.is_present": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "hidden"
+  },
+  "DockLayout.thunderbolt": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "DockLayout.usb_a": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "DockLayout.ethernet_interface": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "DockLayout.ethernet_link_active": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "shown"
+  },
+  "DockLayout.serial_number": {
+    "mac": "shown",
+    "desktop": "shown",
+    "deck": "hidden"
+  }
+}
