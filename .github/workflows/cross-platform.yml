@@ -62,7 +62,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -78,7 +78,7 @@ jobs:
 
       - name: Install desktop frontend dependencies
         working-directory: ui
-        run: npm install
+        run: npm ci
 
       - name: Run desktop frontend UI tests
         if: matrix.os == 'ubuntu-22.04'
