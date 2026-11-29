@@ -3,6 +3,10 @@
 //! replies there. It sleeps until a report, a queued write, or a timed job is due, so an idle
 //! device costs no wakeups.
 
+// Input sessions run only on macOS. The device manager compiles their types everywhere so its
+// setters read the same on every platform; elsewhere they are never started.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};

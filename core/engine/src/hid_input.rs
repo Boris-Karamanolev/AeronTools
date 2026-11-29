@@ -1,6 +1,10 @@
 //! Pure HID++ input decisions: diversion, gestures, scroll, keyboard keys, G side buttons.
 //! The platform posts the resulting effects. Nothing here opens a device.
 
+// Input sessions run only on macOS. The device manager compiles their types everywhere so its
+// setters read the same on every platform; elsewhere they are never started.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
+
 use std::collections::{HashMap, HashSet};
 
 use aeron_protocols::hidpp::{
