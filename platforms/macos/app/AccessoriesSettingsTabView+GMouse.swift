@@ -5,7 +5,7 @@ import SwiftUI
 extension AccessoriesSettingsTabView {
     var gMouseSettings: some View {
         Group {
-            if let mouse = engine.snapshot?.accessories.logitechGMouse {
+            if let mouse = engine.accessories?.logitechGMouse {
                 SettingsSection(title: "Performance") {
                     DPIControl(dpi: Int(mouse.dpi), presets: [400, 800, 1600, 3200, 6400], range: Int(mouse.minDpi)...Int(mouse.maxDpi)) { dpi in
                         Task { await engine.setLogitechGDpi(UInt16(dpi)) }

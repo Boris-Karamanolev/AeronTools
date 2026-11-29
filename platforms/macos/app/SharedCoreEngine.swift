@@ -11,14 +11,9 @@ import Observation
 public final class SharedCoreEngine {
     public static let shared = SharedCoreEngine()
 
-    /// What the engine last published. The Mac UI takes only accessories from the engine this way;
-    /// displays, sensors and Game Mode have their own managers.
-    public struct Snapshot {
-        public var accessories: CoreAccessoriesSnapshot
-    }
-
-    /// Nil until the engine has started.
-    public private(set) var snapshot: Snapshot?
+    /// The accessories the engine last published; nil until it has started. The Mac UI takes only
+    /// these from the engine this way: displays, sensors and Game Mode have their own managers.
+    public private(set) var accessories: CoreAccessoriesSnapshot?
     /// Keep-awake as the engine last reported it.
     public private(set) var keepAwake = CoreCaffeineState(isActive: false, endsAtMs: nil, isAutomatic: false, isManual: false)
 
@@ -62,7 +57,7 @@ public final class SharedCoreEngine {
                 return (EngineBox(engine), engine.accessoriesSnapshot())
             }.value
             self.box = created.0
-            self.snapshot = Snapshot(accessories: created.1)
+            self.accessories = created.1
             self.reportBatteryAlerts()
         }
         starting = task
@@ -92,13 +87,13 @@ public final class SharedCoreEngine {
     }
 
     private func pullSnapshot() async {
-        guard let box, snapshot != nil else { return }
-        let accessories = await Task.detached(priority: .utility) {
+        guard let box, accessories != nil else { return }
+        let latest = await Task.detached(priority: .utility) {
             box.engine.accessoriesSnapshot()
         }.value
-        // Compared after the await: a mutation may have published a newer snapshot meanwhile.
-        guard accessories != snapshot?.accessories else { return }
-        self.snapshot = Snapshot(accessories: accessories)
+        // Compared after the await: a mutation may have published newer accessories meanwhile.
+        guard latest != accessories else { return }
+        self.accessories = latest
         reportBatteryAlerts()
     }
 
@@ -186,7 +181,7 @@ public final class SharedCoreEngine {
             box.engine.refreshAccessoriesAndDocks()
             return box.engine.accessoriesSnapshot()
         }.value
-        self.snapshot = Snapshot(accessories: updated)
+        self.accessories = updated
     }
 
     /// Wake re-probes HID on the watcher thread, including devices that reconnected while the Mac slept.
@@ -197,7 +192,7 @@ public final class SharedCoreEngine {
             box.engine.systemDidWake()
             return box.engine.accessoriesSnapshot()
         }.value
-        self.snapshot = Snapshot(accessories: updated)
+        self.accessories = updated
     }
 
     // MARK: Display writes. The engine queues the DDC/CI write and returns nothing to publish.
@@ -480,11 +475,11 @@ public final class SharedCoreEngine {
         runningMutations.insert(key)
         defer { runningMutations.remove(key) }
         while let next = pendingMutations.removeValue(forKey: key) {
-            let accessories = await Task.detached(priority: .userInitiated) {
+            let updated = await Task.detached(priority: .userInitiated) {
                 next(box.engine)
             }.value
-            if let accessories {
-                self.snapshot = Snapshot(accessories: accessories)
+            if let updated {
+                self.accessories = updated
             }
         }
     }

@@ -7,7 +7,7 @@ struct AccessoriesSettingsTabView: View {
     @Bindable private var batteryAlerts = AccessoryBatteryAlerts.shared
     var engine: SharedCoreEngine { .shared }
 
-    var pages: [AccessoryPage] { accessoryPages(from: engine.snapshot?.accessories) }
+    var pages: [AccessoryPage] { accessoryPages(from: engine.accessories) }
     var selected: AccessoryPage {
         pages.first { $0.id == selectedID } ?? pages[0]
     }

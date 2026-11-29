@@ -147,7 +147,7 @@ struct AccessoryCardsView: View {
     private var engine: SharedCoreEngine { .shared }
 
     var body: some View {
-        ForEach(accessoryPages(from: engine.snapshot?.accessories).filter(\.connected)) { page in
+        ForEach(accessoryPages(from: engine.accessories).filter(\.connected)) { page in
             CardHeader(
                 systemImage: page.systemImage,
                 name: page.name,

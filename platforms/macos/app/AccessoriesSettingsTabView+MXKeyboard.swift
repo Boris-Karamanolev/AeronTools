@@ -5,7 +5,7 @@ import SwiftUI
 extension AccessoriesSettingsTabView {
     var mxKeyboardSettings: some View {
         Group {
-            if let keyboard = engine.snapshot?.accessories.mxKeyboard {
+            if let keyboard = engine.accessories?.mxKeyboard {
                 // Until the keyboard reports its backlight, the fields are placeholders.
                 if keyboard.backlightAvailable {
                 SettingsSection(title: "Backlight", footer: "Battery saving turns the backlight off below 10% battery. The keyboard's own backlight keys still work.") {

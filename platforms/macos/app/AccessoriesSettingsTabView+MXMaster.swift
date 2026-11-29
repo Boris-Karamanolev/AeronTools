@@ -3,7 +3,7 @@ import SwiftUI
 // MX Master: DPI, SmartShift, scrolling, buttons and gestures.
 
 extension AccessoriesSettingsTabView {
-    var mx: CoreMxMasterState? { engine.snapshot?.accessories.mxMaster }
+    var mx: CoreMxMasterState? { engine.accessories?.mxMaster }
 
     var mxMasterSettings: some View {
         Group {
