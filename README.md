@@ -21,7 +21,7 @@ Windows releases are signed once SignPath Foundation approves the project; until
 ```text
 core/
 ├── protocols/     # DDC/CI, HID++ 2.0, Logitech G/MX, Keychron, Razer Chroma, dock topology
-├── engine/        # AeronCore: HID scan, preferences, display/caffeine/game-mode orchestration
+├── engine/        # AeronCore: HID scan, preferences, display/caffeine orchestration, Game Mode (macOS)
 ├── daemon/        # Loopback HTTP API on 127.0.0.1:47620
 └── ffi/           # UniFFI surface over AeronCore
 ui/
@@ -54,7 +54,7 @@ platforms/
   - Keychron M3 Mini 4K (battery, 5-stage DPI, 125–4000 Hz polling rate, lift-off, motion sync, angle snapping)
   - Razer Thunderbolt 4 Dock Chroma (underglow RGB lighting, brightness, firmware/serial, USB port topology)
   - Satechi Thunderbolt 4 Slim Hub Pro (USB port topology)
-- **System Controls & Telemetry:** Thermals & fan RPMs (AppleSMC/HID on macOS, `/sys/class/hwmon` on Linux), Power & Battery wattage, Caffeine, Game Mode, and Global Shortcuts.
+- **System Controls & Telemetry:** Thermals & fan RPMs (AppleSMC/HID on macOS, `/sys/class/hwmon` on Linux), Power & Battery wattage, Caffeine, and Global Shortcuts. Game Mode is in the Mac app only (Apple's, through `gamepolicyctl`).
 - **SteamOS Gaming Mode:** Headless `aeron-daemon` + Decky Loader Quick Access plugin.
 
 ## Building the Shared Rust Core for Xcode (macOS)

@@ -167,23 +167,23 @@
   },
   "GameModeState.supported": {
     "mac": "internal",
-    "desktop": "shown",
-    "deck": "shown"
+    "desktop": "hidden",
+    "deck": "hidden"
   },
   "GameModeState.is_active": {
     "mac": "shown",
-    "desktop": "shown",
-    "deck": "shown"
+    "desktop": "hidden",
+    "deck": "hidden"
   },
   "GameModeState.policy": {
     "mac": "shown",
-    "desktop": "shown",
-    "deck": "shown"
+    "desktop": "hidden",
+    "deck": "hidden"
   },
   "GameModeState.backend_name": {
     "mac": "internal",
-    "desktop": "shown",
-    "deck": "shown"
+    "desktop": "hidden",
+    "deck": "hidden"
   },
   "CaffeineState.is_active": {
     "mac": "shown",
@@ -941,6 +941,11 @@
     "deck": "internal"
   },
   "PlatformCapabilities.supports_battery_alerts": {
+    "mac": "internal",
+    "desktop": "internal",
+    "deck": "internal"
+  },
+  "PlatformCapabilities.supports_game_mode": {
     "mac": "internal",
     "desktop": "internal",
     "deck": "internal"
