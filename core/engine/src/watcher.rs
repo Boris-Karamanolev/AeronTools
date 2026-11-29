@@ -103,6 +103,8 @@ struct TimedJobs {
 
 /// When the watcher last scanned, and which OS notifications stand in for its timers.
 struct Schedule {
+    /// False in an engine built for tests, which never scans the machine's devices.
+    live_hardware: bool,
     sources: device_events::Sources,
     last_scan: Instant,
     last_link_check: Instant,
@@ -159,6 +161,11 @@ impl Schedule {
         let scan = wake.force || wake.devices_changed || self.scan_due(jobs, now);
         let link_check = wake.network_changed || self.link_check_due(jobs, now);
 
+        if !self.live_hardware {
+            self.last_scan = now;
+            self.last_link_check = now;
+            return;
+        }
         if scan {
             // Dock walks and HID probes stay off `inner`: the SetupAPI walk on Windows is
             // slow, and holding `inner` across it freezes brightness sliders.
@@ -258,10 +265,14 @@ fn take_wake(
 /// - a timed job is due: a keep-awake timer ending, devices that only answer when asked.
 ///
 /// Scans run outside the `inner` lock.
+///
+/// `live_hardware` is false in an engine built for tests. The watcher then runs its timed jobs
+/// but never scans, and listens for no OS notifications.
 pub(crate) fn start(
     inner: &Arc<Mutex<InnerState>>,
     hid: &Arc<Mutex<HidManager>>,
     hid_snapshot: &Arc<AccessoriesCell>,
+    live_hardware: bool,
 ) -> Arc<(Mutex<WatchWake>, Condvar)> {
     let watcher_inner = Arc::downgrade(inner);
     let watcher_hid = Arc::downgrade(hid);
@@ -298,10 +309,15 @@ pub(crate) fn start(
     if let Ok(mut h) = hid.lock() {
         h.set_change_hook(Arc::new(move || session_signal(&|wake| wake.republish = true)));
     }
-    let sources = device_events::start(Arc::new(move |change| match change {
-        device_events::Change::Devices => signal(&|wake| wake.devices_changed = true),
-        device_events::Change::Network => signal(&|wake| wake.network_changed = true),
-    }));
+    let sources = if live_hardware {
+        device_events::start(Arc::new(move |change| match change {
+            device_events::Change::Devices => signal(&|wake| wake.devices_changed = true),
+            device_events::Change::Network => signal(&|wake| wake.network_changed = true),
+        }))
+    } else {
+        // Nothing to poll for either, so the timers stay off.
+        device_events::Sources { devices: true, network: true }
+    };
     if !sources.devices {
         warn!("No device notifications on this system; scanning every {FALLBACK_SCAN:?}");
     }
@@ -314,13 +330,16 @@ pub(crate) fn start(
                 (watcher_hid.upgrade(), watcher_hid_snap.upgrade())
             {
                 if let Ok(mut h) = hid_arc.lock() {
-                    h.refresh(true, false);
+                    if live_hardware {
+                        h.refresh(true, false);
+                    }
                     snap_arc.publish(h.snapshot());
                 }
             }
             let _ = hid_ready_tx.send(());
 
             let mut schedule = Schedule {
+                live_hardware,
                 sources,
                 last_scan: Instant::now(),
                 last_link_check: Instant::now(),
@@ -420,6 +439,7 @@ mod tests {
 
     fn schedule(sources: device_events::Sources, at: Instant) -> Schedule {
         Schedule {
+            live_hardware: true,
             sources,
             last_scan: at,
             last_link_check: at,
