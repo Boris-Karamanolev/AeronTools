@@ -18,6 +18,8 @@ export default {
   plugins: [
     typescript({
       tsconfig: "./tsconfig.json",
+      // The panel shares ui/src modules with the desktop app, which live outside this folder.
+      filterRoot: "../../..",
       compilerOptions: {
         noEmit: false,
         declaration: false,

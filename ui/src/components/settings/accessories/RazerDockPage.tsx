@@ -1,30 +1,24 @@
-import type { BreathingStyle, RazerLighting, RazerMode, WaveDirection } from "../../../types";
+import type { BreathingStyle, RazerMode, WaveDirection } from "../../../types";
 import { DockPortsView } from "../../DockPortsView";
 import { ChromaGlowBar, ColorPickerRow, LabeledRow, LevelSliderRow, MacSegmented, MacSelect, SettingsSection } from "../../SettingsPrimitives";
-import { RAZER_MODE_LABELS, rgbToHex, hexToRgb } from "../format";
+import { DEFAULT_RAZER_LIGHTING, RAZER_MODE_LABELS, rgbToHex, hexToRgb } from "../format";
 import type { SettingsPageProps } from "../pageProps";
 
 /** Razer dock: ports, Chroma lighting and details. */
 export function RazerDockPage({ acc, onRazerDockLighting }: SettingsPageProps) {
-  const razerLighting: RazerLighting = acc.razerDock.lighting ?? {
-    mode: "spectrum",
-    primary: { red: 0, green: 255, blue: 128 },
-    secondary: { red: 0, green: 132, blue: 255 },
-    breathing: "single",
-    waveDirection: "leftToRight",
-  };
+  const razerLighting = acc.razerDock.lighting ?? DEFAULT_RAZER_LIGHTING;
   const razerBrightnessPct = Math.round(((acc.razerDock.brightness ?? 255) / 255) * 100);
 
   return (
     <>
       <SettingsSection
         title="Ports"
-        footer="Click a port to see what's plugged into it. Thunderbolt devices take the first free Thunderbolt port, since macOS doesn't tell which one they're in."
+        footer="Click a port to see what's plugged into it. Thunderbolt devices take the first free Thunderbolt port, since the system doesn't tell which one they're in."
       >
         <div className="space-y-3 p-3.5">
           <DockPortsView layout={acc.razerDock.ports} hasEthernet />
           <ChromaGlowBar
-            lighting={acc.razerDock.lighting ?? razerLighting}
+            lighting={razerLighting}
             brightness={acc.razerDock.brightness ?? 255}
           />
         </div>

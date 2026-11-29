@@ -1,4 +1,11 @@
-import type { BacklightEffect, RazerMode, RgbEffect } from "../../types";
+import type { BacklightEffect, RgbEffect } from "../../types";
+
+export {
+  DEFAULT_RAZER_LIGHTING,
+  RAZER_MODE_LABELS,
+  RGB_EFFECT_LABELS,
+  formatRateHz,
+} from "../../accessoryFormat";
 
 // Labels, presets and formatters shared by the settings pages.
 
@@ -15,22 +22,6 @@ export const BACKLIGHT_EFFECT_LABELS: Record<BacklightEffect, string> = {
   random: "Random",
 };
 
-export const RGB_EFFECT_LABELS: Record<RgbEffect, string> = {
-  off: "Off",
-  fixed: "Fixed",
-  breathing: "Breathing",
-  colorCycle: "Color Cycle",
-  colorWave: "Color Wave",
-};
-
-export const RAZER_MODE_LABELS: Record<RazerMode, string> = {
-  off: "Off",
-  staticColor: "Static",
-  breathing: "Breathing",
-  spectrum: "Spectrum Cycling",
-  wave: "Wave",
-};
-
 export function rgbToHex(r: number, g: number, b: number): string {
   return `#${[r, g, b].map((c) => c.toString(16).padStart(2, "0")).join("")}`;
 }
@@ -42,10 +33,6 @@ export function hexToRgb(hex: string): { red: number; green: number; blue: numbe
     green: parseInt(clean.slice(2, 4), 16) || 0,
     blue: parseInt(clean.slice(4, 6), 16) || 0,
   };
-}
-
-export function formatRateHz(hz: number): string {
-  return hz >= 1000 ? `${hz / 1000} kHz` : `${hz} Hz`;
 }
 
 export function formatDuration(sec: number): string {
