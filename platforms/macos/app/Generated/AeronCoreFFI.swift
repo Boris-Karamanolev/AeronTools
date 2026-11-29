@@ -1177,8 +1177,6 @@ nonisolated public struct CoreAppPreferences {
     public var showThermals: Bool
     public var autoTurnOffBuiltin: Bool
     public var showInputSwitching: Bool
-    public var extraDimmingEnabled: Bool
-    public var restoreMonitorSettings: Bool
     public var mediaKeysControlPointerDisplay: Bool
     public var launchAtLogin: Bool
     public var lowBatteryAlertEnabled: Bool
@@ -1191,15 +1189,13 @@ nonisolated public struct CoreAppPreferences {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(showAccessoriesCard: Bool, showWattageMeter: Bool, showBatteryHealth: Bool, showThermals: Bool, autoTurnOffBuiltin: Bool, showInputSwitching: Bool, extraDimmingEnabled: Bool, restoreMonitorSettings: Bool, mediaKeysControlPointerDisplay: Bool, launchAtLogin: Bool, lowBatteryAlertEnabled: Bool, lowBatteryThreshold: UInt8, caffeineWithExternalDisplay: Bool, caffeineOnPowerAdapter: Bool, daemonPort: UInt16, hotkeys: [CoreHotkeyBinding], monitorSettings: [String: CoreMonitorSettings]) {
+    public init(showAccessoriesCard: Bool, showWattageMeter: Bool, showBatteryHealth: Bool, showThermals: Bool, autoTurnOffBuiltin: Bool, showInputSwitching: Bool, mediaKeysControlPointerDisplay: Bool, launchAtLogin: Bool, lowBatteryAlertEnabled: Bool, lowBatteryThreshold: UInt8, caffeineWithExternalDisplay: Bool, caffeineOnPowerAdapter: Bool, daemonPort: UInt16, hotkeys: [CoreHotkeyBinding], monitorSettings: [String: CoreMonitorSettings]) {
         self.showAccessoriesCard = showAccessoriesCard
         self.showWattageMeter = showWattageMeter
         self.showBatteryHealth = showBatteryHealth
         self.showThermals = showThermals
         self.autoTurnOffBuiltin = autoTurnOffBuiltin
         self.showInputSwitching = showInputSwitching
-        self.extraDimmingEnabled = extraDimmingEnabled
-        self.restoreMonitorSettings = restoreMonitorSettings
         self.mediaKeysControlPointerDisplay = mediaKeysControlPointerDisplay
         self.launchAtLogin = launchAtLogin
         self.lowBatteryAlertEnabled = lowBatteryAlertEnabled
@@ -1232,12 +1228,6 @@ nonisolated extension CoreAppPreferences: Equatable, Hashable {
             return false
         }
         if lhs.showInputSwitching != rhs.showInputSwitching {
-            return false
-        }
-        if lhs.extraDimmingEnabled != rhs.extraDimmingEnabled {
-            return false
-        }
-        if lhs.restoreMonitorSettings != rhs.restoreMonitorSettings {
             return false
         }
         if lhs.mediaKeysControlPointerDisplay != rhs.mediaKeysControlPointerDisplay {
@@ -1277,8 +1267,6 @@ nonisolated extension CoreAppPreferences: Equatable, Hashable {
         hasher.combine(showThermals)
         hasher.combine(autoTurnOffBuiltin)
         hasher.combine(showInputSwitching)
-        hasher.combine(extraDimmingEnabled)
-        hasher.combine(restoreMonitorSettings)
         hasher.combine(mediaKeysControlPointerDisplay)
         hasher.combine(launchAtLogin)
         hasher.combine(lowBatteryAlertEnabled)
@@ -1305,8 +1293,6 @@ nonisolated public struct FfiConverterTypeCoreAppPreferences: FfiConverterRustBu
                 showThermals: FfiConverterBool.read(from: &buf), 
                 autoTurnOffBuiltin: FfiConverterBool.read(from: &buf), 
                 showInputSwitching: FfiConverterBool.read(from: &buf), 
-                extraDimmingEnabled: FfiConverterBool.read(from: &buf), 
-                restoreMonitorSettings: FfiConverterBool.read(from: &buf), 
                 mediaKeysControlPointerDisplay: FfiConverterBool.read(from: &buf), 
                 launchAtLogin: FfiConverterBool.read(from: &buf), 
                 lowBatteryAlertEnabled: FfiConverterBool.read(from: &buf), 
@@ -1326,8 +1312,6 @@ nonisolated public struct FfiConverterTypeCoreAppPreferences: FfiConverterRustBu
         FfiConverterBool.write(value.showThermals, into: &buf)
         FfiConverterBool.write(value.autoTurnOffBuiltin, into: &buf)
         FfiConverterBool.write(value.showInputSwitching, into: &buf)
-        FfiConverterBool.write(value.extraDimmingEnabled, into: &buf)
-        FfiConverterBool.write(value.restoreMonitorSettings, into: &buf)
         FfiConverterBool.write(value.mediaKeysControlPointerDisplay, into: &buf)
         FfiConverterBool.write(value.launchAtLogin, into: &buf)
         FfiConverterBool.write(value.lowBatteryAlertEnabled, into: &buf)
@@ -1911,7 +1895,6 @@ nonisolated public struct CoreExternalDisplayInfo {
     public var brightness: Float
     public var volume: Float
     public var isMuted: Bool
-    public var extraDimming: Float
     public var inputSources: [CoreInputSourceOption]
     public var currentInput: UInt8?
     public var hasHardwareControl: Bool
@@ -1920,14 +1903,13 @@ nonisolated public struct CoreExternalDisplayInfo {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, settingsKey: String, name: String, brightness: Float, volume: Float, isMuted: Bool, extraDimming: Float, inputSources: [CoreInputSourceOption], currentInput: UInt8?, hasHardwareControl: Bool, isBuiltin: Bool, isEnabled: Bool) {
+    public init(id: String, settingsKey: String, name: String, brightness: Float, volume: Float, isMuted: Bool, inputSources: [CoreInputSourceOption], currentInput: UInt8?, hasHardwareControl: Bool, isBuiltin: Bool, isEnabled: Bool) {
         self.id = id
         self.settingsKey = settingsKey
         self.name = name
         self.brightness = brightness
         self.volume = volume
         self.isMuted = isMuted
-        self.extraDimming = extraDimming
         self.inputSources = inputSources
         self.currentInput = currentInput
         self.hasHardwareControl = hasHardwareControl
@@ -1958,9 +1940,6 @@ nonisolated extension CoreExternalDisplayInfo: Equatable, Hashable {
         if lhs.isMuted != rhs.isMuted {
             return false
         }
-        if lhs.extraDimming != rhs.extraDimming {
-            return false
-        }
         if lhs.inputSources != rhs.inputSources {
             return false
         }
@@ -1986,7 +1965,6 @@ nonisolated extension CoreExternalDisplayInfo: Equatable, Hashable {
         hasher.combine(brightness)
         hasher.combine(volume)
         hasher.combine(isMuted)
-        hasher.combine(extraDimming)
         hasher.combine(inputSources)
         hasher.combine(currentInput)
         hasher.combine(hasHardwareControl)
@@ -2009,7 +1987,6 @@ nonisolated public struct FfiConverterTypeCoreExternalDisplayInfo: FfiConverterR
                 brightness: FfiConverterFloat.read(from: &buf), 
                 volume: FfiConverterFloat.read(from: &buf), 
                 isMuted: FfiConverterBool.read(from: &buf), 
-                extraDimming: FfiConverterFloat.read(from: &buf), 
                 inputSources: FfiConverterSequenceTypeCoreInputSourceOption.read(from: &buf), 
                 currentInput: FfiConverterOptionUInt8.read(from: &buf), 
                 hasHardwareControl: FfiConverterBool.read(from: &buf), 
@@ -2025,7 +2002,6 @@ nonisolated public struct FfiConverterTypeCoreExternalDisplayInfo: FfiConverterR
         FfiConverterFloat.write(value.brightness, into: &buf)
         FfiConverterFloat.write(value.volume, into: &buf)
         FfiConverterBool.write(value.isMuted, into: &buf)
-        FfiConverterFloat.write(value.extraDimming, into: &buf)
         FfiConverterSequenceTypeCoreInputSourceOption.write(value.inputSources, into: &buf)
         FfiConverterOptionUInt8.write(value.currentInput, into: &buf)
         FfiConverterBool.write(value.hasHardwareControl, into: &buf)
@@ -2820,16 +2796,14 @@ nonisolated public struct CoreMonitorSettings {
     public var brightness: Float?
     public var volume: Float?
     public var isMuted: Bool
-    public var extraDimming: Float
     public var inputSources: Data?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(brightness: Float?, volume: Float?, isMuted: Bool, extraDimming: Float, inputSources: Data?) {
+    public init(brightness: Float?, volume: Float?, isMuted: Bool, inputSources: Data?) {
         self.brightness = brightness
         self.volume = volume
         self.isMuted = isMuted
-        self.extraDimming = extraDimming
         self.inputSources = inputSources
     }
 }
@@ -2847,9 +2821,6 @@ nonisolated extension CoreMonitorSettings: Equatable, Hashable {
         if lhs.isMuted != rhs.isMuted {
             return false
         }
-        if lhs.extraDimming != rhs.extraDimming {
-            return false
-        }
         if lhs.inputSources != rhs.inputSources {
             return false
         }
@@ -2860,7 +2831,6 @@ nonisolated extension CoreMonitorSettings: Equatable, Hashable {
         hasher.combine(brightness)
         hasher.combine(volume)
         hasher.combine(isMuted)
-        hasher.combine(extraDimming)
         hasher.combine(inputSources)
     }
 }
@@ -2876,7 +2846,6 @@ nonisolated public struct FfiConverterTypeCoreMonitorSettings: FfiConverterRustB
                 brightness: FfiConverterOptionFloat.read(from: &buf), 
                 volume: FfiConverterOptionFloat.read(from: &buf), 
                 isMuted: FfiConverterBool.read(from: &buf), 
-                extraDimming: FfiConverterFloat.read(from: &buf), 
                 inputSources: FfiConverterOptionData.read(from: &buf)
         )
     }
@@ -2885,7 +2854,6 @@ nonisolated public struct FfiConverterTypeCoreMonitorSettings: FfiConverterRustB
         FfiConverterOptionFloat.write(value.brightness, into: &buf)
         FfiConverterOptionFloat.write(value.volume, into: &buf)
         FfiConverterBool.write(value.isMuted, into: &buf)
-        FfiConverterFloat.write(value.extraDimming, into: &buf)
         FfiConverterOptionData.write(value.inputSources, into: &buf)
     }
 }

@@ -1,6 +1,7 @@
 //! Unified cross-platform hardware controller (`AeronCore`) combining OS backends
 //! (macOS, Linux/SteamOS, and Windows) with `hidapi` peripheral management and settings persistence.
 
+pub mod battery_alerts;
 mod device_events;
 pub mod hid_devices;
 mod net_link;
@@ -74,6 +75,10 @@ pub trait PlatformBackend: Send {
     }
     fn apply_auto_turn_off_preference(&mut self, _auto_turn_off_builtin: bool) {}
     fn poll_display_topology(&mut self, _auto_turn_off_builtin: bool) {}
+    /// The id of the external display under the pointer, where the platform can tell.
+    fn display_under_pointer(&self) -> Option<String> {
+        None
+    }
 }
 
 /// OS dock walk. Must not run while `AeronCore.inner` is held.
@@ -122,7 +127,7 @@ struct InnerState {
     cached_telemetry: Option<(Instant, WattageSnapshot, ThermalSnapshot)>,
     /// Reading Game Mode runs a helper process (gamepolicyctl, reg, gamemoded) on every platform.
     cached_game_mode: Option<(Instant, GameModeState)>,
-    /// The menu-bar app keeps brightness schedules, extra dimming, and auto-off.
+    /// The menu-bar app keeps brightness schedules and auto-off.
     /// The engine still performs the DDC write when asked, and does not toggle the panel itself.
     drive_display_policy: bool,
 }
@@ -674,12 +679,26 @@ impl AeronCore {
     }
 
     pub fn step_all_brightness(&self, delta: f32) -> Result<AppSnapshot, String> {
+        self.step_brightness_of(delta, false)
+    }
+
+    /// The brightness shortcut: steps the display under the pointer when the preference asks for it
+    /// and the platform can tell which one that is, otherwise every display.
+    pub fn step_brightness(&self, delta: f32) -> Result<AppSnapshot, String> {
+        self.step_brightness_of(delta, true)
+    }
+
+    fn step_brightness_of(&self, delta: f32, follow_pointer: bool) -> Result<AppSnapshot, String> {
         let updates: Vec<(String, f32)> = {
             let guard = self.inner.lock().expect("AeronCore mutex poisoned");
+            let target = (follow_pointer && guard.preferences.media_keys_control_pointer_display)
+                .then(|| guard.backend.display_under_pointer())
+                .flatten();
             guard
                 .backend
                 .displays()
                 .into_iter()
+                .filter(|d| target.as_ref().is_none_or(|id| &d.id == id))
                 .map(|d| (d.id, (d.brightness + delta).clamp(0.0, 1.0)))
                 .collect()
         };
@@ -788,6 +807,11 @@ impl AeronCore {
             GameModePolicy::ForcedOn
         };
         self.set_game_mode_policy(next)
+    }
+
+    /// The saved preferences, without the cost of a full snapshot.
+    pub fn preferences(&self) -> AppPreferences {
+        self.inner.lock().expect("AeronCore mutex poisoned").preferences.clone()
     }
 
     pub fn update_preferences(&self, prefs: AppPreferences) -> AppSnapshot {

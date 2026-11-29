@@ -31,7 +31,6 @@ impl FallbackBackend {
                 brightness: 0.75,
                 volume: 0.5,
                 is_muted: false,
-                extra_dimming: 1.0,
                 input_sources: vec![0x0F, 0x11, 0x12, 0x1B]
                     .into_iter()
                     .map(|code| InputSourceOption {

@@ -1,4 +1,5 @@
 mod commands;
+mod desktop_integration;
 #[cfg(target_os = "macos")]
 #[path = "../../../platforms/macos/shell/macos_panel.rs"]
 mod macos_panel;
@@ -29,6 +30,7 @@ pub fn run() {
     let core = AeronCore::new();
     let api_core = core.clone();
     let shortcut_core = core.clone();
+    let battery_core = core.clone();
     let daemon_port = core.snapshot().preferences.daemon_port;
 
     tauri::Builder::default()
@@ -48,17 +50,26 @@ pub fn run() {
                             let _ = shortcut_core.toggle_game_mode_forced();
                         }
                         Code::F2 => {
-                            let _ = shortcut_core.step_all_brightness(0.1);
+                            let _ = shortcut_core.step_brightness(0.1);
                         }
                         Code::F1 => {
-                            let _ = shortcut_core.step_all_brightness(-0.1);
+                            let _ = shortcut_core.step_brightness(-0.1);
                         }
                         _ => {}
                     }
                 })
                 .build(),
         )
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
+            let prefs = battery_core.preferences();
+            desktop_integration::sync_launch_at_login(app.handle(), prefs.launch_at_login);
+            desktop_integration::watch_battery_levels(app.handle().clone(), battery_core.clone());
+
             // Run as a macOS menu bar accessory app (LSUIElement / Accessory activation policy)
             // so the popover can float directly over other windows and native Fullscreen Spaces
             // without forcing a Space switch back to the desktop.

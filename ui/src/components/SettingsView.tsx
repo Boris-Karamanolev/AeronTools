@@ -500,11 +500,7 @@ export function SettingsView({
           <div className="mx-auto max-w-[540px] space-y-6">
             <SettingsSection
               title="Monitor Controls"
-              footer={
-                caps.supportsRestoreMonitorSettings
-                  ? "Settings are saved per display EDID identity and restored automatically when monitors reconnect."
-                  : undefined
-              }
+              footer="Each monitor's brightness and volume are remembered by its EDID identity."
             >
               <LabeledRow
                 title="Input source switching"
@@ -515,32 +511,10 @@ export function SettingsView({
                   onChange={(v) => setPref("showInputSwitching", v)}
                 />
               </LabeledRow>
-              {caps.supportsRestoreMonitorSettings && (
-                <LabeledRow
-                  title="Restore monitor brightness & volume"
-                  subtitle="Reapply saved levels on reconnect"
-                >
-                  <MacToggle
-                    checked={prefs.restoreMonitorSettings}
-                    onChange={(v) => setPref("restoreMonitorSettings", v)}
-                  />
-                </LabeledRow>
-              )}
-              {caps.supportsExtraDimming && (
-                <LabeledRow
-                  title="Extra software dimming"
-                  subtitle="Allow dimming below hardware minimum brightness"
-                >
-                  <MacToggle
-                    checked={prefs.extraDimmingEnabled}
-                    onChange={(v) => setPref("extraDimmingEnabled", v)}
-                  />
-                </LabeledRow>
-              )}
               {caps.supportsMediaKeysFollowPointer && (
                 <LabeledRow
-                  title="Media keys follow pointer display"
-                  subtitle="Adjust brightness and volume on the screen under the cursor"
+                  title="Brightness shortcuts follow the pointer"
+                  subtitle="Ctrl+Alt+F1 and F2 adjust only the screen under the cursor"
                 >
                   <MacToggle
                     checked={prefs.mediaKeysControlPointerDisplay}

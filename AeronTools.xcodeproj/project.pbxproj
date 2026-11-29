@@ -6,6 +6,16 @@
 	objectVersion = 90;
 	objects = {
 
+/* Begin PBXContainerItemProxy section */
+		83C7222730A289650014D2EE /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000000 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000100000000;
+			remoteInfo = AeronTools;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		000000000000000000000120 /* Aeron Tools.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Aeron Tools.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		83C7221C30A289650014D2EE /* AeronToolsTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AeronToolsTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -87,6 +97,9 @@
 			);
 			buildRules = (
 			);
+			dependencies = (
+				83C7222630A289650014D2EE /* PBXTargetDependency */,
+			);
 			fileSystemSynchronizedGroups = (
 				83C7221D30A289650014D2EE /* AeronToolsTests */,
 			);
@@ -96,6 +109,14 @@
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
+
+/* Begin PBXTargetDependency section */
+		83C7222630A289650014D2EE /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000100000000 /* AeronTools */;
+			targetProxy = 83C7222730A289650014D2EE /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXProject section */
 		000000000000000000000000 /* Project object */ = {

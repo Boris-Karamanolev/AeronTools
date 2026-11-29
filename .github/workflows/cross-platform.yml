@@ -190,6 +190,15 @@ jobs:
       - name: Build arm64 Rust UniFFI library & Swift bindings
         run: ./platforms/macos/ffi/build-xcframework.sh
 
+      - name: Run macOS app tests
+        run: |
+          xcodebuild test \
+            -project AeronTools.xcodeproj \
+            -scheme AeronTools \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath build/test-derived-data \
+            CODE_SIGNING_ALLOWED=NO
+
       - name: Import Apple Development certificate
         env:
           CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}

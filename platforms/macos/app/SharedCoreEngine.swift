@@ -3,7 +3,7 @@ import Observation
 
 /// SwiftUI facade over the Rust `AeronEngine`.
 ///
-/// The menu-bar app starts this once. It owns HID input. Display schedules, extra dimming,
+/// The menu-bar app starts this once. It owns HID input. Display schedules,
 /// media keys, and the OSD stay in `DisplayStateModel` and call the engine for the hardware write.
 @Observable
 @MainActor

@@ -14,8 +14,6 @@ public struct ExternalDisplayInfo: Identifiable, Equatable, Sendable {
     public var brightness: Float
     public var volume: Float
     public var isMuted: Bool
-    /// 1 means no extra dimming; lower values darken the picture below the hardware minimum.
-    public var extraDimming: Float
     public var inputSources: [UInt8]
     public var currentInput: UInt8?
     /// False when DDC/CI is unavailable and brightness falls back to software dimming.
@@ -110,11 +108,6 @@ public final class DisplayStateModel {
         didSet { UserDefaults.standard.set(menuBarStat.rawValue, forKey: "menuBarStat") }
     }
 
-    /// Re-apply each monitor's last brightness, volume and mute state when it reconnects.
-    public var restoreMonitorSettings: Bool {
-        didSet { UserDefaults.standard.set(restoreMonitorSettings, forKey: "restoreMonitorSettings") }
-    }
-
     public var showInputSwitching: Bool {
         didSet { UserDefaults.standard.set(showInputSwitching, forKey: "showInputSwitching") }
     }
@@ -123,14 +116,6 @@ public final class DisplayStateModel {
         didSet { UserDefaults.standard.set(showResolutionMenu, forKey: "showResolutionMenu") }
     }
 
-    public var extraDimmingEnabled: Bool {
-        didSet {
-            UserDefaults.standard.set(extraDimmingEnabled, forKey: "extraDimmingEnabled")
-            for display in externalDisplays {
-                applyGamma(for: display)
-            }
-        }
-    }
 
     public var brightnessAutomation: BrightnessAutomation {
         didSet {
@@ -262,10 +247,8 @@ public final class DisplayStateModel {
         self.showWirelessDisplayCard = defaults.object(forKey: "showWirelessDisplayCard") as? Bool ?? true
         self.showAccessoriesCard = defaults.object(forKey: "showMXMasterCard") as? Bool ?? true
         self.menuBarStat = defaults.string(forKey: "menuBarStat").flatMap(MenuBarStat.init) ?? .none
-        self.restoreMonitorSettings = defaults.object(forKey: "restoreMonitorSettings") as? Bool ?? true
         self.showInputSwitching = defaults.object(forKey: "showInputSwitching") as? Bool ?? true
         self.showResolutionMenu = defaults.object(forKey: "showResolutionMenu") as? Bool ?? true
-        self.extraDimmingEnabled = defaults.bool(forKey: "extraDimmingEnabled")
         self.brightnessAutomation = defaults.string(forKey: "brightnessAutomation").flatMap(BrightnessAutomation.init) ?? .off
         self.scheduleNightStart = defaults.object(forKey: "scheduleNightStart") as? Int ?? 21 * 60
         self.scheduleDayStart = defaults.object(forKey: "scheduleDayStart") as? Int ?? 7 * 60
@@ -560,14 +543,14 @@ public final class DisplayStateModel {
             brightness: DisplayHardwareManager.shared.nativeBrightness(for: id) ?? saved?.brightness ?? 0.75,
             volume: saved?.volume ?? legacyVolume ?? 0.5,
             isMuted: saved?.isMuted ?? legacyMuted ?? false,
-            extraDimming: saved?.extraDimming ?? 1,
             inputSources: saved?.inputSources ?? [],
             currentInput: nil,
             hasHardwareControl: true
         )
     }
 
-    /// Brings a newly seen monitor in sync: either re-applies its saved settings or reads its real values over DDC.
+    /// Brings a newly seen monitor in sync: re-applies the levels saved for it, or reads its real values over DDC
+    /// the first time it's seen. A level set by hand stays across disconnects.
     private func monitorConnected(_ id: CGDirectDisplayID) {
         connectTasks[id]?.cancel()
         connectTasks[id] = Task { @MainActor in
@@ -589,7 +572,7 @@ public final class DisplayStateModel {
             // Brightness: automation wins, then saved settings, then whatever the monitor reports.
             if let level = automationBrightness() {
                 updateBrightness(for: id, level: level)
-            } else if restoreMonitorSettings, let brightness = saved?.brightness, !isNative {
+            } else if let brightness = saved?.brightness, !isNative {
                 updateBrightness(for: id, level: brightness)
             } else if hasDDC, !isNative, let reading = await DDCController.shared.read(DDCVCP.brightness, from: id), reading.max > 0 {
                 guard !Task.isCancelled else { return }
@@ -598,7 +581,7 @@ public final class DisplayStateModel {
 
             guard hasDDC, !Task.isCancelled else { return }
 
-            if restoreMonitorSettings, let volume = saved?.volume {
+            if let volume = saved?.volume {
                 updateVolume(for: id, level: volume)
                 if saved?.isMuted == true {
                     setMonitorMuted(true, for: id)
@@ -899,13 +882,6 @@ public final class DisplayStateModel {
         case .brightnessUp, .brightnessDown:
             guard let display = externalDisplays.first(where: { $0.id == pointerDisplayID }) else { return false }
             let isUp = key == .brightnessUp
-            // With extra dimming on, keys continue below 0% hardware brightness and undo that dimming first.
-            if extraDimmingEnabled && (isUp ? display.extraDimming < 1 : display.brightness <= 0) {
-                let dimming = max(Self.minimumExtraDimming, min(1, display.extraDimming + (isUp ? step : -step)))
-                updateExtraDimming(for: display.id, level: dimming)
-                OSDController.shared.show(.brightness, level: 0, title: "\(display.name) – Extra Dimming", on: pointerDisplayID)
-                return true
-            }
             let level = max(0, min(1, display.brightness + (isUp ? step : -step)))
             updateBrightness(for: display.id, level: level)
             OSDController.shared.show(.brightness, level: level, title: display.name, on: pointerDisplayID)
@@ -936,8 +912,6 @@ public final class DisplayStateModel {
 
     // MARK: - External Controls
 
-    public static let minimumExtraDimming: Float = 0.1
-
     static func engineDisplayID(_ id: CGDirectDisplayID) -> String {
         "cg-\(id)"
     }
@@ -955,26 +929,16 @@ public final class DisplayStateModel {
         }
     }
 
-    public func updateExtraDimming(for displayID: CGDirectDisplayID, level: Float) {
-        guard let display = externalDisplays.first(where: { $0.id == displayID }) else { return }
-        let clamped = max(Self.minimumExtraDimming, min(1, level))
-        mutateDisplay(displayID) { $0.extraDimming = clamped }
-        MonitorSettingsStore.shared.update(display.settingsKey) { $0.extraDimming = clamped }
-        applyGamma(for: displayID)
-    }
-
     private func applyGamma(for displayID: CGDirectDisplayID) {
         guard let display = externalDisplays.first(where: { $0.id == displayID }) else { return }
         applyGamma(for: display)
     }
 
-    /// Software dimming combines the extra-dimming level with brightness for monitors without hardware control.
+    /// Monitors without hardware control are dimmed in software. Gamma stays neutral on the rest, which also
+    /// undoes dimming left over from older builds.
     private func applyGamma(for display: ExternalDisplayInfo) {
-        var factor: Float = extraDimmingEnabled ? display.extraDimming : 1
-        if !display.hasHardwareControl {
-            // Keep a floor so 0% brightness never turns the screen fully black.
-            factor *= 0.15 + 0.85 * display.brightness
-        }
+        // Keep a floor so 0% brightness never turns the screen fully black.
+        let factor: Float = display.hasHardwareControl ? 1 : 0.15 + 0.85 * display.brightness
         DisplayHardwareManager.shared.setGammaFactor(factor, for: display.id)
     }
 

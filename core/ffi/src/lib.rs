@@ -1,6 +1,6 @@
 //! UniFFI bridge exposing `AeronCore` to Swift.
 //! The menu-bar app calls it through `SharedCoreEngine`. That process does not drive
-//! display policy (schedules, extra dimming, and auto-off stay in Swift) and it does
+//! display policy (schedules and auto-off stay in Swift) and it does
 //! own HID input. Windows and Linux use `AeronCore` directly.
 
 use std::collections::HashMap;
@@ -579,7 +579,6 @@ pub struct CoreMonitorSettings {
     pub brightness: Option<f32>,
     pub volume: Option<f32>,
     pub is_muted: bool,
-    pub extra_dimming: f32,
     pub input_sources: Option<Vec<u8>>,
 }
 
@@ -589,7 +588,6 @@ impl From<MonitorSettings> for CoreMonitorSettings {
             brightness: v.brightness,
             volume: v.volume,
             is_muted: v.is_muted,
-            extra_dimming: v.extra_dimming,
             input_sources: v.input_sources,
         }
     }
@@ -601,7 +599,6 @@ impl From<CoreMonitorSettings> for MonitorSettings {
             brightness: v.brightness,
             volume: v.volume,
             is_muted: v.is_muted,
-            extra_dimming: v.extra_dimming,
             input_sources: v.input_sources,
         }
     }
@@ -630,7 +627,6 @@ pub struct CoreExternalDisplayInfo {
     pub brightness: f32,
     pub volume: f32,
     pub is_muted: bool,
-    pub extra_dimming: f32,
     pub input_sources: Vec<CoreInputSourceOption>,
     pub current_input: Option<u8>,
     pub has_hardware_control: bool,
@@ -647,7 +643,6 @@ impl From<ExternalDisplayInfo> for CoreExternalDisplayInfo {
             brightness: v.brightness,
             volume: v.volume,
             is_muted: v.is_muted,
-            extra_dimming: v.extra_dimming,
             input_sources: v.input_sources.into_iter().map(Into::into).collect(),
             current_input: v.current_input,
             has_hardware_control: v.has_hardware_control,
@@ -1239,8 +1234,6 @@ pub struct CoreAppPreferences {
     pub show_thermals: bool,
     pub auto_turn_off_builtin: bool,
     pub show_input_switching: bool,
-    pub extra_dimming_enabled: bool,
-    pub restore_monitor_settings: bool,
     pub media_keys_control_pointer_display: bool,
     pub launch_at_login: bool,
     pub low_battery_alert_enabled: bool,
@@ -1261,8 +1254,6 @@ impl From<AppPreferences> for CoreAppPreferences {
             show_thermals: v.show_thermals,
             auto_turn_off_builtin: v.auto_turn_off_builtin,
             show_input_switching: v.show_input_switching,
-            extra_dimming_enabled: v.extra_dimming_enabled,
-            restore_monitor_settings: v.restore_monitor_settings,
             media_keys_control_pointer_display: v.media_keys_control_pointer_display,
             launch_at_login: v.launch_at_login,
             low_battery_alert_enabled: v.low_battery_alert_enabled,
@@ -1289,8 +1280,6 @@ impl From<CoreAppPreferences> for AppPreferences {
             show_thermals: v.show_thermals,
             auto_turn_off_builtin: v.auto_turn_off_builtin,
             show_input_switching: v.show_input_switching,
-            extra_dimming_enabled: v.extra_dimming_enabled,
-            restore_monitor_settings: v.restore_monitor_settings,
             media_keys_control_pointer_display: v.media_keys_control_pointer_display,
             launch_at_login: v.launch_at_login,
             low_battery_alert_enabled: v.low_battery_alert_enabled,

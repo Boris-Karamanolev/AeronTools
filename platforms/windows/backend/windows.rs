@@ -30,8 +30,11 @@ use windows_sys::Win32::Devices::Display::{
     GetPhysicalMonitorsFromHMONITOR, GetVCPFeatureAndVCPFeatureReply, SetVCPFeature,
     PHYSICAL_MONITOR,
 };
-use windows_sys::Win32::Foundation::{BOOL, LPARAM, RECT, TRUE};
-use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+use windows_sys::Win32::Foundation::{BOOL, LPARAM, POINT, RECT, TRUE};
+use windows_sys::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, MonitorFromPoint, HDC, HMONITOR, MONITOR_DEFAULTTONULL,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use windows_sys::Win32::System::Power::{
     GetSystemPowerStatus, SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED,
     ES_SYSTEM_REQUIRED, SYSTEM_POWER_STATUS,
@@ -175,6 +178,8 @@ impl Drop for WindowsDdcWriteQueue {
 
 pub struct WindowsBackend {
     cached_displays: Vec<ExternalDisplayInfo>,
+    /// The monitor (HMONITOR) each display id belongs to, for finding the display under the pointer.
+    display_monitors: Vec<(isize, String)>,
     vcp_max_brightness: HashMap<usize, u32>,
     vcp_max_volume: HashMap<usize, u32>,
     game_mode_policy: GameModePolicy,
@@ -191,6 +196,7 @@ impl WindowsBackend {
     pub fn new() -> Self {
         let mut backend = Self {
             cached_displays: Vec::new(),
+            display_monitors: Vec::new(),
             vcp_max_brightness: HashMap::new(),
             vcp_max_volume: HashMap::new(),
             game_mode_policy: GameModePolicy::Automatic,
@@ -314,6 +320,7 @@ impl PlatformBackend for WindowsBackend {
         self.vcp_max_volume.clear();
 
         let mut out = Vec::new();
+        let mut display_monitors = Vec::new();
         let monitors = enumerate_hmonitors();
         let mut index = 0usize;
 
@@ -385,6 +392,7 @@ impl PlatformBackend for WindowsBackend {
                     })
                     .collect();
 
+                display_monitors.push((hmon as isize, format!("win-{index}")));
                 out.push(ExternalDisplayInfo {
                     id: format!("win-{index}"),
                     settings_key: format!("win-{index}-{name}"),
@@ -392,7 +400,6 @@ impl PlatformBackend for WindowsBackend {
                     brightness,
                     volume,
                     is_muted,
-                    extra_dimming: 1.0,
                     input_sources: default_inputs,
                     current_input,
                     has_hardware_control: has_hw,
@@ -408,7 +415,24 @@ impl PlatformBackend for WindowsBackend {
         }
 
         self.cached_displays = out.clone();
+        self.display_monitors = display_monitors;
         out
+    }
+
+    fn display_under_pointer(&self) -> Option<String> {
+        let mut point = POINT { x: 0, y: 0 };
+        // SAFETY: GetCursorPos writes the pointer position into `point`.
+        if unsafe { GetCursorPos(&mut point) } == 0 {
+            return None;
+        }
+        let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONULL) } as isize;
+        if monitor == 0 {
+            return None;
+        }
+        self.display_monitors
+            .iter()
+            .find(|(handle, _)| *handle == monitor)
+            .map(|(_, id)| id.clone())
     }
 
     fn displays(&self) -> Vec<ExternalDisplayInfo> {

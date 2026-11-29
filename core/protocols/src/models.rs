@@ -18,14 +18,7 @@ pub struct MonitorSettings {
     pub volume: Option<f32>,
     #[serde(default)]
     pub is_muted: bool,
-    /// Software extra dimming multiplier (1.0 = none, 0.2 = max dim).
-    #[serde(default = "default_extra_dimming")]
-    pub extra_dimming: f32,
     pub input_sources: Option<Vec<u8>>,
-}
-
-fn default_extra_dimming() -> f32 {
-    1.0
 }
 
 fn default_true() -> bool {
@@ -52,7 +45,6 @@ pub struct ExternalDisplayInfo {
     pub brightness: f32,
     pub volume: f32,
     pub is_muted: bool,
-    pub extra_dimming: f32,
     pub input_sources: Vec<InputSourceOption>,
     pub current_input: Option<u8>,
     pub has_hardware_control: bool,
@@ -415,10 +407,6 @@ pub struct AppPreferences {
     pub auto_turn_off_builtin: bool,
     #[serde(default = "default_true")]
     pub show_input_switching: bool,
-    #[serde(default)]
-    pub extra_dimming_enabled: bool,
-    #[serde(default = "default_true")]
-    pub restore_monitor_settings: bool,
     #[serde(default = "default_true")]
     pub media_keys_control_pointer_display: bool,
     #[serde(default)]
@@ -445,8 +433,6 @@ impl Default for AppPreferences {
             show_thermals: true,
             auto_turn_off_builtin: true,
             show_input_switching: true,
-            extra_dimming_enabled: false,
-            restore_monitor_settings: true,
             media_keys_control_pointer_display: true,
             launch_at_login: false,
             low_battery_alert_enabled: true,
@@ -511,12 +497,9 @@ pub struct PlatformCapabilities {
     pub supports_input_remapping: bool,
     /// Start the app when the user logs in.
     pub supports_launch_at_login: bool,
-    /// Dim external displays below their hardware minimum.
-    pub supports_extra_dimming: bool,
-    /// Brightness and volume keys act on the display under the pointer.
+    /// Brightness keys or shortcuts act on the display under the pointer. Linux can't read the
+    /// pointer position under Wayland.
     pub supports_media_keys_follow_pointer: bool,
-    /// Reapply each monitor's saved brightness and volume when it reconnects.
-    pub supports_restore_monitor_settings: bool,
     /// Keep awake automatically while an external display or the power adapter is connected.
     pub supports_caffeine_rules: bool,
     /// Notify when an accessory's battery runs low.
@@ -527,14 +510,14 @@ impl PlatformCapabilities {
     /// The capabilities of the platform this was built for.
     pub fn current() -> Self {
         let mac = cfg!(target_os = "macos");
+        let desktop = mac || cfg!(any(windows, target_os = "linux"));
         Self {
             supports_input_remapping: mac,
-            supports_launch_at_login: mac,
-            supports_extra_dimming: mac,
-            supports_media_keys_follow_pointer: mac,
-            supports_restore_monitor_settings: mac,
+            // On Windows and Linux the Tauri app provides these two.
+            supports_launch_at_login: desktop,
+            supports_battery_alerts: desktop,
+            supports_media_keys_follow_pointer: mac || cfg!(windows),
             supports_caffeine_rules: mac,
-            supports_battery_alerts: mac,
         }
     }
 }

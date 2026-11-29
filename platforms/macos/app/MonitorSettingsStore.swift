@@ -5,8 +5,6 @@ struct MonitorSettings: Codable, Equatable {
     var brightness: Float?
     var volume: Float?
     var isMuted = false
-    /// Gamma-based dimming on top of hardware brightness; 1 means none.
-    var extraDimming: Float = 1
     /// Input codes from the monitor's capabilities string (slow to read, so cached). Empty means it reported none.
     var inputSources: [UInt8]?
 }

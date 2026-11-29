@@ -29,4 +29,5 @@ windows-sys = { version = "0.59", features = [
     "Win32_Networking_WinSock",
     "Win32_Devices_Display",
     "Win32_System_Power",
+    "Win32_UI_WindowsAndMessaging",
 ] }

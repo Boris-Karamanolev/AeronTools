@@ -216,11 +216,9 @@ public struct SettingsView: View {
                 }
             }
 
-            SettingsSection(title: "Monitor Controls", footer: "Without restoring, Aeron Tools reads each monitor's current values instead. Extra dimming darkens the picture in software once the monitor is at 0%.") {
-                Toggle("Restore brightness and volume when a monitor reconnects", isOn: $model.restoreMonitorSettings)
+            SettingsSection(title: "Monitor Controls", footer: "Each monitor's brightness and volume are remembered and reapplied when it reconnects.") {
                 Toggle("Show input switching in the menu bar popover", isOn: $model.showInputSwitching)
                 Toggle("Show resolution menu in the menu bar popover", isOn: $model.showResolutionMenu)
-                Toggle("Allow extra dimming below minimum brightness", isOn: $model.extraDimmingEnabled)
             }
 
             SettingsSection(title: "Media Keys", footer: "Brightness keys adjust the monitor under the pointer. Volume keys adjust the monitor sound is playing through.") {
@@ -296,26 +294,6 @@ public struct SettingsView: View {
                                     .font(.system(.caption, design: .monospaced))
                                     .foregroundStyle(.secondary)
                                     .frame(width: 38, alignment: .trailing)
-                            }
-
-                            if model.extraDimmingEnabled {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "moon.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    Slider(
-                                        value: Binding(
-                                            get: { 1 - display.extraDimming },
-                                            set: { model.updateExtraDimming(for: display.id, level: 1 - $0) }
-                                        ),
-                                        in: 0...(1 - DisplayStateModel.minimumExtraDimming)
-                                    )
-                                    .controlSize(.small)
-                                    Text(display.extraDimming >= 0.999 ? "Off" : "\(Int(((1 - display.extraDimming) * 100).rounded()))%")
-                                        .font(.system(.caption, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 38, alignment: .trailing)
-                                }
                             }
 
                             if display.hasHardwareControl {

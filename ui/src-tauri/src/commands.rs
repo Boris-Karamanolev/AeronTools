@@ -92,8 +92,15 @@ pub fn toggle_game_mode_forced(core: State<'_, AeronCore>) -> Result<AppSnapshot
 }
 
 #[tauri::command(async)]
-pub fn update_preferences(core: State<'_, AeronCore>, prefs: AppPreferences) -> AppSnapshot {
-    core.update_preferences(prefs)
+pub fn update_preferences(
+    app: tauri::AppHandle,
+    core: State<'_, AeronCore>,
+    prefs: AppPreferences,
+) -> AppSnapshot {
+    let launch_at_login = prefs.launch_at_login;
+    let snapshot = core.update_preferences(prefs);
+    crate::desktop_integration::sync_launch_at_login(&app, launch_at_login);
+    snapshot
 }
 
 #[tauri::command(async)]
