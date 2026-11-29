@@ -1,12 +1,11 @@
 //! The `PlatformBackend` impl for Windows. Display writes and keep-awake are handled here; the
-//! display list, thermals, power and Game Mode come from their own files.
+//! display list, thermals and power come from their own files.
 
-use aeron_protocols::models::{GameModePolicy, GameModeState, ThermalSnapshot, WattageSnapshot};
+use aeron_protocols::models::{ThermalSnapshot, WattageSnapshot};
 use windows_sys::Win32::System::Power::{
     SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
 };
 
-use super::game_mode::write_game_mode_enabled;
 use super::power::read_system_power_status;
 use super::WindowsBackend;
 use crate::{DisplayList, PlatformBackend};
@@ -63,15 +62,5 @@ impl PlatformBackend for WindowsBackend {
 
     fn read_wattage(&self) -> WattageSnapshot {
         read_system_power_status()
-    }
-
-    fn read_game_mode(&self) -> GameModeState {
-        self.game_mode_state()
-    }
-
-    fn set_game_mode_policy(&mut self, policy: GameModePolicy) -> Result<GameModeState, String> {
-        self.game_mode_policy = policy;
-        write_game_mode_enabled(policy != GameModePolicy::ForcedOff)?;
-        Ok(self.read_game_mode())
     }
 }

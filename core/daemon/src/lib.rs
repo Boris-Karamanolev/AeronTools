@@ -25,7 +25,6 @@ const ROUTES: &[(&str, &str)] = &[
     ("/api/displays/:id/mute", "setDisplayMuted"),
     ("/api/displays/:id/input", "setDisplayInput"),
     ("/api/caffeine", "setCaffeine"),
-    ("/api/game-mode", "setGameMode"),
     ("/api/preferences", "updatePreferences"),
     ("/api/accessories/mx-master/dpi", "setMxMasterDpi"),
     ("/api/accessories/mx-master/smart-shift", "setMxMasterSmartShift"),
@@ -118,7 +117,7 @@ async fn get_state(State(core): State<AeronCore>) -> Json<AppSnapshot> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aeron_protocols::models::{AppPreferences, GameModePolicy};
+    use aeron_protocols::models::AppPreferences;
     use serde_json::json;
 
     /// A body each per-setting route accepts, as the Steam Deck panel and the desktop app send it.
@@ -128,7 +127,6 @@ mod tests {
             "setDisplayMuted" => json!({ "muted": true }),
             "setDisplayInput" => json!({ "code": 17 }),
             "setCaffeine" => json!({ "active": true, "durationSeconds": null }),
-            "setGameMode" => json!({ "policy": "forcedOn" }),
             "updatePreferences" => serde_json::to_value(AppPreferences::default()).unwrap(),
             "setMxMasterDpi" | "setLogitechGDpi" => json!({ "dpi": 1600 }),
             "setMxMasterSmartShift" => {
@@ -211,14 +209,9 @@ mod tests {
         let decode = |value: Value| serde_json::from_value::<Action>(value);
         assert!(matches!(decode(json!({ "type": "refresh" })), Ok(Action::Refresh)));
         assert!(matches!(decode(json!({ "type": "toggleCaffeine" })), Ok(Action::ToggleCaffeine)));
-        assert!(matches!(decode(json!({ "type": "toggleGameModeForced" })), Ok(Action::ToggleGameModeForced)));
         assert!(matches!(
             decode(json!({ "type": "setDisplayBrightness", "displayId": "d", "level": 1 })),
             Ok(Action::SetDisplayBrightness { level, .. }) if level == 1.0
-        ));
-        assert!(matches!(
-            decode(json!({ "type": "setGameMode", "policy": "automatic" })),
-            Ok(Action::SetGameMode { policy: GameModePolicy::Automatic })
         ));
     }
 
@@ -227,5 +220,8 @@ mod tests {
         assert!(Action::from_route("setDisplayBrightness", Some("d".into()), json!({})).is_err());
         assert!(Action::from_route("setDisplayBrightness", Some("d".into()), json!([1])).is_err());
         assert!(serde_json::from_value::<Action>(json!({ "type": "noSuchAction" })).is_err());
+        // Game Mode is the Mac app's alone, so the API has no action for it.
+        assert!(serde_json::from_value::<Action>(json!({ "type": "setGameMode", "policy": "forcedOn" })).is_err());
+        assert!(Action::from_route("setGameMode", None, json!({ "policy": "forcedOn" })).is_err());
     }
 }

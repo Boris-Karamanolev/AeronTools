@@ -73,9 +73,6 @@ fn shortcut_plugin(core: AeronCore) -> TauriPlugin<Wry> {
                 Code::KeyC => {
                     let _ = core.toggle_keep_awake();
                 }
-                Code::KeyG => {
-                    let _ = core.toggle_game_mode_forced();
-                }
                 Code::F2 => core.step_brightness(0.1),
                 Code::F1 => core.step_brightness(-0.1),
                 _ => {}
@@ -112,7 +109,7 @@ fn serve_local_api(core: AeronCore) {
 
 /// Registers the default global shortcuts (best-effort; Wayland may restrict global grabs).
 fn register_shortcuts(app: &App) {
-    for accel in ["Ctrl+Alt+F1", "Ctrl+Alt+F2", "Ctrl+Alt+C", "Ctrl+Alt+G"] {
+    for accel in ["Ctrl+Alt+F1", "Ctrl+Alt+F2", "Ctrl+Alt+C"] {
         if let Err(err) = app.global_shortcut().register(accel) {
             warn!("Could not register global shortcut {accel}: {err}");
         }
@@ -124,7 +121,6 @@ fn build_tray(app: &App) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "Show Aeron Tools", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let caffeine_item = MenuItem::with_id(app, "caffeine", "Toggle Caffeine", true, None::<&str>)?;
-    let gamemode_item = MenuItem::with_id(app, "gamemode", "Toggle Game Mode", true, None::<&str>)?;
     let refresh_item = MenuItem::with_id(app, "refresh", "Refresh Devices", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit Aeron Tools", true, None::<&str>)?;
 
@@ -134,7 +130,6 @@ fn build_tray(app: &App) -> tauri::Result<()> {
             &show_item,
             &settings_item,
             &caffeine_item,
-            &gamemode_item,
             &refresh_item,
             &quit_item,
         ],
@@ -178,9 +173,6 @@ fn handle_tray_menu(app: &AppHandle, item: &str) {
         "settings" => commands::open_settings(app.clone(), Some("general".into()), None),
         "caffeine" => {
             let _ = app.state::<AeronCore>().toggle_keep_awake();
-        }
-        "gamemode" => {
-            let _ = app.state::<AeronCore>().toggle_game_mode_forced();
         }
         "refresh" => {
             // Blocks until the watcher's scan finishes; keep it off the event loop.

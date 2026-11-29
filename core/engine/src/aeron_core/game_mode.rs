@@ -1,4 +1,4 @@
-//! `AeronCore` Game Mode: the policy setters and the briefly cached state.
+//! `AeronCore` Game Mode, which only the Mac has: the policy setter and the briefly cached state.
 
 use std::time::{Duration, Instant};
 
@@ -25,20 +25,6 @@ impl AeronCore {
             guard.cached_game_mode = None;
         }
         Self::game_mode(&mut guard)
-    }
-
-    /// Switches between forced on and automatic.
-    pub fn toggle_game_mode_forced(&self) -> Result<GameModeState, String> {
-        let current = {
-            let mut guard = self.inner.lock().expect("AeronCore mutex poisoned");
-            Self::game_mode(&mut guard).policy
-        };
-        let next = if current == GameModePolicy::ForcedOn {
-            GameModePolicy::Automatic
-        } else {
-            GameModePolicy::ForcedOn
-        };
-        self.set_game_mode(next)
     }
 
     pub(super) fn game_mode(guard: &mut InnerState) -> GameModeState {

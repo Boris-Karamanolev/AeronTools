@@ -56,7 +56,7 @@ pub(crate) struct InnerState {
     pub(crate) caffeine: CaffeineState,
     pub(crate) preferences: AppPreferences,
     pub(crate) cached_telemetry: Option<(Instant, WattageSnapshot, ThermalSnapshot)>,
-    /// Reading Game Mode runs a helper process on macOS (gamepolicyctl) and Linux (gamemoded).
+    /// Reading Game Mode runs a helper process (gamepolicyctl) on macOS.
     pub(crate) cached_game_mode: Option<(Instant, GameModeState)>,
     /// Whether the engine remembers each monitor's levels in the preferences. The menu-bar app
     /// keeps its own display state, and asks the engine only for the DDC write.

@@ -77,8 +77,19 @@ pub trait PlatformBackend: Send {
     fn set_caffeine_active(&mut self, active: bool) -> Result<(), String>;
     fn read_thermals(&self) -> ThermalSnapshot;
     fn read_wattage(&self) -> WattageSnapshot;
-    fn read_game_mode(&self) -> GameModeState;
-    fn set_game_mode_policy(&mut self, policy: GameModePolicy) -> Result<GameModeState, String>;
+    /// Game Mode exists on the Mac only (`PlatformCapabilities::supports_game_mode`), so the other
+    /// backends keep these defaults.
+    fn read_game_mode(&self) -> GameModeState {
+        GameModeState {
+            supported: false,
+            is_active: false,
+            policy: GameModePolicy::Automatic,
+            backend_name: String::new(),
+        }
+    }
+    fn set_game_mode_policy(&mut self, _policy: GameModePolicy) -> Result<GameModeState, String> {
+        Err("Game Mode is not supported on this platform".to_string())
+    }
     fn builtin_display_state(&self) -> BuiltinDisplayState {
         BuiltinDisplayState::default()
     }
