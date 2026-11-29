@@ -113,7 +113,8 @@ export function MacSlider({
         window.clearTimeout(pendingTimerRef.current);
         pendingTimerRef.current = null;
       }
-      emit(next);
+      // A release or a click ends on the value the drag just sent; the device needn't get it twice.
+      if (next !== lastEmittedValRef.current) emit(next);
       return;
     }
     if (next === lastEmittedValRef.current) return;
