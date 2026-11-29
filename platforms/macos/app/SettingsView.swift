@@ -12,6 +12,12 @@ public struct SettingsView: View {
     @State var showTeslaSetupSheet = false
     @State var showDiagnostics = false
 
+    /// The tab area, and the margin around it.
+    static let tabSize = CGSize(width: 580, height: 620)
+    static let margin: CGFloat = 20
+    /// What the settings window's content measures, so the window can be created at its final size.
+    static let windowSize = CGSize(width: tabSize.width + margin * 2, height: tabSize.height + margin * 2)
+
     public init() {}
 
     public var body: some View {
@@ -41,8 +47,8 @@ public struct SettingsView: View {
                     Label("About", systemImage: "info.circle")
                 }
         }
-        .frame(width: 580, height: 620)
-        .padding(20)
+        .frame(width: Self.tabSize.width, height: Self.tabSize.height)
+        .padding(Self.margin)
         .sheet(isPresented: $showTeslaSetupSheet) {
             TeslaSetupGuideSheet(wireless: wireless)
         }
