@@ -195,9 +195,7 @@ impl HidManager {
     pub fn snapshot(&self) -> AccessoriesSnapshot {
         let mut snap = self.state.clone();
         for session in &self.sessions {
-            let Some(live) = session.state.live() else {
-                continue;
-            };
+            let live = session.state.live();
             if let Some(mx) = &live.mx {
                 snap.mx_master.dpi = mx.dpi;
                 snap.mx_master.wheel_mode = mx.wheel_mode;
