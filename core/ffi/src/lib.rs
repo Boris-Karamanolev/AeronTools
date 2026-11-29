@@ -3,9 +3,10 @@
 //! state (schedules and auto-off stay in Swift) and it does own HID input. Windows and Linux
 //! use `AeronCore` directly.
 //!
-//! This file sets up the scaffolding and the host action export. The records and enums Swift
-//! sees are in `records`, the free functions in `functions`, the error in `error`, and the
-//! `AeronEngine` object in `engine`.
+//! This file sets up the scaffolding and the host action export. Most records and enums Swift
+//! sees are the `aeron-protocols` models themselves, which derive them behind that crate's `ffi`
+//! feature. The few written by hand are in `records`, the free functions in `functions`, the
+//! error in `error`, and the `AeronEngine` object in `engine`.
 
 mod engine;
 mod error;

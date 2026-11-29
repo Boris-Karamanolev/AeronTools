@@ -13,6 +13,6 @@ name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
-aeron-protocols = { path = "../protocols" }
+aeron-protocols = { path = "../protocols", features = ["ffi"] }
 aeron-platform = { path = "../engine" }
 uniffi = { version = "0.28", features = ["cli"] }

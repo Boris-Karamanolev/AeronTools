@@ -1,15 +1,16 @@
 //! `AeronEngine` keep-awake methods.
 
 use aeron_platform::keep_awake::KeepAwakeConditions;
+use aeron_protocols::models::CaffeineState;
 
 use super::AeronEngine;
-use crate::{AeronEngineError, CoreCaffeineState};
+use crate::AeronEngineError;
 
 #[uniffi::export]
 impl AeronEngine {
     /// Keep-awake state. Ends a timer whose time is up.
-    pub fn keep_awake_state(&self) -> CoreCaffeineState {
-        self.core.keep_awake_state().into()
+    pub fn keep_awake_state(&self) -> CaffeineState {
+        self.core.keep_awake_state()
     }
 
     /// Manual keep-awake: on until turned off, or for `duration_seconds`.
@@ -17,10 +18,9 @@ impl AeronEngine {
         &self,
         active: bool,
         duration_seconds: Option<u64>,
-    ) -> Result<CoreCaffeineState, AeronEngineError> {
+    ) -> Result<CaffeineState, AeronEngineError> {
         self.core
             .set_keep_awake(active, duration_seconds)
-            .map(Into::into)
             .map_err(Into::into)
     }
 
@@ -30,14 +30,13 @@ impl AeronEngine {
         external_display_connected: bool,
         on_power_adapter: bool,
         wireless_display_streaming: bool,
-    ) -> Result<CoreCaffeineState, AeronEngineError> {
+    ) -> Result<CaffeineState, AeronEngineError> {
         self.core
             .set_keep_awake_conditions(KeepAwakeConditions {
                 external_display_connected,
                 on_power_adapter,
                 wireless_display_streaming,
             })
-            .map(Into::into)
             .map_err(Into::into)
     }
 }

@@ -9,10 +9,12 @@ use std::sync::Arc;
 
 use aeron_platform::AeronCore;
 
+use aeron_protocols::ddc::VcpValue;
+use aeron_protocols::models::{AppPreferences, BuiltinDisplayState, CaffeineState, GameModePolicy, GameModeState};
+
 use crate::{
-    AeronEngineError, CoreAccessoriesSnapshot, CoreAppPreferences, CoreBuiltinDisplayState,
-    CoreCaffeineState, CoreGameModePolicy, CoreGameModeState, CoreLowBatteryAlert, CoreTelemetry,
-    CoreVcpValue, EXPORTED_HOST_ACTION, KEEP_HOST_ACTION_EXPORT,
+    AeronEngineError, CoreAccessoriesSnapshot, CoreLowBatteryAlert, CoreTelemetry, EXPORTED_HOST_ACTION,
+    KEEP_HOST_ACTION_EXPORT,
 };
 
 /// Thread-safe UniFFI wrapper around `aeron_platform::AeronCore`.
@@ -35,7 +37,7 @@ impl AeronEngine {
     pub fn telemetry(&self) -> CoreTelemetry {
         let (wattage, thermals) = self.core.telemetry();
         CoreTelemetry {
-            wattage: wattage.into(),
+            wattage,
             thermals: thermals.into(),
         }
     }
@@ -79,16 +81,15 @@ impl AeronEngine {
 
     /// Turns the built-in screen off (only with an external monitor active) or back on. Quick: it
     /// doesn't refresh the displays, so it can run on the main thread.
-    pub fn switch_builtin_display(&self, enabled: bool) -> Result<CoreBuiltinDisplayState, AeronEngineError> {
+    pub fn switch_builtin_display(&self, enabled: bool) -> Result<BuiltinDisplayState, AeronEngineError> {
         self.core
             .switch_builtin_display(enabled)
-            .map(Into::into)
             .map_err(Into::into)
     }
 
     /// Whether there is a built-in screen, whether it's off, and whether it can be turned off.
-    pub fn builtin_display_state(&self) -> CoreBuiltinDisplayState {
-        self.core.builtin_display_state().into()
+    pub fn builtin_display_state(&self) -> BuiltinDisplayState {
+        self.core.builtin_display_state()
     }
 
     /// Whether the display answers DDC/CI. Blocks briefly; call off the main thread.
@@ -98,10 +99,8 @@ impl AeronEngine {
 
     /// Reads one DDC/CI value. Blocks for tens of milliseconds; call off the main thread. Level
     /// writes are scaled to the maximum read here, so read a level before setting it where possible.
-    pub fn read_display_vcp(&self, display_id: String, vcp: u8) -> Option<CoreVcpValue> {
-        self.core
-            .read_display_vcp(&display_id, vcp)
-            .map(|value| CoreVcpValue { current: value.current, max: value.max })
+    pub fn read_display_vcp(&self, display_id: String, vcp: u8) -> Option<VcpValue> {
+        self.core.read_display_vcp(&display_id, vcp)
     }
 
     /// The inputs the display lists. Takes a few seconds; call off the main thread and cache it.
@@ -123,22 +122,21 @@ impl AeronEngine {
     }
 
     /// Game Mode state. `refresh` skips the short cache.
-    pub fn game_mode(&self, refresh: bool) -> CoreGameModeState {
-        self.core.game_mode_state(refresh).into()
+    pub fn game_mode(&self, refresh: bool) -> GameModeState {
+        self.core.game_mode_state(refresh)
     }
 
-    pub fn set_game_mode(&self, policy: CoreGameModePolicy) -> Result<CoreGameModeState, AeronEngineError> {
+    pub fn set_game_mode(&self, policy: GameModePolicy) -> Result<GameModeState, AeronEngineError> {
         self.core
-            .set_game_mode(policy.into())
-            .map(Into::into)
+            .set_game_mode(policy)
             .map_err(Into::into)
     }
 
     /// Replaces the preferences and returns the keep-awake state they lead to. The file is
     /// written shortly after, so a dragged slider writes once.
-    pub fn set_preferences(&self, prefs: CoreAppPreferences) -> CoreCaffeineState {
-        self.core.set_preferences(prefs.into());
-        self.core.keep_awake_state().into()
+    pub fn set_preferences(&self, prefs: AppPreferences) -> CaffeineState {
+        self.core.set_preferences(prefs);
+        self.core.keep_awake_state()
     }
 
     pub fn prepare_for_termination(&self) {
