@@ -441,7 +441,7 @@ impl HidManager {
                     if let Some(rgb_idx) =
                         Self::resolve_feature(&dev, dev_idx, logitech_keyboard::FEATURE_RGB_EFFECTS)
                     {
-                        // Take host lighting control (same as G HUB & LogitechG515Connector.swift)
+                        // Take host lighting control, as G HUB does.
                         let host_ctrl = hidpp::make_long_packet(
                             dev_idx,
                             rgb_idx,

@@ -37,15 +37,10 @@ struct AccessoryFile {
     g_back: Option<AccessoryButtonAction>,
     g_forward: Option<AccessoryButtonAction>,
     g_saves_profile: Option<bool>,
-    #[serde(default)]
     g_dpi: Option<u16>,
-    #[serde(default)]
     g_report_rate_hz: Option<u16>,
-    #[serde(default)]
     g_triggers: Option<TriggerSettings>,
-    #[serde(default)]
     g_lighting: Option<RgbLighting>,
-    #[serde(default)]
     g_brightness: Option<u16>,
     keychron_back: Option<AccessoryButtonAction>,
     keychron_forward: Option<AccessoryButtonAction>,

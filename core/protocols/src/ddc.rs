@@ -1,5 +1,4 @@
 //! Pure DDC/CI (MCCS) packet encoding, decoding, VCP codes, and input source mapping.
-//! Ported directly from `platforms/macos/app/DDCController.swift`.
 
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +13,6 @@ pub mod vcp {
     pub const INPUT_SOURCE: u8 = 0x60;
     pub const AUDIO_SPEAKER_VOLUME: u8 = 0x62;
     pub const AUDIO_MUTE: u8 = 0x8D;
-    pub const POWER_MODE: u8 = 0xD6;
 }
 
 /// EDID-derived monitor identity that survives reconnects and reboots.

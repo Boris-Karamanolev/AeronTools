@@ -1,6 +1,5 @@
 //! Logitech G gaming mouse HID++ 2.0 features (Extended DPI, Extended Report Rate,
 //! Analog Triggers, Mouse Button Spy, Onboard Profiles with CRC-16/CCITT).
-//! Ported directly from `platforms/macos/app/LogitechGProtocol.swift`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -29,78 +28,6 @@ pub const REPORT_RATES_HZ: &[u16] = &[125, 250, 500, 1000, 2000, 4000, 8000];
 pub const TRIGGER_UNITS_PER_LEVEL: u8 = 4;
 pub const SUPPORTED_PROFILE_FORMAT: u8 = 0x08;
 pub const PROFILE_BUTTON_TABLE_OFFSET: usize = 48;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DpiSegment {
-    pub lower: u16,
-    pub upper: u16,
-    pub step: u16,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DpiRange {
-    pub segments: Vec<DpiSegment>,
-}
-
-impl DpiRange {
-    pub fn minimum(&self) -> u16 {
-        self.segments.first().map(|s| s.lower).unwrap_or(0)
-    }
-
-    pub fn maximum(&self) -> u16 {
-        self.segments.last().map(|s| s.upper).unwrap_or(0)
-    }
-
-    pub fn nearest_supported(&self, dpi: u16) -> u16 {
-        let clamped = dpi.clamp(self.minimum(), self.maximum());
-        let Some(seg) = self.segments.iter().find(|s| clamped <= s.upper) else {
-            return clamped;
-        };
-        let offset = ((clamped - seg.lower) + seg.step / 2) / seg.step * seg.step;
-        (seg.lower + offset).min(seg.upper)
-    }
-}
-
-pub fn parse_dpi_ranges(pages: &[Vec<u8>]) -> Option<DpiRange> {
-    let mut data = Vec::new();
-    for page in pages {
-        if page.len() >= 20 {
-            data.extend_from_slice(&page[7..20]);
-        }
-    }
-    let mut words = Vec::new();
-    let mut idx = 0;
-    while idx + 1 < data.len() {
-        let word = ((data[idx] as u16) << 8) | (data[idx + 1] as u16);
-        if word == 0 {
-            break;
-        }
-        words.push(word);
-        idx += 2;
-    }
-
-    let mut segments = Vec::new();
-    let mut previous: Option<u16> = None;
-    let mut pending_step: Option<u16> = None;
-    for word in words {
-        if word >= 0xE000 {
-            pending_step = Some(word & 0x1FFF);
-        } else {
-            if let (Some(lower), Some(step)) = (previous, pending_step) {
-                if step > 0 && word > lower {
-                    segments.push(DpiSegment {
-                        lower,
-                        upper: word,
-                        step,
-                    });
-                }
-            }
-            previous = Some(word);
-            pending_step = None;
-        }
-    }
-    (!segments.is_empty()).then_some(DpiRange { segments })
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SensorDpi {
@@ -180,25 +107,6 @@ pub fn set_trigger_params(key: u8, settings: TriggerSettings) -> [u8; 4] {
         rapid,
         settings.haptics.saturating_mul(TRIGGER_UNITS_PER_LEVEL),
     ]
-}
-
-pub fn parse_trigger_settings(reply: &[u8]) -> Option<TriggerSettings> {
-    if reply.len() < 8 {
-        return None;
-    }
-    let actuation = (reply[5] / TRIGGER_UNITS_PER_LEVEL).max(1);
-    let rapid_byte = reply[6];
-    let rapid_trigger = if rapid_byte & 0x01 != 0 {
-        (rapid_byte & !0x01) / TRIGGER_UNITS_PER_LEVEL
-    } else {
-        0
-    };
-    let haptics = reply[7] / TRIGGER_UNITS_PER_LEVEL;
-    Some(TriggerSettings {
-        actuation,
-        rapid_trigger,
-        haptics,
-    })
 }
 
 pub fn button_map(button_count: usize, silenced: &HashSet<usize>) -> Vec<u8> {
@@ -393,19 +301,6 @@ mod tests {
         assert!(has_valid_crc(&out));
         assert_eq!(out[0], 4); // 2000 Hz index
         assert_eq!(u16::from_le_bytes([out[4], out[5]]), 1600);
-    }
-
-    #[test]
-    fn trigger_settings_round_trip() {
-        let settings = TriggerSettings {
-            actuation: 6,
-            rapid_trigger: 3,
-            haptics: 4,
-        };
-        let params = set_trigger_params(0, settings);
-        let mut reply = [0u8; 20];
-        reply[4..8].copy_from_slice(&params);
-        assert_eq!(parse_trigger_settings(&reply), Some(settings));
     }
 }
 

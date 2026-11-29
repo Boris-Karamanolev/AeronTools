@@ -1,5 +1,4 @@
 //! Razer Thunderbolt 4 Dock Chroma 90-byte HID feature report protocol.
-//! Ported directly from `platforms/macos/app/RazerChromaProtocol.swift`.
 
 use serde::{Deserialize, Serialize};
 
