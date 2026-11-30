@@ -90,7 +90,19 @@ impl DeviceWrite {
                 pending.retain(|write| !matches!(write, DeviceWrite::MxSmartShift { .. }));
                 pending.push(self);
             }
-            other => pending.push(other),
+            DeviceWrite::GDpi { .. } => {
+                pending.retain(|write| !matches!(write, DeviceWrite::GDpi { .. }));
+                pending.push(self);
+            }
+            DeviceWrite::GReportRate(_) => {
+                pending.retain(|write| !matches!(write, DeviceWrite::GReportRate(_)));
+                pending.push(self);
+            }
+            DeviceWrite::GTriggers(_) => {
+                pending.retain(|write| !matches!(write, DeviceWrite::GTriggers(_)));
+                pending.push(self);
+            }
+            DeviceWrite::Reapply => pending.push(self),
         }
     }
 }
