@@ -57,7 +57,8 @@ pub(crate) fn write_g_triggers(dev: &dyn HidTransport, request: Request, index: 
 }
 
 /// The effects a G keyboard lists for its one lighting zone, with each one's index there, in the
-/// keyboard's order. `None` if the keyboard didn't say.
+/// keyboard's order. Off, which the app doesn't offer, is left out of the list. `None` if the
+/// keyboard didn't say.
 pub(crate) fn read_g_keyboard_effects(
     dev: &dyn HidTransport,
     request: Request,
@@ -79,7 +80,7 @@ pub(crate) fn read_g_keyboard_effects(
             continue;
         };
         indices.insert(effect, effect_index);
-        if !offered.contains(&effect) {
+        if effect.is_offered() && !offered.contains(&effect) {
             offered.push(effect);
         }
     }
@@ -108,11 +109,12 @@ pub(crate) fn write_g_keyboard_effect(
     effect_indices: &HashMap<RgbEffect, u8>,
     lighting: &RgbLighting,
 ) {
+    let lighting = lighting.offered();
     let Some(&effect_index) = effect_indices.get(&lighting.effect) else {
         return;
     };
     let host = hidpp::make_long_packet(index, rgb_feature, 5, SOFTWARE_ID, &logitech_keyboard::HOST_LIGHTING_CONTROL);
     let _ = request(dev, &host);
-    let params = logitech_keyboard::set_rgb_effect_params(G_LIGHTING_ZONE, effect_index, lighting);
+    let params = logitech_keyboard::set_rgb_effect_params(G_LIGHTING_ZONE, effect_index, &lighting);
     let _ = request(dev, &hidpp::make_long_packet(index, rgb_feature, 1, SOFTWARE_ID, &params));
 }

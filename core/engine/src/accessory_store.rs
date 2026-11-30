@@ -132,7 +132,8 @@ pub(crate) fn apply_from(path: &Path, state: &mut AccessoriesSnapshot) -> Stored
         state.logitech_g_mouse.triggers = Some(triggers);
     }
     if let Some(lighting) = saved.g_lighting {
-        state.logitech_g_keyboard.lighting = lighting;
+        // Off was offered once; it is Fixed now.
+        state.logitech_g_keyboard.lighting = lighting.offered();
     }
     if let Some(brightness) = saved.g_brightness {
         state.logitech_g_keyboard.brightness = brightness;
@@ -236,6 +237,7 @@ mod tests {
     use std::fs;
     use std::thread;
 
+    use aeron_protocols::logitech_keyboard::RgbEffect;
     use aeron_protocols::models::MxThumbwheelAction;
 
     use super::*;
@@ -320,6 +322,21 @@ mod tests {
         apply_from(&path, &mut loaded);
         assert_eq!(loaded.mx_master.dpi, 1600);
         assert_eq!(dir.file_names(), ["accessories.json"]);
+    }
+
+    #[test]
+    fn a_saved_g_keyboard_off_loads_as_fixed() {
+        let dir = TempDir::new();
+        let path = dir.file("accessories.json");
+        let saved = r#"{"version": 2, "g_lighting": {"effect": "off", "color": {"red": 1, "green": 2, "blue": 3}, "speed": 4}, "g_brightness": 0}"#;
+        fs::write(&path, saved).unwrap();
+
+        let mut state = default_accessories_snapshot();
+        assert!(apply_from(&path, &mut state).g_lighting);
+        let lighting = state.logitech_g_keyboard.lighting;
+        assert_eq!(lighting.effect, RgbEffect::Fixed);
+        assert_eq!((lighting.color.red, lighting.color.green, lighting.color.blue, lighting.speed), (1, 2, 3, 4));
+        assert_eq!(state.logitech_g_keyboard.brightness, 0, "brightness is what turns it off");
     }
 
     #[test]

@@ -12,7 +12,7 @@ use aeron_protocols::hidpp;
 use aeron_protocols::logitech_keyboard::{self, RgbColor, RgbEffect, RgbLighting};
 use hidapi::{BusType, HidResult};
 
-use super::{ChangeHook, HidManager, ScanSeen};
+use super::{default_accessories_snapshot, ChangeHook, HidManager, ScanSeen};
 use crate::hid_input::{GKeyboardLive, GLighting, G_LIGHTING_ANSWER_QUIET};
 use crate::hid_transport::replay::Scripted;
 use crate::hid_transport::HidTransport;
@@ -165,7 +165,7 @@ fn a_g515_is_offered_its_effects_and_sent_the_chosen_one() {
     assert_eq!(state.name, "G515 LS TKL");
     assert_eq!(
         state.supported_effects,
-        [RgbEffect::Off, RgbEffect::Fixed, RgbEffect::Breathing, RgbEffect::ColorCycle, RgbEffect::ColorWave]
+        [RgbEffect::Fixed, RgbEffect::Breathing, RgbEffect::ColorCycle, RgbEffect::ColorWave]
     );
     assert_eq!(state.max_brightness, 100);
     assert!(state.game_mode_on);
@@ -174,6 +174,22 @@ fn a_g515_is_offered_its_effects_and_sent_the_chosen_one() {
     assert_eq!(lighting_writes(&writes), answer(FIXED_SLOT, &lighting), "host control, then Fixed at slot 1");
     assert!(requests_to(&writes, PER_KEY_LIGHTING).is_empty());
     assert_eq!(brightness_writes(&writes), [40], "the stored brightness is sent");
+}
+
+#[test]
+fn off_is_never_offered_and_an_old_stored_off_is_sent_as_fixed() {
+    // The keyboard lists Off (slot 0); brightness turns the lighting off instead.
+    assert!(!default_accessories_snapshot().logitech_g_keyboard.supported_effects.contains(&RgbEffect::Off));
+    let keyboard = g515(Arc::new(AtomicBool::new(false)));
+    let mut manager = scan_with(&keyboard, RgbEffect::Off);
+    assert!(!manager.state.logitech_g_keyboard.supported_effects.contains(&RgbEffect::Off));
+    let fixed = RgbLighting { effect: RgbEffect::Fixed, ..manager.state.logitech_g_keyboard.lighting };
+    assert_eq!(lighting_writes(&keyboard.writes()), answer(FIXED_SLOT, &fixed));
+
+    // Chosen by a client that still offers it, it is kept and shown as Fixed.
+    manager.logitech_g_keyboard_path = None;
+    manager.set_g_keyboard_lighting(40, RgbLighting { effect: RgbEffect::Off, ..fixed });
+    assert_eq!(manager.state.logitech_g_keyboard.lighting, fixed);
 }
 
 #[test]

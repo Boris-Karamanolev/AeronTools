@@ -765,8 +765,8 @@ pub fn default_accessories_snapshot() -> AccessoriesSnapshot {
             brightness: 100,
             max_brightness: 100,
             lighting: default_rgb_lighting(),
+            // No Off: brightness turns the lighting off.
             supported_effects: vec![
-                RgbEffect::Off,
                 RgbEffect::Fixed,
                 RgbEffect::Breathing,
                 RgbEffect::ColorCycle,
