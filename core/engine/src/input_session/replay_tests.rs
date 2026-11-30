@@ -9,7 +9,7 @@ use aeron_protocols::models::AccessoryButtonAction;
 use aeron_protocols::trace::{fixture, Exchange, Incoming, Trace};
 
 use super::apply::{perform_write, send_control};
-use super::discovery::resolve;
+use super::discovery::{discover, resolve};
 use super::exchange::exchange;
 use super::g_profile::save_g_profile;
 use super::session::{is_own_reply, note_link_event, start};
@@ -335,4 +335,71 @@ fn every_request_goes_out_under_a_software_id_from_1_to_15_and_is_answered_as_bu
     assert!(ids.iter().all(|id| (1..=15).contains(id)), "never 0: {ids:?}");
     assert!(ids.windows(2).all(|pair| pair[0] != pair[1]), "{ids:?}");
     assert!((1..=15).all(|id| ids.contains(&id)), "{ids:?}");
+}
+
+#[test]
+fn discovery_keeps_the_indices_it_knows_when_a_lookup_times_out() {
+    let mut live = runtime();
+    let mut mx = mx_master(1);
+    mx.features.reprog = Some(0x08);
+    mx.features.wheel = Some(0x0B);
+    mx.features.thumb = Some(0x0C);
+    mx.features.dpi = Some(0x09);
+    mx.features.smart = Some(0x0A);
+    mx.features.smart_enhanced = true;
+    mx.battery.unified = Some(0x06);
+    mx.dirty = false;
+    live.mx = Some(mx);
+    let mut keyboard = KeyboardLive::new(2, HashMap::new());
+    keyboard.reprog = Some(0x09);
+    keyboard.backlight_feature = Some(0x0E);
+    keyboard.battery.unified = Some(0x07);
+    keyboard.dirty = false;
+    live.keyboard = Some(keyboard);
+    let mut mouse = g502(3);
+    mouse.spy = Some(0x0D);
+    mouse.battery.legacy = Some(0x05);
+    mouse.dirty = false;
+    live.g_mouse = Some(mouse);
+
+    // The receiver reports a link, discovery runs again, and nothing answers in time.
+    let asleep = Scripted::new(|_: &[u8]| Vec::new());
+    discover(&asleep, &mut live);
+    assert!(asleep.writes().len() >= 12, "every lookup was tried");
+
+    let mx = live.mx.as_ref().unwrap();
+    assert_eq!(mx.features.reprog, Some(0x08));
+    assert_eq!(mx.features.wheel, Some(0x0B), "or scroll events from the still-diverted wheel are dropped");
+    assert_eq!(mx.features.thumb, Some(0x0C));
+    assert_eq!(mx.features.dpi, Some(0x09));
+    assert_eq!((mx.features.smart, mx.features.smart_enhanced), (Some(0x0A), true));
+    assert_eq!((mx.battery.unified, mx.battery.legacy), (Some(0x06), None));
+    assert!(!mx.dirty, "nothing was gained");
+    let keyboard = live.keyboard.as_ref().unwrap();
+    assert_eq!((keyboard.reprog, keyboard.backlight_feature, keyboard.battery.unified), (Some(0x09), Some(0x0E), Some(0x07)));
+    assert!(!keyboard.dirty);
+    let mouse = live.g_mouse.as_ref().unwrap();
+    assert_eq!((mouse.spy, mouse.battery.legacy), (Some(0x0D), Some(0x05)));
+    assert!(!mouse.dirty);
+}
+
+#[test]
+fn discovery_still_takes_an_index_the_device_reports() {
+    // Plain SmartShift is asked for only while no SmartShift index is known.
+    let device = Scripted::new(|request: &[u8]| {
+        let index = match u16::from_be_bytes([request[4], request[5]]) {
+            hidpp::FEATURE_HI_RES_WHEEL => 0x0B,
+            hidpp::FEATURE_SMART_SHIFT => 0x0A,
+            _ => 0,
+        };
+        vec![feature_index_answer(request, index)]
+    });
+    let mut live = runtime();
+    let mut mx = mx_master(1);
+    mx.dirty = false;
+    live.mx = Some(mx);
+    discover(&device, &mut live);
+    let mx = live.mx.as_ref().unwrap();
+    assert_eq!((mx.features.wheel, mx.features.smart, mx.features.smart_enhanced), (Some(0x0B), Some(0x0A), false));
+    assert!(mx.dirty, "a feature was gained, so the settings are applied again");
 }

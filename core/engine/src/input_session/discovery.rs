@@ -17,21 +17,27 @@ fn gained(before: Option<u8>, after: Option<u8>) -> bool {
     before.is_none() && after.is_some()
 }
 
+/// Discovery runs again whenever a device links up, and a device still waking can miss a lookup.
+/// A feature's index is fixed by the firmware, so an index already known is kept when a lookup
+/// gets no answer: forgetting the wheel's would drop its scroll events while it is still diverted.
 pub(super) fn discover(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
     if let Some(mx) = live.mx.as_mut() {
         let index = mx.device_index;
         let before = mx.features;
-        mx.features.reprog = resolve(dev, index, hidpp::FEATURE_REPROG_CONTROLS_V4);
-        mx.features.wheel = resolve(dev, index, hidpp::FEATURE_HI_RES_WHEEL);
-        mx.features.thumb = resolve(dev, index, hidpp::FEATURE_THUMBWHEEL);
-        mx.features.dpi = resolve(dev, index, hidpp::FEATURE_ADJUSTABLE_DPI);
+        mx.features.reprog = resolve(dev, index, hidpp::FEATURE_REPROG_CONTROLS_V4).or(before.reprog);
+        mx.features.wheel = resolve(dev, index, hidpp::FEATURE_HI_RES_WHEEL).or(before.wheel);
+        mx.features.thumb = resolve(dev, index, hidpp::FEATURE_THUMBWHEEL).or(before.thumb);
+        mx.features.dpi = resolve(dev, index, hidpp::FEATURE_ADJUSTABLE_DPI).or(before.dpi);
         let battery_gained = resolve_battery(dev, index, &mut mx.battery);
         if let Some(enhanced) = resolve(dev, index, hidpp::FEATURE_SMART_SHIFT_ENHANCED) {
             mx.features.smart = Some(enhanced);
             mx.features.smart_enhanced = true;
-        } else if mx.features.smart.is_none() || before.smart_enhanced {
-            mx.features.smart = resolve(dev, index, hidpp::FEATURE_SMART_SHIFT);
-            mx.features.smart_enhanced = false;
+        } else if before.smart.is_none() {
+            // Only a mouse with no SmartShift index yet is asked for the older feature.
+            if let Some(plain) = resolve(dev, index, hidpp::FEATURE_SMART_SHIFT) {
+                mx.features.smart = Some(plain);
+                mx.features.smart_enhanced = false;
+            }
         }
         if gained(before.reprog, mx.features.reprog)
             || gained(before.wheel, mx.features.wheel)
@@ -46,7 +52,7 @@ pub(super) fn discover(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
     if let Some(keyboard) = live.keyboard.as_mut() {
         let index = keyboard.device_index;
         let before_reprog = keyboard.reprog;
-        keyboard.reprog = resolve(dev, index, hidpp::FEATURE_REPROG_CONTROLS_V4);
+        keyboard.reprog = resolve(dev, index, hidpp::FEATURE_REPROG_CONTROLS_V4).or(before_reprog);
         keyboard.backlight_feature =
             resolve(dev, index, logitech_keyboard::FEATURE_BACKLIGHT).or(keyboard.backlight_feature);
         let battery_gained = resolve_battery(dev, index, &mut keyboard.battery);
@@ -62,7 +68,7 @@ pub(super) fn discover(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
     if let Some(mouse) = live.g_mouse.as_mut() {
         let index = mouse.device_index;
         let before_spy = mouse.spy;
-        mouse.spy = resolve(dev, index, logitech_g::FEATURE_MOUSE_BUTTON_SPY);
+        mouse.spy = resolve(dev, index, logitech_g::FEATURE_MOUSE_BUTTON_SPY).or(before_spy);
         let battery_gained = resolve_battery(dev, index, &mut mouse.battery);
         if let Some(feature) = mouse.spy {
             let packet = hidpp::make_long_packet(index, feature, 0, SOFTWARE_ID, &[]);
@@ -81,8 +87,8 @@ pub(super) fn discover(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
 /// Looks up the battery features. True if one answered that hadn't before.
 fn resolve_battery(dev: &dyn HidTransport, index: u8, battery: &mut BatteryLive) -> bool {
     let before = *battery;
-    battery.unified = resolve(dev, index, hidpp::FEATURE_UNIFIED_BATTERY);
-    battery.legacy = resolve(dev, index, hidpp::FEATURE_BATTERY_STATUS);
+    battery.unified = resolve(dev, index, hidpp::FEATURE_UNIFIED_BATTERY).or(before.unified);
+    battery.legacy = resolve(dev, index, hidpp::FEATURE_BATTERY_STATUS).or(before.legacy);
     gained(before.unified, battery.unified) || gained(before.legacy, battery.legacy)
 }
 
