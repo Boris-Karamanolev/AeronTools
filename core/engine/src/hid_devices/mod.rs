@@ -614,6 +614,7 @@ impl HidManager {
                     .unwrap_or_default();
                 mouse.reapply_dpi = self.stored.g_dpi;
                 mouse.reapply_rate = self.stored.g_report_rate;
+                mouse.reapply_triggers = self.stored.g_triggers;
                 mouse.saves_profile = self.state.logitech_g_mouse.saves_to_onboard_profile;
                 mouse.profile_dirty = true;
                 mouse

@@ -27,6 +27,7 @@ fn g_binding(action: AccessoryButtonAction, button: usize) -> [u8; 4] {
     logitech_g::mouse_button_binding(button)
 }
 
+/// Patches the active profile with the side-button bindings and the settings the user chose.
 pub(super) fn save_g_profile(dev: &dyn HidTransport, mouse: &GMouseLive) -> bool {
     let Some(feature) = resolve(dev, mouse.device_index, logitech_g::FEATURE_ONBOARD_PROFILES) else {
         return false;
@@ -63,10 +64,15 @@ pub(super) fn save_g_profile(dev: &dyn HidTransport, mouse: &GMouseLive) -> bool
     let mut bindings = HashMap::new();
     bindings.insert(SIDE_BUTTON_BACK, g_binding(mouse.back, SIDE_BUTTON_BACK));
     bindings.insert(SIDE_BUTTON_FORWARD, g_binding(mouse.forward, SIDE_BUTTON_FORWARD));
+    // The profile holds what the user set up on the mouse or in G HUB. Only the settings chosen
+    // in this app go into it, and trigger settings only into a mouse that has analog triggers:
+    // on any other, those bytes mean something else.
+    let has_triggers = mouse.reapply_triggers
+        && resolve(dev, mouse.device_index, logitech_g::FEATURE_ANALOG_TRIGGERS).is_some();
     let patch = logitech_g::ProfilePatch {
-        dpi: Some(mouse.dpi),
-        report_rate_hz: Some(mouse.report_rate_hz),
-        triggers: Some(mouse.triggers),
+        dpi: mouse.reapply_dpi.then_some(mouse.dpi),
+        report_rate_hz: mouse.reapply_rate.then_some(mouse.report_rate_hz),
+        triggers: has_triggers.then_some(mouse.triggers),
         button_bindings: bindings,
     };
     let Some(patched) = logitech_g::patched_profile_sector(&original, &patch) else {

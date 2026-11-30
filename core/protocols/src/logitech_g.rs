@@ -233,6 +233,8 @@ pub fn has_valid_crc(sector: &[u8]) -> bool {
     profile_crc(&sector[..sector.len() - 2]) == stored
 }
 
+/// What to change in a profile sector. A `None` leaves that setting's bytes as they are: the
+/// profile is the user's (and G HUB's), so only what the user chose in this app is written.
 #[derive(Debug, Clone, Default)]
 pub struct ProfilePatch {
     pub dpi: Option<u16>,
@@ -373,7 +375,6 @@ mod replay_tests {
         assert_eq!(index(FEATURE_EXTENDED_DPI), Some(0x0A));
         assert_eq!(index(FEATURE_EXTENDED_REPORT_RATE), Some(0x0B));
         assert_eq!(index(FEATURE_ONBOARD_PROFILES), Some(0x0C));
-        assert_eq!(index(FEATURE_ANALOG_TRIGGERS), None);
 
         let dpi = trace.reply_to(&hidpp::make_long_packet(1, 0x0A, 5, SOFTWARE_ID, &[0])).unwrap();
         assert_eq!(parse_sensor_dpi(dpi), Some(SensorDpi { dpi: 2400, lift_off_distance: 2 }));
@@ -414,10 +415,11 @@ mod replay_tests {
         assert!(has_valid_crc(&original));
         assert_eq!(&original[60..64], &key_binding(0x4F, 0), "back button bound to a key");
 
+        // The user chose a DPI and a report rate but no trigger settings.
         let patch = ProfilePatch {
             dpi: Some(2400),
             report_rate_hz: Some(1000),
-            triggers: Some(TriggerSettings::default()),
+            triggers: None,
             button_bindings: HashMap::from([
                 (SIDE_BUTTON_BACK, mouse_button_binding(SIDE_BUTTON_BACK)),
                 (SIDE_BUTTON_FORWARD, mouse_button_binding(SIDE_BUTTON_FORWARD)),
@@ -425,6 +427,7 @@ mod replay_tests {
         };
         let patched = patched_profile_sector(&original, &patch).unwrap();
         assert!(has_valid_crc(&patched));
+        assert_eq!(patched[38..44], original[38..44], "the trigger bytes are left as they were");
         assert_eq!(sector(&trace, 1), patched, "read-back differs from the patch");
 
         let start = hidpp::make_long_packet(1, 0x0C, 6, SOFTWARE_ID, &write_memory_start_params(1, 255));
