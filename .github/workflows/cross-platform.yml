@@ -33,14 +33,25 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          # The whole history, so a tag can be checked against main below.
-          fetch-depth: 0
       - name: Check every model field is handled on each frontend
         run: node scripts/parity/check.mjs --report
       - name: Check types.ts, the actions and the Steam Deck routes against the Rust
         run: node scripts/parity/check-types.mjs
-      # The release job needs this one, so a tag that fails here publishes nothing.
+
+  # Every build job needs this one, so a tag that is off main, or names the wrong version, builds
+  # nothing, asks SignPath for nothing and publishes nothing. It is its own job, not part of
+  # feature-parity, so that a pull request's builds wait only for a job with nothing to do, and
+  # still run and report when a parity check fails.
+  release-gate:
+    name: Release tag is on main and names the version
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          # The whole history, so the tag can be checked against main below.
+          fetch-depth: 0
       - name: Check the tag names the version in the tree and is on main
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -54,6 +65,7 @@ jobs:
 
   build-cross-platform:
     name: Build (${{ matrix.target_label }})
+    needs: release-gate
     strategy:
       fail-fast: false
       matrix:
@@ -105,10 +117,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Run protocol, platform & FFI unit tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Build headless daemon (aeron-daemon)
-        run: cargo build --release -p aeron-daemon
+        run: cargo build --release --locked -p aeron-daemon
 
       - name: Install desktop frontend dependencies
         working-directory: ui
@@ -137,6 +149,14 @@ jobs:
         run: |
           npm run build
           test -f dist/index.js
+
+      # Steam's page has no import map: a bare `import … from "react"` or "@decky/ui" in the
+      # bundle means the panel never loads. This also checks package.json says "type": "module",
+      # which is what makes Decky Loader import the bundle instead of eval-ing it.
+      - name: Check the Decky bundle can load inside Steam
+        if: matrix.os == 'ubuntu-22.04'
+        working-directory: platforms/steamos/decky
+        run: npm run check-bundle
 
       - name: Build Linux desktop AppImage
         if: matrix.os == 'ubuntu-22.04'
@@ -170,7 +190,9 @@ jobs:
           cp platforms/steamos/install/aeron-daemon.service "$stage/aeron-daemon.service"
           cp platforms/steamos/install/99-aeron-tools.rules "$stage/99-aeron-tools.rules"
           cp platforms/steamos/install/INSTALL.txt "$stage/INSTALL.txt"
-          cp platforms/steamos/decky/main.py platforms/steamos/decky/plugin.json "$stage/decky/"
+          # Decky Loader reads package.json beside plugin.json for the version and the module type.
+          cp platforms/steamos/decky/main.py platforms/steamos/decky/plugin.json \
+            platforms/steamos/decky/package.json "$stage/decky/"
           cp platforms/steamos/decky/dist/index.js "$stage/decky/dist/index.js"
           chmod +x "$stage/Aeron-Tools.AppImage" "$stage/aeron-daemon" "$stage/install-steamos.sh"
           tar -czf release-assets/Aeron-Tools-Linux.tar.gz -C "$stage" .
@@ -254,6 +276,19 @@ jobs:
           Move-Item -Force $signed release-assets/Aeron-Tools-Windows.exe
           Remove-Item -Recurse -Force release-assets/signed
 
+      # The release job runs on Linux, which cannot check Authenticode, so the exe is checked here
+      # before it is uploaded under the name the release job downloads.
+      - name: Verify the Authenticode signature
+        if: steps.upload-unsigned-windows.outcome == 'success'
+        shell: pwsh
+        run: |
+          $signature = Get-AuthenticodeSignature release-assets/Aeron-Tools-Windows.exe
+          Write-Host "Status: $($signature.Status) ($($signature.StatusMessage))"
+          Write-Host "Signer: $($signature.SignerCertificate.Subject)"
+          if ($signature.Status -ne 'Valid') {
+            throw "Aeron-Tools-Windows.exe is not validly signed: $($signature.Status)"
+          }
+
       - name: Upload Windows artifact
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -264,6 +299,7 @@ jobs:
 
   build-macos-swift:
     name: Build (macOS arm64)
+    needs: release-gate
     runs-on: macos-latest
     timeout-minutes: 90
 
@@ -294,7 +330,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Run Rust workspace unit tests (including macOS backend & aeron-ffi)
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Build arm64 Rust UniFFI library & Swift bindings
         run: ./platforms/macos/ffi/build-xcframework.sh
@@ -379,7 +415,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [feature-parity, build-cross-platform, build-macos-swift]
+    needs: [release-gate, feature-parity, build-cross-platform, build-macos-swift]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -388,11 +424,24 @@ jobs:
       contents: write
 
     steps:
-      - name: Download all platform artifacts
+      # Each artifact is downloaded by name. Downloading everything would also fetch
+      # aeron-tools-windows-unsigned, whose exe has the same file name as the signed one and could
+      # overwrite it.
+      - name: Download the macOS artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          name: aeron-tools-macos
           path: all-assets
-          merge-multiple: true
+      - name: Download the Linux artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: aeron-tools-linux
+          path: all-assets
+      - name: Download the Windows artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: aeron-tools-windows
+          path: all-assets
 
       - name: List release assets
         run: |
