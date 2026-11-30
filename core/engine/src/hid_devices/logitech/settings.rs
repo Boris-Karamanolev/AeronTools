@@ -400,7 +400,7 @@ impl HidManager {
                     keyboard.chosen = Some(chosen);
                 }
             });
-            self.enqueue(path, DeviceWrite::GKeyboardLighting { brightness: true, effect: resend_effect });
+            self.enqueue(path, DeviceWrite::GKeyboardLighting { brightness: true, effect: resend_effect, idle: false });
             return;
         }
         if let Some(dev) = self.open_path(path) {
@@ -434,7 +434,7 @@ impl HidManager {
         }
         if let Some(feature) = Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_RGB_EFFECTS) {
             let indices = &self.g_keyboard_effect_indices;
-            writes::write_g_keyboard_effect(dev, Self::hidpp_request, dev_idx, feature, indices, lighting);
+            writes::write_g_keyboard_effect(dev, Self::hidpp_request, dev_idx, feature, indices, lighting, false);
         }
     }
 
@@ -472,7 +472,7 @@ impl HidManager {
             .clone()
             .filter(|(path, index)| *index == dev_idx && self.follows_g_keyboard(path, dev_idx))
         {
-            self.enqueue(&path, DeviceWrite::GKeyboardLighting { brightness: true, effect: true });
+            self.enqueue(&path, DeviceWrite::GKeyboardLighting { brightness: true, effect: true, idle: false });
             return;
         }
         let keyboard = &self.state.logitech_g_keyboard;

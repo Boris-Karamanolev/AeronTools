@@ -130,6 +130,15 @@ fn answer(slot: u8, lighting: &RgbLighting) -> [(u8, Vec<u8>); 2] {
     ]
 }
 
+/// The answer to the keyboard reporting it went idle: idle acknowledged, as G HUB does, then the
+/// effect.
+fn answer_idle(slot: u8, lighting: &RgbLighting) -> [(u8, Vec<u8>); 2] {
+    [
+        (5, logitech_keyboard::IDLE_LIGHTING_CONTROL.to_vec()),
+        (1, logitech_keyboard::set_rgb_effect_params(0, slot, lighting)),
+    ]
+}
+
 /// The brightness levels written, in order.
 fn brightness_writes(writes: &[Vec<u8>]) -> Vec<u16> {
     requests_to(writes, BRIGHTNESS)
@@ -405,12 +414,12 @@ fn a_burst_of_lighting_requests_is_answered_once_with_the_chosen_effect() {
     let listening = Listening::start_with(&Arc::new(AtomicBool::new(false)), Some(wave));
     assert!(listening.lighting_writes().is_empty(), "the scan sends the lighting, not the session's start");
 
-    // The keyboard fell back to its onboard lighting and asks, again and again.
+    // The keyboard reports going idle, again and again until answered.
     for _ in 0..5 {
         listening.send(LIGHTING_REQUEST);
     }
     listening.wait_for_changes(2);
-    let once = answer(COLOR_WAVE_SLOT, &wave.lighting);
+    let once = answer_idle(COLOR_WAVE_SLOT, &wave.lighting);
     assert_eq!(listening.lighting_writes(), once);
     assert!(brightness_writes(&(listening.writes)()).is_empty(), "the brightness is the keyboard's to keep");
 
@@ -420,6 +429,28 @@ fn a_burst_of_lighting_requests_is_answered_once_with_the_chosen_effect() {
     listening.send(LIGHTING_REQUEST);
     listening.wait_for_changes(3);
     assert_eq!(listening.lighting_writes(), [once.clone(), once].concat());
+}
+
+#[test]
+fn idle_is_acknowledged_and_a_key_press_after_it_takes_the_lighting_back() {
+    // What G HUB does on a G515: idle (`… 10 00`) gets function 5 `01 03 03`; the key press that
+    // ends it (`… 10 01`) gets function 5 `01 03 05`; each with the effect.
+    let mut keyboard = GKeyboardLive::new(KEYBOARD);
+    keyboard.rgb_feature = Some(RGB_EFFECTS);
+    keyboard.chosen = Some(chosen(RgbEffect::Fixed));
+    let start = std::time::Instant::now();
+    let report = |activity: u8| {
+        let mut report = vec![0u8; 20];
+        report[..5].copy_from_slice(&[0x11, KEYBOARD, RGB_EFFECTS, 0x10, activity]);
+        report
+    };
+    let idle = keyboard.handle_report(&report(0x00), start);
+    assert!(idle.reapply_effect && idle.idle);
+    // A key press 50 ms later is a change of state: answered at once, as active.
+    let active = keyboard.handle_report(&report(0x01), start + Duration::from_millis(50));
+    assert!(active.reapply_effect && !active.idle);
+    // The same report again straight after is not.
+    assert!(!keyboard.handle_report(&report(0x01), start + Duration::from_millis(60)).reapply_effect);
 }
 
 #[test]
@@ -437,7 +468,8 @@ fn a_keyboard_that_keeps_asking_is_answered_a_few_times_then_left() {
     let answered: Vec<bool> = (0..6u32)
         .map(|n| keyboard.handle_report(&request, start + step * n).reapply_effect)
         .collect();
-    let expected: Vec<bool> = (0..6).map(|n| n < G_LIGHTING_ANSWERS_PER_WINDOW).collect();
+    // The first report is a change of state, always answered; repeats of it are capped.
+    let expected: Vec<bool> = (0..6).map(|n| n <= G_LIGHTING_ANSWERS_PER_WINDOW).collect();
     assert_eq!(answered, expected);
 
     // The Game Mode key still puts the lighting back.
@@ -481,7 +513,7 @@ fn timing_events_and_replies_are_not_lighting_requests() {
     // The keyboard's own request is still answered: none of those counted as one.
     listening.send(LIGHTING_REQUEST);
     listening.wait_for_changes(2);
-    assert_eq!(listening.lighting_writes(), answer(COLOR_WAVE_SLOT, &wave.lighting));
+    assert_eq!(listening.lighting_writes(), answer_idle(COLOR_WAVE_SLOT, &wave.lighting));
 }
 
 #[test]
@@ -495,15 +527,17 @@ fn a_game_mode_switch_puts_the_chosen_lighting_back() {
     assert!(listening.game_mode_on());
     assert_eq!(listening.lighting_writes(), once);
 
-    // The keyboard asking right after is answered already.
+    // The keyboard going idle right after is a change of state: idle is acknowledged.
     listening.send(LIGHTING_REQUEST);
-    assert_eq!(listening.lighting_writes(), once);
+    listening.wait_for_changes(3);
+    let idle_once = answer_idle(BREATHING_SLOT, &breathing.lighting);
+    assert_eq!(listening.lighting_writes(), [once.clone(), idle_once.clone()].concat());
 
     // Every switch loads that mode's onboard lighting, however soon after the last.
     listening.send([0x11, KEYBOARD, GAME_MODE, 0x00, 0x00]);
-    listening.wait_for_changes(3);
+    listening.wait_for_changes(4);
     assert!(!listening.game_mode_on());
-    assert_eq!(listening.lighting_writes(), [once.clone(), once].concat());
+    assert_eq!(listening.lighting_writes(), [once.clone(), idle_once, once].concat());
 }
 
 #[test]
@@ -540,7 +574,8 @@ fn the_setter_sends_through_the_session_which_keeps_the_newest_lighting() {
     listening.send(LIGHTING_REQUEST);
     listening.wait_for_changes(5);
     let wave_once = answer(COLOR_WAVE_SLOT, &wave);
-    assert_eq!(listening.lighting_writes(), [red_once, wave_once.clone(), wave_once].concat());
+    let wave_idle = answer_idle(COLOR_WAVE_SLOT, &wave);
+    assert_eq!(listening.lighting_writes(), [red_once, wave_once, wave_idle].concat());
 }
 
 #[test]
@@ -558,6 +593,6 @@ fn a_recorded_burst_is_answered_at_its_start_and_while_it_keeps_on() {
         .into_iter()
         .filter(|ms| keyboard.handle_report(&report, start + Duration::from_millis(*ms)).reapply_effect)
         .collect();
-    // Answered at the start and while it keeps on, up to the cap on answers per minute.
-    assert_eq!(answered, [0, 970, 1970]);
+    // Answered at the start (a change of state) and while it keeps on, up to the cap on repeats.
+    assert_eq!(answered, [0, 970, 1970, 3967]);
 }

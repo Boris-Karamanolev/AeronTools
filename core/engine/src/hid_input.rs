@@ -591,6 +591,9 @@ pub struct GKeyboardReport {
     /// The keyboard is showing its onboard lighting: take lighting control back and send the
     /// chosen effect again.
     pub reapply_effect: bool,
+    /// The keyboard reported going idle: the answer acknowledges idle instead of taking active
+    /// control.
+    pub idle: bool,
 }
 
 /// A G keyboard on a session: the state of its Game Mode key, and the lighting the user chose,
@@ -614,6 +617,8 @@ pub struct GKeyboardLive {
     pub relinked: bool,
     /// When the session last took the lighting back.
     last_answer: Option<Instant>,
+    /// The keyboard's last reported activity, as answered: `Some(true)` active, `Some(false)` idle.
+    last_activity: Option<bool>,
     /// When the keyboard's own lighting requests were answered, within the last window.
     request_answers: Vec<Instant>,
 }
@@ -630,6 +635,7 @@ impl GKeyboardLive {
             chosen: None,
             relinked: false,
             last_answer: None,
+            last_activity: None,
             request_answers: Vec::new(),
         }
     }
@@ -654,11 +660,22 @@ impl GKeyboardLive {
             // Switching loads that mode's lighting from the keyboard's onboard profile (set in
             // G HUB), so the chosen lighting is put back on every switch.
             outcome.reapply_effect = self.take_lighting_back(now, false);
-        } else if self
+        } else if let Some(feature) = self
             .rgb_feature
-            .is_some_and(|feature| logitech_keyboard::is_lighting_request(report, self.device_index, feature))
+            .filter(|&feature| logitech_keyboard::is_lighting_request(report, self.device_index, feature))
         {
-            outcome.reapply_effect = self.take_lighting_back(now, true);
+            // The report says whether the keyboard went idle or active. A change is always
+            // answered, the way that state needs; a repeat of the same state is debounced and
+            // capped as before.
+            let active = logitech_keyboard::lighting_activity(report, self.device_index, feature).unwrap_or(true);
+            outcome.idle = !active;
+            if self.last_activity != Some(active) && self.chosen.is_some() {
+                self.last_activity = Some(active);
+                self.last_answer = Some(now);
+                outcome.reapply_effect = true;
+            } else {
+                outcome.reapply_effect = self.take_lighting_back(now, true);
+            }
         }
         if outcome.reapply_effect || outcome.game_mode_changed {
             tracing::debug!(?outcome, "G keyboard: lighting request answered or Game Mode changed");
@@ -691,6 +708,10 @@ impl GKeyboardLive {
                 return false;
             }
             self.request_answers.push(now);
+        }
+        if !debounce {
+            // Game Mode and link-up put the lighting back as active.
+            self.last_activity = Some(true);
         }
         self.last_answer = Some(now);
         true

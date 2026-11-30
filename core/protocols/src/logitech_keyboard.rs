@@ -15,6 +15,11 @@ pub const FEATURE_GAME_MODE: u16 = 0x4523;
 /// profile's lighting.
 pub const HOST_LIGHTING_CONTROL: [u8; 3] = [0x01, 0x03, 0x05];
 
+/// RGB Effects function 5 parameters that acknowledge the keyboard going idle, as G HUB sends
+/// them. Answered with the active ones instead, the G515 repeats its idle report and falls back to
+/// its onboard lighting.
+pub const IDLE_LIGHTING_CONTROL: [u8; 3] = [0x01, 0x03, 0x03];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreBacklightEffect"))]
 #[serde(rename_all = "camelCase")]
@@ -308,6 +313,20 @@ pub fn is_lighting_request(report: &[u8], device_index: u8, feature_index: u8) -
     crate::hidpp::normalize_report(report).is_some_and(|norm| {
         norm.len() > 3 && norm[1] == device_index && norm[2] == feature_index && norm[3] == 0x10
     })
+}
+
+/// What that event says: the keyboard went active (`Some(true)`, on a key press after idle) or
+/// idle (`Some(false)`). G HUB answers each differently (`HOST_LIGHTING_CONTROL` /
+/// `IDLE_LIGHTING_CONTROL`). Read from G HUB's handling on a G515.
+pub fn lighting_activity(report: &[u8], device_index: u8, feature_index: u8) -> Option<bool> {
+    if !is_lighting_request(report, device_index, feature_index) {
+        return None;
+    }
+    match crate::hidpp::normalize_report(report)?.get(4)? {
+        0x00 => Some(false),
+        0x01 => Some(true),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

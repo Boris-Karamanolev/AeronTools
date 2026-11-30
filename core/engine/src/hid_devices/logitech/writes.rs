@@ -108,12 +108,20 @@ pub(crate) fn write_g_keyboard_effect(
     rgb_feature: u8,
     effect_indices: &HashMap<RgbEffect, u8>,
     lighting: &RgbLighting,
+    idle: bool,
 ) {
     let lighting = lighting.offered();
     let Some(&effect_index) = effect_indices.get(&lighting.effect) else {
         return;
     };
-    let host = hidpp::make_long_packet(index, rgb_feature, 5, SOFTWARE_ID, &logitech_keyboard::HOST_LIGHTING_CONTROL);
+    // The keyboard reported going idle: acknowledge that, as G HUB does, rather than take active
+    // control, which makes it repeat the report and fall back to its onboard lighting.
+    let control = if idle {
+        &logitech_keyboard::IDLE_LIGHTING_CONTROL
+    } else {
+        &logitech_keyboard::HOST_LIGHTING_CONTROL
+    };
+    let host = hidpp::make_long_packet(index, rgb_feature, 5, SOFTWARE_ID, control);
     let _ = request(dev, &host);
     let params = logitech_keyboard::set_rgb_effect_params(G_LIGHTING_ZONE, effect_index, &lighting);
     let _ = request(dev, &hidpp::make_long_packet(index, rgb_feature, 1, SOFTWARE_ID, &params));

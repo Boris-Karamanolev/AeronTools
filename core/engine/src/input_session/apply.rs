@@ -156,9 +156,9 @@ pub(super) fn perform_write(dev: &dyn HidTransport, live: &mut DeviceRuntime, wr
             set_g_host_mode(dev, exchange, mouse.device_index, true);
             write_g_triggers(dev, exchange, mouse.device_index, triggers);
         }
-        DeviceWrite::GKeyboardLighting { brightness, effect } => {
+        DeviceWrite::GKeyboardLighting { brightness, effect, idle } => {
             if let Some(keyboard) = live.g_keyboard.as_mut() {
-                write_g_keyboard_lighting(dev, keyboard, brightness, effect);
+                write_g_keyboard_lighting(dev, keyboard, brightness, effect, idle);
             }
         }
     }
@@ -167,8 +167,14 @@ pub(super) fn perform_write(dev: &dyn HidTransport, live: &mut DeviceRuntime, wr
 /// Sends the G keyboard the lighting the user chose: the brightness, and with `effect`, host
 /// lighting control and the effect. Nothing if the user hasn't chosen any. Features and effects
 /// the keyboard hasn't been asked for yet are asked for here, and kept.
-fn write_g_keyboard_lighting(dev: &dyn HidTransport, keyboard: &mut GKeyboardLive, brightness: bool, effect: bool) {
-    tracing::debug!(brightness, effect, chosen = ?keyboard.chosen, rgb = ?keyboard.rgb_feature, "G keyboard: writing lighting");
+fn write_g_keyboard_lighting(
+    dev: &dyn HidTransport,
+    keyboard: &mut GKeyboardLive,
+    brightness: bool,
+    effect: bool,
+    idle: bool,
+) {
+    tracing::debug!(brightness, effect, idle, chosen = ?keyboard.chosen, rgb = ?keyboard.rgb_feature, "G keyboard: writing lighting");
     let Some(chosen) = keyboard.chosen else {
         return;
     };
@@ -195,7 +201,7 @@ fn write_g_keyboard_lighting(dev: &dyn HidTransport, keyboard: &mut GKeyboardLiv
             keyboard.effect_indices = indices;
         }
     }
-    write_g_keyboard_effect(dev, exchange_patient, index, feature, &keyboard.effect_indices, &chosen.lighting);
+    write_g_keyboard_effect(dev, exchange_patient, index, feature, &keyboard.effect_indices, &chosen.lighting, idle);
 }
 
 pub(super) fn apply(dev: &dyn HidTransport, live: &mut DeviceRuntime) {

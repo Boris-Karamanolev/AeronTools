@@ -287,13 +287,17 @@ fn reader(
                     let outcome = keyboard.handle_report(report, Instant::now());
                     game_mode_changed |= outcome.game_mode_changed;
                     if outcome.reapply_effect {
-                        g_lighting = Some(DeviceWrite::GKeyboardLighting { brightness: false, effect: true });
+                        g_lighting = Some(DeviceWrite::GKeyboardLighting {
+                            brightness: false,
+                            effect: true,
+                            idle: outcome.idle,
+                        });
                     }
                 }
             }
             // Back from sleep or out of range, the keyboard shows its onboard lighting.
             if live.g_keyboard.as_mut().is_some_and(|keyboard| keyboard.take_relinked(Instant::now())) {
-                g_lighting = Some(DeviceWrite::GKeyboardLighting { brightness: true, effect: true });
+                g_lighting = Some(DeviceWrite::GKeyboardLighting { brightness: true, effect: true, idle: false });
             }
             smoothing = false;
             if let Some(mx) = live.mx.as_mut() {

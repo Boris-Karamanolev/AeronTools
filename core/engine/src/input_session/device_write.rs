@@ -39,7 +39,9 @@ pub enum DeviceWrite {
     /// The G keyboard's chosen lighting, as the session holds it when the write runs: the
     /// brightness, and with `effect`, host lighting control and the effect. The effect is left
     /// out of brightness drags, since re-sending it restarts animated effects.
-    GKeyboardLighting { brightness: bool, effect: bool },
+    /// `idle`: the effect answers the keyboard's idle report, so idle is acknowledged rather than
+    /// active control taken.
+    GKeyboardLighting { brightness: bool, effect: bool, idle: bool },
 }
 
 impl DeviceWrite {
@@ -106,11 +108,13 @@ impl DeviceWrite {
                 pending.retain(|write| !matches!(write, DeviceWrite::GTriggers(_)));
                 pending.push(self);
             }
-            DeviceWrite::GKeyboardLighting { mut brightness, mut effect } => {
+            DeviceWrite::GKeyboardLighting { mut brightness, mut effect, idle } => {
+                // The newest says whether the keyboard is idle or active.
                 pending.retain(|write| match write {
                     DeviceWrite::GKeyboardLighting {
                         brightness: older_brightness,
                         effect: older_effect,
+                        ..
                     } => {
                         brightness |= *older_brightness;
                         effect |= *older_effect;
@@ -118,7 +122,7 @@ impl DeviceWrite {
                     }
                     _ => true,
                 });
-                pending.push(DeviceWrite::GKeyboardLighting { brightness, effect });
+                pending.push(DeviceWrite::GKeyboardLighting { brightness, effect, idle });
             }
             DeviceWrite::Reapply => pending.push(self),
         }
