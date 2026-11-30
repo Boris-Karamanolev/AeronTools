@@ -1,11 +1,14 @@
 import { DropdownItem, PanelSection, PanelSectionRow, SliderField } from "@decky/ui";
+import { razerLightingUnchanged } from "../../../../../ui/src/compositeSettings";
 import type { RazerLighting, RazerMode } from "../../../../../ui/src/types";
 import { RAZER_MODE_LABELS, DEFAULT_RAZER_LIGHTING } from "../format";
 import { DockPortsSummary } from "../DockPortsSummary";
 import type { SectionProps } from "./SectionProps";
 
+const RAZER_PATH = "/api/accessories/razer-dock";
+
 /** Razer dock: ports and Chroma lighting. */
-export function RazerDockSection({ state, sendImmediate, sendThrottled }: SectionProps) {
+export function RazerDockSection({ state, compose, sendImmediate, sendThrottled }: SectionProps) {
   const acc = state.accessories;
   const razerLighting = acc.razerDock.lighting ?? DEFAULT_RAZER_LIGHTING;
   const razerBrightnessPct = Math.round(((acc.razerDock.brightness ?? 255) / 255) * 100);
@@ -24,9 +27,11 @@ export function RazerDockSection({ state, sendImmediate, sendThrottled }: Sectio
           selectedOption={razerLighting.mode ?? "spectrum"}
           onChange={(opt) => {
             const nextLighting: RazerLighting = { ...razerLighting, mode: opt.data };
+            // Brightness and effect are one route with one write waiting at a time. Composing
+            // carries a brightness still on its way, which this write would otherwise replace.
             sendImmediate(
-              "/api/accessories/razer-dock",
-              { brightness: null, lighting: nextLighting },
+              RAZER_PATH,
+              compose(RAZER_PATH, razerLightingUnchanged, { lighting: nextLighting }),
               (prev) => ({
                 ...prev,
                 accessories: {
@@ -51,8 +56,8 @@ export function RazerDockSection({ state, sendImmediate, sendThrottled }: Sectio
             const raw = Math.round((pct / 100) * 255);
             sendThrottled(
               "razer-dock-br",
-              "/api/accessories/razer-dock",
-              { brightness: raw, lighting: null },
+              RAZER_PATH,
+              compose(RAZER_PATH, razerLightingUnchanged, { brightness: raw }),
               (prev) => ({
                 ...prev,
                 accessories: {
