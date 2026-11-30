@@ -371,7 +371,8 @@ impl HidManager {
         self.prime_g_mouse(dev, dev_idx);
     }
 
-    /// Brightness, the effects the keyboard offers and game mode, then primes its lighting.
+    /// Brightness, the effects the keyboard takes from the host and game mode, then primes its
+    /// lighting.
     fn read_g_keyboard(&mut self, dev: &dyn HidTransport, dev_idx: u8, rgb_idx: Option<u8>) {
         if let Some(br_idx) =
             Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_BRIGHTNESS_CONTROL)
@@ -393,7 +394,23 @@ impl HidManager {
                 }
             }
         }
-        if let Some(r_idx) = rgb_idx {
+        // A keyboard with Profile Management (0x8101) acknowledges RGB Effects (0x8071) and per-key
+        // (0x8081) writes, host control included, but its onboard profile keeps the lighting and
+        // nothing changes. The command that hands lighting to the host isn't public, and a guess
+        // could alter the stored profiles, so 0x8101 is never written: no effect is offered or
+        // sent, only brightness. Once seen it sticks until the keyboard is gone, so a lookup the
+        // keyboard misses while waking doesn't bring the effects back.
+        self.g_keyboard_onboard_lighting |=
+            Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_PROFILE_MANAGEMENT).is_some();
+        if self.g_keyboard_onboard_lighting {
+            self.g_keyboard_effect_indices.clear();
+            self.state.logitech_g_keyboard.supported_effects.clear();
+        } else if self.state.logitech_g_keyboard.supported_effects.is_empty() {
+            // Another keyboard took the place of one whose profile kept the lighting.
+            self.state.logitech_g_keyboard.supported_effects =
+                default_accessories_snapshot().logitech_g_keyboard.supported_effects;
+        }
+        if let Some(r_idx) = rgb_idx.filter(|_| !self.g_keyboard_onboard_lighting) {
             let zone_pkt =
                 hidpp::make_long_packet(dev_idx, r_idx, 0, hidpp::SOFTWARE_ID, &[0x00, 0xFF, 0x00]);
             if let Some(zone) = Self::hidpp_request(dev, &zone_pkt) {

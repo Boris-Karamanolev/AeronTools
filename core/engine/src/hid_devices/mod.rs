@@ -55,6 +55,9 @@ pub struct HidManager {
     logitech_g_mouse_path: Option<(String, u8)>,
     logitech_g_keyboard_path: Option<(String, u8)>,
     g_keyboard_effect_indices: HashMap<RgbEffect, u8>,
+    /// The G keyboard has Profile Management (0x8101): its onboard profile keeps the lighting, so
+    /// no effect is offered or sent. Only brightness is.
+    g_keyboard_onboard_lighting: bool,
     keychron_path: Option<(String, bool)>,
     keychron_settings_block: Option<KeychronSettingsBlock>,
     /// Open Keychron receiver / cable handles, kept open so the reports the receiver and mouse send
@@ -146,6 +149,7 @@ impl HidManager {
             logitech_g_mouse_path: None,
             logitech_g_keyboard_path: None,
             g_keyboard_effect_indices: HashMap::new(),
+            g_keyboard_onboard_lighting: false,
             keychron_path: None,
             keychron_settings_block: None,
             keychron_links: HashMap::new(),
@@ -470,6 +474,7 @@ impl HidManager {
             self.state.logitech_g_keyboard.battery_percent = None;
             self.state.logitech_g_keyboard.is_charging = false;
             self.g_keyboard_effect_indices.clear();
+            self.g_keyboard_onboard_lighting = false;
         }
         if !seen.keychron {
             self.state.keychron_m3_mini.connected = false;
