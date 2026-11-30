@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use aeron_protocols::hidpp::{self, SOFTWARE_ID};
+use aeron_protocols::hidpp;
 use tracing::debug;
 
 use super::apply::{apply, perform_write, release};
@@ -143,8 +143,9 @@ fn pump(dev: impl HidTransport, events: Sender<Event>, stop: Arc<AtomicBool>) {
     }
 }
 
-/// Replies to this app's own requests. The session reads them on its command handle; the copy the
-/// report handle also receives is not a device event.
+/// Replies to a host's requests. This app's requests carry software IDs 1 to 15, and the session
+/// reads their replies on its command handle; the copy the report handle also receives is not a
+/// device event. Events carry software ID 0.
 pub(super) fn is_own_reply(report: &[u8]) -> bool {
     let Some(norm) = hidpp::normalize_report(report) else {
         return false;
@@ -155,9 +156,12 @@ pub(super) fn is_own_reply(report: &[u8]) -> bool {
     match norm[2] {
         // HID++ 1.0 register replies and errors.
         0x80..=0x83 | 0x8F => true,
+        // HID++ 1.0 notifications (link changes and the like). Their fourth byte is data, not a
+        // function and software ID, and no device has this many features.
+        0x40..=0x7F => false,
         // HID++ 2.0 error: feature, function | software ID, error code.
-        0xFF => norm[4] & 0x0F == SOFTWARE_ID,
-        _ => norm[3] & 0x0F == SOFTWARE_ID,
+        0xFF => norm[4] & 0x0F != 0,
+        _ => norm[3] & 0x0F != 0,
     }
 }
 

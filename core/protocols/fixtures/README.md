@@ -7,7 +7,9 @@ code show up without the hardware plugged in.
   decode the recorded replies.
 - `core/engine` replays a whole trace through the code that talks to the device (`Replay` in
   `hid_transport.rs`): every write must match the next recorded request byte for byte, and the
-  recorded replies are what the code reads back.
+  recorded replies are what the code reads back. The one exception is the software ID of a HID++
+  feature request (the low nibble of its fourth byte): the app sends each request under a
+  different one, so the replay accepts any and answers under the one it was sent.
 
 The format is described at the top of `core/protocols/src/trace.rs`: `>` lines are what the host
 wrote, `<` lines what the device sent, `00*12` repeats a byte and `"text"` stands for ASCII.

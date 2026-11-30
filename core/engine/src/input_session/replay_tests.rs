@@ -9,13 +9,14 @@ use aeron_protocols::models::AccessoryButtonAction;
 use aeron_protocols::trace::{fixture, Exchange, Incoming, Trace};
 
 use super::apply::{perform_write, send_control};
+use super::discovery::resolve;
 use super::exchange::exchange;
 use super::g_profile::save_g_profile;
 use super::session::{is_own_reply, note_link_event, start};
 use super::{DeviceRuntime, DeviceWrite};
 use crate::hid_devices::default_accessories_snapshot;
 use crate::hid_input::{GMouseLive, KeyboardLive, MxLive};
-use crate::hid_transport::replay::Replay;
+use crate::hid_transport::replay::{Replay, Scripted};
 
 fn runtime() -> DeviceRuntime {
     DeviceRuntime {
@@ -289,4 +290,49 @@ fn exchange_skips_other_reports_and_stops_at_an_error_or_silence() {
     assert_eq!(exchange(&replay, &hidpp::get_sensor_dpi_packet(1, 0x09, 0)), None, "error reply");
     assert_eq!(exchange(&replay, &hidpp::get_smart_shift_packet(1, 0x0A, true)), None, "no reply");
     replay.assert_done();
+}
+
+/// The answer a device gives to a feature lookup: `index`, under the request's software ID.
+fn feature_index_answer(request: &[u8], index: u8) -> Vec<u8> {
+    let mut answer = request[..4].to_vec();
+    answer.push(index);
+    answer.resize(20, 0);
+    answer
+}
+
+#[test]
+fn a_late_answer_to_the_previous_lookup_is_not_taken_for_this_one() {
+    // The mouse is dozing: it misses the deadline for the wheel lookup and answers it only after
+    // the thumbwheel lookup has gone out. Both lookups are feature 0, function 0.
+    let mut earlier: Option<Vec<u8>> = None;
+    let device = Scripted::new(move |request: &[u8]| {
+        let feature = u16::from_be_bytes([request[4], request[5]]);
+        if feature == hidpp::FEATURE_HI_RES_WHEEL {
+            earlier = Some(request.to_vec());
+            return Vec::new();
+        }
+        let late = feature_index_answer(earlier.as_deref().expect("the wheel lookup came first"), 0x0B);
+        vec![late, feature_index_answer(request, 0x0C)]
+    });
+    assert_eq!(resolve(&device, 1, hidpp::FEATURE_HI_RES_WHEEL), None, "no answer in time");
+    assert_eq!(resolve(&device, 1, hidpp::FEATURE_THUMBWHEEL), Some(0x0C), "not the wheel's index");
+
+    let writes = device.writes();
+    let ids: Vec<u8> = writes.iter().map(|request| request[3] & 0x0F).collect();
+    assert_ne!(ids[0], ids[1], "consecutive requests carry different software IDs");
+    assert!(ids.iter().all(|id| (1..=15).contains(id)), "{ids:?}");
+}
+
+#[test]
+fn every_request_goes_out_under_a_software_id_from_1_to_15_and_is_answered_as_built() {
+    let device = Scripted::new(|request: &[u8]| vec![feature_index_answer(request, 0x06)]);
+    let packet = hidpp::get_feature_index_packet(1, hidpp::FEATURE_UNIFIED_BATTERY);
+    for _ in 0..40 {
+        let reply = exchange(&device, &packet).unwrap();
+        assert_eq!(reply[..5], [0x11, 0x01, 0x00, packet[3], 0x06]);
+    }
+    let ids: Vec<u8> = device.writes().iter().map(|request| request[3] & 0x0F).collect();
+    assert!(ids.iter().all(|id| (1..=15).contains(id)), "never 0: {ids:?}");
+    assert!(ids.windows(2).all(|pair| pair[0] != pair[1]), "{ids:?}");
+    assert!((1..=15).all(|id| ids.contains(&id)), "{ids:?}");
 }

@@ -15,6 +15,11 @@ fn drops_replies_to_this_app_and_keeps_device_events() {
     assert!(is_own_reply(&[0x11, 0x02, 0x08, 0x10 | SOFTWARE_ID, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
     // Error reply to this app's request.
     assert!(is_own_reply(&[0x11, 0x02, 0xFF, 0x08, 0x10 | SOFTWARE_ID, 0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    // The software ID changes with every request; any but 0 marks a reply.
+    for software_id in 1..=15u8 {
+        assert!(is_own_reply(&[0x11, 0x02, 0x08, 0x10 | software_id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        assert!(is_own_reply(&[0x11, 0x02, 0xFF, 0x08, 0x10 | software_id, 0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    }
     // HID++ 1.0 register write reply.
     assert!(is_own_reply(&[0x10, 0xFF, 0x80, 0x00, 0x00, 0x00, 0x00]));
     // Diverted button event: software ID 0.
