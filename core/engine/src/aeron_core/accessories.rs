@@ -121,7 +121,6 @@ impl AeronCore {
 
     pub fn set_keychron_settings(
         &self,
-        active_stage: u8,
         dpi: u16,
         report_rate_hz: u16,
         lift_off_mm: u8,
@@ -130,7 +129,6 @@ impl AeronCore {
     ) -> AccessoriesSnapshot {
         self.with_hid(|h| {
             h.set_keychron_settings(
-                active_stage,
                 dpi,
                 report_rate_hz,
                 lift_off_mm,

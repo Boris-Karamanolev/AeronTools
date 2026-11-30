@@ -396,8 +396,8 @@ pub struct KeychronM3MiniState {
     pub connection: Option<AccessoryConnection>,
     pub battery_percent: Option<u8>,
     pub is_charging: bool,
-    pub active_stage: u8,
-    pub stage_dpis: Vec<u16>,
+    /// The one DPI the mouse uses: setting it writes it to every stage.
+    pub dpi: u16,
     pub report_rate_hz: u16,
     pub max_report_rate_hz: u16,
     pub lift_off_mm: u8,

@@ -129,8 +129,26 @@ impl KeychronSettingsBlock {
         (self.raw[6 - 4].count_ones() as usize).clamp(1, STAGE_COUNT)
     }
 
+    /// The stage the mouse is on.
+    pub fn active_stage(&self) -> u8 {
+        self.raw[7 - 4].min((self.stage_count() - 1) as u8)
+    }
+
     pub fn set_active_stage(&mut self, stage: u8) {
         self.raw[7 - 4] = stage.min((self.stage_count() - 1) as u8);
+    }
+
+    /// The DPI the mouse is using: its active stage's.
+    pub fn active_dpi(&self) -> u16 {
+        self.dpi(self.active_stage() as usize)
+    }
+
+    /// Gives every stage the same DPI, so the mouse's DPI button changes nothing. The stage count
+    /// and the active stage stay as they are.
+    pub fn set_all_dpi(&mut self, dpi: u16) {
+        for stage in 0..STAGE_COUNT {
+            self.set_dpi(stage, dpi);
+        }
     }
 
     /// Where a stage's DPI entry starts in `raw`. `None` for a stage the mouse doesn't have: the
@@ -228,6 +246,38 @@ mod tests {
     }
 
     #[test]
+    fn one_dpi_goes_to_every_stage_and_nothing_else() {
+        let mut block = KeychronSettingsBlock { raw: [0xAB; 52] };
+        // Three stages, the last one active.
+        block.raw[6 - 4] = 0b0000_0111;
+        block.raw[7 - 4] = 2;
+        let before = block.clone();
+        block.set_all_dpi(1624);
+
+        for stage in 0..STAGE_COUNT {
+            assert_eq!(block.dpi(stage), 1600, "stage {stage}");
+        }
+        assert_eq!(block.active_dpi(), 1600);
+        assert_eq!(block.stage_count(), 3);
+        assert_eq!(block.active_stage(), 2);
+        let stages = (8 - 4)..(8 - 4) + STAGE_COUNT * 4;
+        assert_eq!(block.raw[..stages.start], before.raw[..stages.start]);
+        assert_eq!(block.raw[stages.end..], before.raw[stages.end..]);
+        // X and Y of each stage.
+        assert!(block.raw[stages].chunks(2).all(|dpi| dpi == 1600u16.to_le_bytes()));
+    }
+
+    #[test]
+    fn the_active_stage_is_one_the_mouse_has() {
+        let mut block = KeychronSettingsBlock { raw: [0; 52] };
+        block.raw[6 - 4] = 0b0000_0011;
+        block.raw[7 - 4] = 9;
+        block.set_dpi(1, 800);
+        assert_eq!(block.active_stage(), 1);
+        assert_eq!(block.active_dpi(), 800);
+    }
+
+    #[test]
     fn keychron_packet_checksum_and_rate_codes() {
         let pkt = packet(Command::POWER, true, &[]);
         assert_eq!(pkt[0], 0x41);
@@ -277,6 +327,8 @@ mod replay_tests {
         let settings_pkt = packet(Command::READ_SETTINGS, true, &[]);
         let block = KeychronSettingsBlock::parse(trace.reply_to(&on_wire(settings_pkt)).unwrap()).unwrap();
         assert_eq!(block.stage_count(), 5);
+        assert_eq!(block.active_stage(), 2);
+        assert_eq!(block.active_dpi(), 1600);
         assert_eq!((0..5).map(|i| block.dpi(i)).collect::<Vec<_>>(), [400, 800, 1600, 3200, 6400]);
         assert_eq!(block.report_rate_hz(), Some(1000));
         assert_eq!(block.lift_off_mm(), 1);
