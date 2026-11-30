@@ -1,18 +1,19 @@
 //! Pure HID++ input decisions: diversion, gestures, scroll, keyboard keys, G side buttons.
 //! The platform posts the resulting effects. Nothing here opens a device.
 
-// Only macOS sessions divert input. Elsewhere a session just listens for a G keyboard's Game Mode
-// key, and the rest is compiled so the device manager's setters read the same on every platform.
+// Only macOS sessions divert input. Elsewhere a session just follows a G keyboard's Game Mode key
+// and lighting, and the rest is compiled so the device manager's setters read the same everywhere.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use aeron_protocols::hidpp::{
     self, KeyControl, MxWheelMode, CID_BACK_BUTTON, CID_FORWARD_BUTTON, CID_GESTURE_THUMB_BUTTON,
     CID_HAPTIC_PANEL_BUTTON, CID_MIDDLE_BUTTON, CID_MODE_SHIFT_BUTTON,
 };
 use aeron_protocols::logitech_g::{self, TriggerSettings, SIDE_BUTTON_BACK, SIDE_BUTTON_FORWARD};
-use aeron_protocols::logitech_keyboard::{self, BacklightConfig, BacklightEffect};
+use aeron_protocols::logitech_keyboard::{self, BacklightConfig, BacklightEffect, RgbEffect, RgbLighting};
 use aeron_protocols::models::{
     AccessoryButtonAction, MxMasterOptions, MxMasterState, MxThumbwheelAction,
 };
@@ -562,7 +563,30 @@ impl KeyboardLive {
     }
 }
 
-/// A G keyboard, which a session only listens to: the state of its Game Mode key.
+/// After answering a G keyboard's request for its lighting, further requests are let go for this
+/// long: the keyboard sends a burst of them, each about twice as long after the last, and one
+/// answer is enough for those that come close together. One that comes later is answered again.
+pub const G_LIGHTING_ANSWER_QUIET: Duration = Duration::from_millis(500);
+
+/// The lighting the user chose in the app for a G keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GLighting {
+    pub brightness: u16,
+    pub lighting: RgbLighting,
+}
+
+/// What a G keyboard's report asks of its session.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GKeyboardReport {
+    /// The Game Mode key changed the state the snapshot shows.
+    pub game_mode_changed: bool,
+    /// The keyboard is showing its onboard lighting: take lighting control back and send the
+    /// chosen effect again.
+    pub reapply_effect: bool,
+}
+
+/// A G keyboard on a session: the state of its Game Mode key, and the lighting the user chose,
+/// which the session puts back whenever the keyboard falls back to its onboard profile's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GKeyboardLive {
     pub device_index: u8,
@@ -570,6 +594,18 @@ pub struct GKeyboardLive {
     pub game_mode_feature: Option<u8>,
     /// `None` until the keyboard has said.
     pub game_mode_on: Option<bool>,
+    /// Feature indices of RGB Effects (0x8071) and Brightness Control (0x8040), once known.
+    pub rgb_feature: Option<u8>,
+    pub brightness_feature: Option<u8>,
+    /// Each effect's index in the keyboard's one lighting zone. Empty until read.
+    pub effect_indices: HashMap<RgbEffect, u8>,
+    /// `None` while the user hasn't chosen lighting in the app: the keyboard keeps its onboard
+    /// lighting, and its requests go unanswered.
+    pub chosen: Option<GLighting>,
+    /// The keyboard linked up again, and comes back on its onboard lighting.
+    pub relinked: bool,
+    /// When the session last took the lighting back.
+    last_answer: Option<Instant>,
 }
 
 impl GKeyboardLive {
@@ -578,18 +614,54 @@ impl GKeyboardLive {
             device_index,
             game_mode_feature: None,
             game_mode_on: None,
+            rgb_feature: None,
+            brightness_feature: None,
+            effect_indices: HashMap::new(),
+            chosen: None,
+            relinked: false,
+            last_answer: None,
         }
     }
 
-    /// Takes the keyboard's Game Mode notification. True if it changed the state.
-    pub fn handle_report(&mut self, report: &[u8]) -> bool {
-        let Some(on) = self
+    /// Takes the keyboard's Game Mode notification and its requests for the lighting.
+    pub fn handle_report(&mut self, report: &[u8], now: Instant) -> GKeyboardReport {
+        let mut outcome = GKeyboardReport::default();
+        let game_mode = self
             .game_mode_feature
-            .and_then(|feature| logitech_keyboard::parse_game_mode_event(report, self.device_index, feature))
-        else {
+            .and_then(|feature| logitech_keyboard::parse_game_mode_event(report, self.device_index, feature));
+        if let Some(on) = game_mode {
+            outcome.game_mode_changed = self.game_mode_on.replace(on) != Some(on);
+            // Switching loads that mode's lighting from the keyboard's onboard profile (set in
+            // G HUB), so the chosen lighting is put back on every switch.
+            outcome.reapply_effect = self.take_lighting_back(now, false);
+        } else if self
+            .rgb_feature
+            .is_some_and(|feature| logitech_keyboard::is_lighting_request(report, self.device_index, feature))
+        {
+            outcome.reapply_effect = self.take_lighting_back(now, true);
+        }
+        outcome
+    }
+
+    /// True once after the keyboard linked up again, if there is chosen lighting to put back.
+    pub fn take_relinked(&mut self, now: Instant) -> bool {
+        std::mem::take(&mut self.relinked) && self.take_lighting_back(now, false)
+    }
+
+    /// True if the chosen lighting is to be sent again now. With `debounce`, not when it was
+    /// just sent for an earlier request of the same burst.
+    fn take_lighting_back(&mut self, now: Instant, debounce: bool) -> bool {
+        if self.chosen.is_none() {
             return false;
-        };
-        self.game_mode_on.replace(on) != Some(on)
+        }
+        let answered_just_now = self
+            .last_answer
+            .is_some_and(|at| now.saturating_duration_since(at) < G_LIGHTING_ANSWER_QUIET);
+        if debounce && answered_just_now {
+            return false;
+        }
+        self.last_answer = Some(now);
+        true
     }
 }
 

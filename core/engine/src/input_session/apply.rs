@@ -1,8 +1,8 @@
 //! Sending settings to a device: queued writes, re-applying what the app wants after discovery,
 //! diversions and remaps, and handing everything back when the session stops.
 
-// Only macOS sessions divert input. Elsewhere a session just listens for a G keyboard's Game Mode
-// key, and the rest is compiled so the device manager's setters read the same on every platform.
+// Only macOS sessions divert input. Elsewhere a session just follows a G keyboard's Game Mode key
+// and lighting, and the rest is compiled so the device manager's setters read the same everywhere.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use std::collections::{HashMap, HashSet};
@@ -22,10 +22,12 @@ use super::g_profile::save_g_profile;
 use super::telemetry::{backlight_feature, read_backlight};
 use super::{DeviceRuntime, DeviceWrite};
 use crate::hid_devices::logitech::writes::{
-    set_g_host_mode, write_g_dpi, write_g_report_rate, write_g_triggers,
+    read_g_keyboard_effects, set_g_host_mode, write_g_dpi, write_g_keyboard_brightness,
+    write_g_keyboard_effect, write_g_report_rate, write_g_triggers,
 };
 use crate::hid_input::{
-    button_diversions, diverts_thumbwheel, diverts_wheel, GMouseLive, KeyboardLive, MxLive,
+    button_diversions, diverts_thumbwheel, diverts_wheel, GKeyboardLive, GMouseLive, KeyboardLive,
+    MxLive,
 };
 use crate::hid_transport::HidTransport;
 
@@ -154,7 +156,45 @@ pub(super) fn perform_write(dev: &dyn HidTransport, live: &mut DeviceRuntime, wr
             set_g_host_mode(dev, exchange, mouse.device_index, true);
             write_g_triggers(dev, exchange, mouse.device_index, triggers);
         }
+        DeviceWrite::GKeyboardLighting { brightness, effect } => {
+            if let Some(keyboard) = live.g_keyboard.as_mut() {
+                write_g_keyboard_lighting(dev, keyboard, brightness, effect);
+            }
+        }
     }
+}
+
+/// Sends the G keyboard the lighting the user chose: the brightness, and with `effect`, host
+/// lighting control and the effect. Nothing if the user hasn't chosen any. Features and effects
+/// the keyboard hasn't been asked for yet are asked for here, and kept.
+fn write_g_keyboard_lighting(dev: &dyn HidTransport, keyboard: &mut GKeyboardLive, brightness: bool, effect: bool) {
+    let Some(chosen) = keyboard.chosen else {
+        return;
+    };
+    let index = keyboard.device_index;
+    if brightness {
+        if keyboard.brightness_feature.is_none() {
+            keyboard.brightness_feature = resolve(dev, index, logitech_keyboard::FEATURE_BRIGHTNESS_CONTROL);
+        }
+        if let Some(feature) = keyboard.brightness_feature {
+            write_g_keyboard_brightness(dev, exchange_patient, index, feature, chosen.brightness);
+        }
+    }
+    if !effect {
+        return;
+    }
+    if keyboard.rgb_feature.is_none() {
+        keyboard.rgb_feature = resolve(dev, index, logitech_keyboard::FEATURE_RGB_EFFECTS);
+    }
+    let Some(feature) = keyboard.rgb_feature else {
+        return;
+    };
+    if keyboard.effect_indices.is_empty() {
+        if let Some((indices, _)) = read_g_keyboard_effects(dev, exchange, index, feature) {
+            keyboard.effect_indices = indices;
+        }
+    }
+    write_g_keyboard_effect(dev, exchange_patient, index, feature, &keyboard.effect_indices, &chosen.lighting);
 }
 
 pub(super) fn apply(dev: &dyn HidTransport, live: &mut DeviceRuntime) {

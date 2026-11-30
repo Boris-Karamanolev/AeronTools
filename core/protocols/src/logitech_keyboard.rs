@@ -10,6 +10,11 @@ pub const FEATURE_RGB_EFFECTS: u16 = 0x8071;
 pub const FEATURE_BRIGHTNESS_CONTROL: u16 = 0x8040;
 pub const FEATURE_GAME_MODE: u16 = 0x4523;
 
+/// RGB Effects function 5 parameters that hand lighting to the host, as G HUB sends them. Until
+/// then, and again whenever the keyboard falls back to its onboard profile, it shows that
+/// profile's lighting.
+pub const HOST_LIGHTING_CONTROL: [u8; 3] = [0x01, 0x03, 0x05];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreBacklightEffect"))]
 #[serde(rename_all = "camelCase")]
@@ -282,6 +287,16 @@ pub fn parse_game_mode_event(report: &[u8], device_index: u8, feature_index: u8)
         .then(|| norm[4] != 0)
 }
 
+/// The RGB Effects event a G keyboard sends when it has gone back to its onboard lighting and
+/// wants the host to take it again: function 1, software ID 0. It repeats it, each time about
+/// twice as long after the last, until the host answers. The function-0 event the feature also
+/// sends every couple of seconds, and replies to a host's requests, are not it.
+pub fn is_lighting_request(report: &[u8], device_index: u8, feature_index: u8) -> bool {
+    crate::hidpp::normalize_report(report).is_some_and(|norm| {
+        norm.len() > 3 && norm[1] == device_index && norm[2] == feature_index && norm[3] == 0x10
+    })
+}
+
 #[cfg(test)]
 mod game_mode_tests {
     use super::*;
@@ -312,6 +327,23 @@ mod game_mode_tests {
         assert_eq!(parse_game_mode_event(&long([0x11, 0x02, GAME_MODE, 0x00, 0x01]), 1, GAME_MODE), None);
         // A receiver link notification.
         assert_eq!(parse_game_mode_event(&[0x10, 0x01, 0x41, 0x04, 0x61, 0x40, 0x00], 1, GAME_MODE), None);
+    }
+
+    /// The G515's RGB Effects feature sits at index 0x09.
+    const RGB_EFFECTS: u8 = 0x09;
+
+    #[test]
+    fn only_the_keyboards_function_1_event_asks_for_the_lighting() {
+        // Recorded from a G515 that fell back to its onboard lighting.
+        assert!(is_lighting_request(&long([0x11, 0x01, RGB_EFFECTS, 0x10, 0x00]), 1, RGB_EFFECTS));
+        // The timing event sent every couple of seconds while an effect runs.
+        assert!(!is_lighting_request(&long([0x11, 0x01, RGB_EFFECTS, 0x00, 0x00]), 1, RGB_EFFECTS));
+        // Replies to a host's function 1 and function 5 (software ID 0xB).
+        assert!(!is_lighting_request(&long([0x11, 0x01, RGB_EFFECTS, 0x1B, 0x00]), 1, RGB_EFFECTS));
+        assert!(!is_lighting_request(&long([0x11, 0x01, RGB_EFFECTS, 0x5B, 0x01]), 1, RGB_EFFECTS));
+        // Another device's, and another feature's.
+        assert!(!is_lighting_request(&long([0x11, 0x02, RGB_EFFECTS, 0x10, 0x00]), 1, RGB_EFFECTS));
+        assert!(!is_lighting_request(&long([0x11, 0x01, GAME_MODE, 0x10, 0x00]), 1, RGB_EFFECTS));
     }
 }
 

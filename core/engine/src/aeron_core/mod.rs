@@ -84,8 +84,9 @@ pub(crate) struct InnerState {
 /// An input session talks to its device on its own thread, holding neither `hid` nor the lock on
 /// the state it shares with the manager. On macOS it owns its MX devices and G mouse: a setter
 /// for one only queues the write, and neither it nor the snapshot waits for that device, however
-/// slowly it answers. On every OS a session also listens for a G keyboard's Game Mode key; it
-/// doesn't own the keyboard, which is still scanned and written under `hid`. A scan doesn't wait
+/// slowly it answers. On every OS a session also follows a G keyboard's Game Mode key and sends
+/// its lighting, queued like the rest; it doesn't own the keyboard, which is still scanned under
+/// `hid`. A scan doesn't wait
 /// for a session it stops, either.
 #[derive(Clone)]
 pub struct AeronCore {

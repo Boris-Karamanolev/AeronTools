@@ -388,15 +388,33 @@ impl HidManager {
         self.state.logitech_g_keyboard.lighting = lighting;
         self.stored.g_lighting = true;
         accessory_store::save(&self.state, &self.stored);
-        if let Some((ref path, dev_idx)) = self.logitech_g_keyboard_path.clone() {
-            if let Some(dev) = self.open_path(path) {
-                self.write_g_keyboard_lighting(&dev, dev_idx, brightness, &lighting, resend_effect);
-            }
+        let Some((ref path, dev_idx)) = self.logitech_g_keyboard_path.clone() else {
+            return;
+        };
+        if self.follows_g_keyboard(path, dev_idx) {
+            // The session keeps this lighting on the keyboard from now on, and sends it.
+            let chosen = GLighting { brightness, lighting };
+            self.update_live(path, move |live| {
+                if let Some(keyboard) = live.g_keyboard.as_mut() {
+                    keyboard.chosen = Some(chosen);
+                }
+            });
+            self.enqueue(path, DeviceWrite::GKeyboardLighting { brightness: true, effect: resend_effect });
+            return;
+        }
+        if let Some(dev) = self.open_path(path) {
+            self.write_g_keyboard_lighting(&dev, dev_idx, brightness, &lighting, resend_effect);
         }
     }
 
+    /// A session follows the G keyboard at `dev_idx` on `path`, and keeps its lighting.
+    fn follows_g_keyboard(&self, path: &str, dev_idx: u8) -> bool {
+        self.session_interest(path)
+            .is_some_and(|interest| interest.g_keyboard == Some(dev_idx))
+    }
+
     /// Writes the brightness and, with `send_effect`, takes host lighting control and sends the
-    /// effect.
+    /// effect. Only while no session follows the keyboard.
     fn write_g_keyboard_lighting(
         &self,
         dev: &dyn HidTransport,
@@ -408,24 +426,14 @@ impl HidManager {
         if let Some(feature) =
             Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_BRIGHTNESS_CONTROL)
         {
-            let params = logitech_keyboard::set_brightness_params(brightness);
-            let packet = hidpp::make_long_packet(dev_idx, feature, 2, hidpp::SOFTWARE_ID, &params);
-            let _ = Self::hidpp_request(dev, &packet);
+            writes::write_g_keyboard_brightness(dev, Self::hidpp_request, dev_idx, feature, brightness);
         }
         if !send_effect {
             return;
         }
-        let Some(feature) = Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_RGB_EFFECTS)
-        else {
-            return;
-        };
-        // Take host lighting control, as G HUB does.
-        let host = hidpp::make_long_packet(dev_idx, feature, 5, hidpp::SOFTWARE_ID, &[0x01, 0x03, 0x05]);
-        let _ = Self::hidpp_request(dev, &host);
-        if let Some(&effect_index) = self.g_keyboard_effect_indices.get(&lighting.effect) {
-            let params = logitech_keyboard::set_rgb_effect_params(0, effect_index, lighting);
-            let packet = hidpp::make_long_packet(dev_idx, feature, 1, hidpp::SOFTWARE_ID, &params);
-            let _ = Self::hidpp_request(dev, &packet);
+        if let Some(feature) = Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_RGB_EFFECTS) {
+            let indices = &self.g_keyboard_effect_indices;
+            writes::write_g_keyboard_effect(dev, Self::hidpp_request, dev_idx, feature, indices, lighting);
         }
     }
 
@@ -456,6 +464,16 @@ impl HidManager {
             return;
         }
         self.g_keyboard_primed = true;
+        // A session following the keyboard sends it, merged with any lighting write it already
+        // has queued, so the two handles never interleave lighting writes.
+        if let Some((path, _)) = self
+            .logitech_g_keyboard_path
+            .clone()
+            .filter(|(path, index)| *index == dev_idx && self.follows_g_keyboard(path, dev_idx))
+        {
+            self.enqueue(&path, DeviceWrite::GKeyboardLighting { brightness: true, effect: true });
+            return;
+        }
         let keyboard = &self.state.logitech_g_keyboard;
         self.write_g_keyboard_lighting(dev, dev_idx, keyboard.brightness, &keyboard.lighting, true);
     }

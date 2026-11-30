@@ -1,7 +1,7 @@
 //! Discovery: resolving each device's HID++ feature indices and reading its key controls.
 
-// Only macOS sessions divert input. Elsewhere a session just listens for a G keyboard's Game Mode
-// key, and the rest is compiled so the device manager's setters read the same on every platform.
+// Only macOS sessions divert input. Elsewhere a session just follows a G keyboard's Game Mode key
+// and lighting, and the rest is compiled so the device manager's setters read the same everywhere.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use aeron_protocols::hidpp::{self, SOFTWARE_ID};
@@ -83,8 +83,11 @@ pub(super) fn discover(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
         }
     }
     if let Some(keyboard) = live.g_keyboard.as_mut() {
-        keyboard.game_mode_feature = resolve(dev, keyboard.device_index, logitech_keyboard::FEATURE_GAME_MODE)
-            .or(keyboard.game_mode_feature);
+        let index = keyboard.device_index;
+        keyboard.game_mode_feature =
+            resolve(dev, index, logitech_keyboard::FEATURE_GAME_MODE).or(keyboard.game_mode_feature);
+        // Known before the keyboard asks for its lighting, so the request is recognized.
+        keyboard.rgb_feature = resolve(dev, index, logitech_keyboard::FEATURE_RGB_EFFECTS).or(keyboard.rgb_feature);
     }
 }
 

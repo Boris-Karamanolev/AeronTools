@@ -1,8 +1,8 @@
 //! Telemetry read back from devices: battery, DPI and SmartShift, the keyboard's backlight, host
 //! and Fn state, a G mouse's DPI and report rate, and a G keyboard's Game Mode.
 
-// Only macOS sessions divert input. Elsewhere a session just listens for a G keyboard's Game Mode
-// key, and the rest is compiled so the device manager's setters read the same on every platform.
+// Only macOS sessions divert input. Elsewhere a session just follows a G keyboard's Game Mode key
+// and lighting, and the rest is compiled so the device manager's setters read the same everywhere.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use aeron_protocols::hidpp::{self, SOFTWARE_ID};
