@@ -23,7 +23,8 @@ use super::telemetry::{backlight_feature, read_backlight};
 use super::{DeviceRuntime, DeviceWrite};
 use crate::hid_devices::logitech::writes::{
     read_g_keyboard_effects, set_g_host_mode, write_g_dpi, write_g_keyboard_brightness,
-    write_g_keyboard_effect, write_g_report_rate, write_g_triggers,
+    take_g_lighting_control, write_g_keyboard_effect, write_g_lighting_control, write_g_report_rate,
+    write_g_triggers,
 };
 use crate::hid_input::{
     button_diversions, diverts_thumbwheel, diverts_wheel, GKeyboardLive, GMouseLive, KeyboardLive,
@@ -156,19 +157,27 @@ pub(super) fn perform_write(dev: &dyn HidTransport, live: &mut DeviceRuntime, wr
             set_g_host_mode(dev, exchange, mouse.device_index, true);
             write_g_triggers(dev, exchange, mouse.device_index, triggers);
         }
-        DeviceWrite::GKeyboardLighting { brightness, effect } => {
+        DeviceWrite::GKeyboardLighting { brightness, effect, activity } => {
             if let Some(keyboard) = live.g_keyboard.as_mut() {
-                write_g_keyboard_lighting(dev, keyboard, brightness, effect);
+                write_g_keyboard_lighting(dev, keyboard, brightness, effect, activity);
             }
         }
     }
 }
 
-/// Sends the G keyboard the lighting the user chose: the brightness, and with `effect`, host
-/// lighting control and the effect. Nothing if the user hasn't chosen any. Features and effects
-/// the keyboard hasn't been asked for yet are asked for here, and kept.
-fn write_g_keyboard_lighting(dev: &dyn HidTransport, keyboard: &mut GKeyboardLive, brightness: bool, effect: bool) {
-    tracing::debug!(brightness, effect, chosen = ?keyboard.chosen, rgb = ?keyboard.rgb_feature, "G keyboard: writing lighting");
+/// Sends the G keyboard the lighting the user chose: the brightness, and with `effect`, the
+/// effect, as G HUB does (docs/G515_LIGHTING_PROTOCOL.md): an activity event is answered first;
+/// otherwise host lighting control is taken first if the session doesn't hold it. Nothing if the
+/// user hasn't chosen any. Features and effects the keyboard hasn't been asked for yet are asked
+/// for here, and kept.
+fn write_g_keyboard_lighting(
+    dev: &dyn HidTransport,
+    keyboard: &mut GKeyboardLive,
+    brightness: bool,
+    effect: bool,
+    activity: Option<bool>,
+) {
+    tracing::debug!(brightness, effect, ?activity, held = keyboard.lighting_held, chosen = ?keyboard.chosen, "G keyboard: writing lighting");
     let Some(chosen) = keyboard.chosen else {
         return;
     };
@@ -195,6 +204,15 @@ fn write_g_keyboard_lighting(dev: &dyn HidTransport, keyboard: &mut GKeyboardLiv
             keyboard.effect_indices = indices;
         }
     }
+    match activity {
+        Some(active) => {
+            let answer = if active { logitech_keyboard::LIGHTING_ACTIVE } else { logitech_keyboard::LIGHTING_INACTIVE };
+            write_g_lighting_control(dev, exchange_patient, index, feature, answer);
+        }
+        None if !keyboard.lighting_held => take_g_lighting_control(dev, exchange_patient, index, feature),
+        None => {}
+    }
+    keyboard.lighting_held = true;
     write_g_keyboard_effect(dev, exchange_patient, index, feature, &keyboard.effect_indices, &chosen.lighting);
 }
 

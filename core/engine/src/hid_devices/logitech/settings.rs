@@ -398,9 +398,12 @@ impl HidManager {
             self.update_live(path, move |live| {
                 if let Some(keyboard) = live.g_keyboard.as_mut() {
                     keyboard.chosen = Some(chosen);
+                    // Picking the effect again also takes the lighting back if the keyboard
+                    // dropped it (the take-over only reads the keyboard if it didn't).
+                    keyboard.lighting_held &= !resend_effect;
                 }
             });
-            self.enqueue(path, DeviceWrite::GKeyboardLighting { brightness: true, effect: resend_effect });
+            self.enqueue(path, DeviceWrite::GKeyboardLighting { brightness: true, effect: resend_effect, activity: None });
             return;
         }
         if let Some(dev) = self.open_path(path) {
@@ -414,8 +417,9 @@ impl HidManager {
             .is_some_and(|interest| interest.g_keyboard == Some(dev_idx))
     }
 
-    /// Writes the brightness and, with `send_effect`, takes host lighting control and sends the
-    /// effect. Only while no session follows the keyboard.
+    /// Writes the brightness and, with `send_effect`, takes host lighting control (if the
+    /// keyboard doesn't report it held already) and sends the effect. Only while no session
+    /// follows the keyboard, so nothing answers its activity events.
     fn write_g_keyboard_lighting(
         &self,
         dev: &dyn HidTransport,
@@ -434,6 +438,7 @@ impl HidManager {
         }
         if let Some(feature) = Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_RGB_EFFECTS) {
             let indices = &self.g_keyboard_effect_indices;
+            writes::take_g_lighting_control(dev, Self::hidpp_request, dev_idx, feature);
             writes::write_g_keyboard_effect(dev, Self::hidpp_request, dev_idx, feature, indices, lighting);
         }
     }
@@ -472,7 +477,7 @@ impl HidManager {
             .clone()
             .filter(|(path, index)| *index == dev_idx && self.follows_g_keyboard(path, dev_idx))
         {
-            self.enqueue(&path, DeviceWrite::GKeyboardLighting { brightness: true, effect: true });
+            self.enqueue(&path, DeviceWrite::GKeyboardLighting { brightness: true, effect: true, activity: None });
             return;
         }
         let keyboard = &self.state.logitech_g_keyboard;

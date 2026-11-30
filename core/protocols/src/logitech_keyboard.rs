@@ -10,10 +10,22 @@ pub const FEATURE_RGB_EFFECTS: u16 = 0x8071;
 pub const FEATURE_BRIGHTNESS_CONTROL: u16 = 0x8040;
 pub const FEATURE_GAME_MODE: u16 = 0x4523;
 
-/// RGB Effects function 5 parameters that hand lighting to the host, as G HUB sends them. Until
-/// then, and again whenever the keyboard falls back to its onboard profile, it shows that
-/// profile's lighting.
-pub const HOST_LIGHTING_CONTROL: [u8; 3] = [0x01, 0x03, 0x05];
+/// RGB Effects function 5 (software control of the lighting) parameters, as G HUB sends them
+/// (docs/G515_LIGHTING_PROTOCOL.md). Reading them back: `[00 00 00]`.
+pub const LIGHTING_CONTROL_READ: [u8; 3] = [0x00, 0x00, 0x00];
+/// Takes the lighting from the onboard profile. Sent once, and only if the keyboard doesn't
+/// already report host control: never with each effect, since that makes the keyboard report
+/// itself idle and fall back to its onboard lighting.
+pub const LIGHTING_TAKE_OVER: [u8; 3] = [0x01, 0x03, 0x07];
+/// The answer to the keyboard's "active" event, sent before the effect again.
+pub const LIGHTING_ACTIVE: [u8; 3] = [0x01, 0x03, 0x05];
+/// The answer to the keyboard's "inactive" event, sent before the effect again.
+pub const LIGHTING_INACTIVE: [u8; 3] = [0x01, 0x03, 0x03];
+
+/// True if a function-5 read reply says the host already controls the lighting.
+pub fn is_host_lighting_control(reply: &[u8]) -> bool {
+    reply.get(5) == Some(&0x03)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreBacklightEffect"))]
@@ -252,6 +264,8 @@ pub fn set_rgb_effect_params(zone: u8, index: u8, lighting: &RgbLighting) -> Vec
             effect[0] = c.red;
             effect[1] = c.green;
             effect[2] = c.blue;
+            // G HUB always sends 2 here: no ramp into the colour.
+            effect[3] = 0x02;
         }
         RgbEffect::Breathing => {
             effect[0] = c.red;
@@ -272,7 +286,8 @@ pub fn set_rgb_effect_params(zone: u8, index: u8, lighting: &RgbLighting) -> Vec
     out.push(zone);
     out.push(index);
     out.extend_from_slice(&effect);
-    out.push(0x01); // persist across power-off
+    // Show it now and keep it in RAM only, as G HUB does (2 also saves it on the keyboard).
+    out.push(0x01);
     out
 }
 
@@ -300,14 +315,16 @@ pub fn parse_game_mode_event(report: &[u8], device_index: u8, feature_index: u8)
         .then(|| norm[4] != 0)
 }
 
-/// The RGB Effects event a G keyboard sends when it has gone back to its onboard lighting and
-/// wants the host to take it again: function 1, software ID 0. It repeats it, each time about
-/// twice as long after the last, until the host answers. The function-0 event the feature also
-/// sends every couple of seconds, and replies to a host's requests, are not it.
-pub fn is_lighting_request(report: &[u8], device_index: u8, feature_index: u8) -> bool {
-    crate::hidpp::normalize_report(report).is_some_and(|norm| {
-        norm.len() > 3 && norm[1] == device_index && norm[2] == feature_index && norm[3] == 0x10
-    })
+/// The RGB Effects activity event a G keyboard sends while the host controls its lighting:
+/// function 1, software ID 0, then 0 once the keyboard has been left alone (inactive) and
+/// non-zero when it is used again (active). `Some(true)` for active. The host answers each one
+/// (`LIGHTING_INACTIVE` / `LIGHTING_ACTIVE`) and sends the effect again; unanswered, the keyboard
+/// falls back to its onboard lighting. The function-0 event the feature sends every few seconds
+/// (animation sync), and replies to a host's requests, are not it.
+pub fn parse_lighting_activity(report: &[u8], device_index: u8, feature_index: u8) -> Option<bool> {
+    let norm = crate::hidpp::normalize_report(report)?;
+    (norm.len() > 4 && norm[1] == device_index && norm[2] == feature_index && norm[3] == 0x10)
+        .then(|| norm[4] != 0)
 }
 
 #[cfg(test)]
@@ -346,17 +363,35 @@ mod game_mode_tests {
     const RGB_EFFECTS: u8 = 0x09;
 
     #[test]
-    fn only_the_keyboards_function_1_event_asks_for_the_lighting() {
-        // Recorded from a G515 that fell back to its onboard lighting.
-        assert!(is_lighting_request(&long([0x11, 0x01, RGB_EFFECTS, 0x10, 0x00]), 1, RGB_EFFECTS));
-        // The timing event sent every couple of seconds while an effect runs.
-        assert!(!is_lighting_request(&long([0x11, 0x01, RGB_EFFECTS, 0x00, 0x00]), 1, RGB_EFFECTS));
+    fn only_the_keyboards_function_1_event_reports_activity() {
+        // Recorded from a G515 under G HUB: inactive, then active.
+        assert_eq!(parse_lighting_activity(&long([0x11, 0x01, RGB_EFFECTS, 0x10, 0x00]), 1, RGB_EFFECTS), Some(false));
+        assert_eq!(parse_lighting_activity(&long([0x11, 0x01, RGB_EFFECTS, 0x10, 0x01]), 1, RGB_EFFECTS), Some(true));
+        // The animation sync event sent every few seconds while an effect runs.
+        assert_eq!(parse_lighting_activity(&long([0x11, 0x01, RGB_EFFECTS, 0x00, 0x00]), 1, RGB_EFFECTS), None);
         // Replies to a host's function 1 and function 5 (software ID 0xB).
-        assert!(!is_lighting_request(&long([0x11, 0x01, RGB_EFFECTS, 0x1B, 0x00]), 1, RGB_EFFECTS));
-        assert!(!is_lighting_request(&long([0x11, 0x01, RGB_EFFECTS, 0x5B, 0x01]), 1, RGB_EFFECTS));
+        assert_eq!(parse_lighting_activity(&long([0x11, 0x01, RGB_EFFECTS, 0x1B, 0x00]), 1, RGB_EFFECTS), None);
+        assert_eq!(parse_lighting_activity(&long([0x11, 0x01, RGB_EFFECTS, 0x5B, 0x01]), 1, RGB_EFFECTS), None);
         // Another device's, and another feature's.
-        assert!(!is_lighting_request(&long([0x11, 0x02, RGB_EFFECTS, 0x10, 0x00]), 1, RGB_EFFECTS));
-        assert!(!is_lighting_request(&long([0x11, 0x01, GAME_MODE, 0x10, 0x00]), 1, RGB_EFFECTS));
+        assert_eq!(parse_lighting_activity(&long([0x11, 0x02, RGB_EFFECTS, 0x10, 0x00]), 1, RGB_EFFECTS), None);
+        assert_eq!(parse_lighting_activity(&long([0x11, 0x01, GAME_MODE, 0x10, 0x00]), 1, RGB_EFFECTS), None);
+    }
+
+    #[test]
+    fn a_fixed_colour_is_sent_as_g_hub_sends_it() {
+        let orange = RgbLighting { effect: RgbEffect::Fixed, color: RgbColor { red: 0xFF, green: 0x80, blue: 0x00 }, speed: 3 };
+        assert_eq!(
+            set_rgb_effect_params(0, 1, &orange),
+            vec![0x00, 0x01, 0xFF, 0x80, 0x00, 0x02, 0, 0, 0, 0, 0, 0, 0x01]
+        );
+    }
+
+    #[test]
+    fn host_control_is_read_from_the_second_parameter() {
+        let mut reply = long([0x11, 0x01, RGB_EFFECTS, 0x5B, 0x00]);
+        assert!(!is_host_lighting_control(&reply));
+        reply[5] = 0x03;
+        assert!(is_host_lighting_control(&reply));
     }
 
     #[test]

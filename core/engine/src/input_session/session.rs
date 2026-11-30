@@ -24,7 +24,7 @@ use super::telemetry::absorb_telemetry;
 use super::{DeviceRuntime, DeviceWrite, Interest, SessionState};
 use crate::aeron_core::now_ms;
 use crate::hid_devices::ChangeHook;
-use crate::hid_input::InputEffect;
+use crate::hid_input::{GKeyboardLive, InputEffect};
 use crate::hid_transport::HidTransport;
 use crate::host_actions;
 
@@ -284,16 +284,20 @@ fn reader(
                     effects.extend(mouse.handle_report(report));
                 }
                 if let Some(keyboard) = live.g_keyboard.as_mut() {
-                    let outcome = keyboard.handle_report(report, Instant::now());
+                    let outcome = keyboard.handle_report(report);
                     game_mode_changed |= outcome.game_mode_changed;
                     if outcome.reapply_effect {
-                        g_lighting = Some(DeviceWrite::GKeyboardLighting { brightness: false, effect: true });
+                        g_lighting = Some(DeviceWrite::GKeyboardLighting {
+                            brightness: false,
+                            effect: true,
+                            activity: outcome.activity,
+                        });
                     }
                 }
             }
             // Back from sleep or out of range, the keyboard shows its onboard lighting.
-            if live.g_keyboard.as_mut().is_some_and(|keyboard| keyboard.take_relinked(Instant::now())) {
-                g_lighting = Some(DeviceWrite::GKeyboardLighting { brightness: true, effect: true });
+            if live.g_keyboard.as_mut().is_some_and(GKeyboardLive::take_relinked) {
+                g_lighting = Some(DeviceWrite::GKeyboardLighting { brightness: true, effect: true, activity: None });
             }
             smoothing = false;
             if let Some(mx) = live.mx.as_mut() {
