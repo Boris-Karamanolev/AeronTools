@@ -64,6 +64,10 @@ pub fn builtin_action(observation: &ScreenObservation, auto_turn_off: bool) -> B
         return BuiltinAction::Keep;
     }
     if o.builtin_off {
+        // A switch in progress hasn't shown up yet: the panel turned on a moment ago still reads as off.
+        if o.transitioning {
+            return BuiltinAction::Keep;
+        }
         let all_known_gone = o.known_externals_recorded && !o.any_known_external_active;
         if all_known_gone && !o.virtual_display_active {
             return BuiltinAction::TurnOn;
@@ -229,6 +233,18 @@ mod tests {
         assert_eq!(builtin_action(&streaming, true), BuiltinAction::Keep);
         // Nothing recorded yet (e.g. right after launch): don't guess.
         assert_eq!(builtin_action(&observed(true), true), BuiltinAction::Keep);
+    }
+
+    #[test]
+    fn does_not_ask_again_while_a_switch_is_settling() {
+        // Turned on a moment ago, the panel still reads as off: asking to turn it on again looped forever.
+        let settling = ScreenObservation {
+            external_count: 1,
+            known_externals_recorded: true,
+            transitioning: true,
+            ..observed(true)
+        };
+        assert_eq!(builtin_action(&settling, true), BuiltinAction::Keep);
     }
 
     #[test]

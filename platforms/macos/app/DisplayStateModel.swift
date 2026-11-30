@@ -163,6 +163,8 @@ public final class DisplayStateModel {
     var pendingAddedExternals = Set<CGDirectDisplayID>()
     // Externals seen while the panel was on; macOS's placeholder display only exists while it's off, so it never lands here.
     var realExternalIDs = Set<CGDirectDisplayID>()
+    /// Set while `applyBuiltinPolicy` runs, so switching the screen can't re-enter it.
+    var isApplyingBuiltinPolicy = false
     var audioSwitchTask: Task<Void, Never>?
     var keyboardRestoreTask: Task<Void, Never>?
     var connectTasks: [CGDirectDisplayID: Task<Void, Never>] = [:]
