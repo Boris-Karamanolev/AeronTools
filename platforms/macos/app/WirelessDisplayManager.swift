@@ -73,8 +73,8 @@ public final class WirelessDisplayManager {
     // MARK: - Subsystems
 
     @ObservationIgnored private let virtualDisplayManager = VirtualDisplayManager()
-    @ObservationIgnored private let webServer = StreamingWebServer()
-    @ObservationIgnored private let touchManager = TouchInjectionManager()
+    @ObservationIgnored private let webServer: StreamingWebServer
+    @ObservationIgnored private let touchManager: TouchInjectionManager
     @ObservationIgnored private var pipeline: ScreenCapturePipeline?
     /// Bumped by every start, stop, and rebuild. Async work that resumes with an older value has been
     /// superseded and must discard what it created instead of installing it.
@@ -88,6 +88,11 @@ public final class WirelessDisplayManager {
     @ObservationIgnored private var hotspotBridgeSentinel: URL?
 
     private init() {
+        let server = StreamingWebServer()
+        webServer = server
+        // A viewer that goes away mid-press can't send the "up"; the injector asks the server who is left.
+        touchManager = TouchInjectionManager(hasActiveViewers: { server.hasActiveViewers() })
+
         guard !AppDelegate.isRunningTests else { return }
 
         refreshPermissions()
@@ -140,7 +145,6 @@ public final class WirelessDisplayManager {
         guard isStreaming else { return }
         webServer.updateConfiguration(
             config: config,
-            touchEnabled: config.allowTouch,
             captivePortalBypass: captivePortalBypassEnabled
         )
     }
@@ -272,7 +276,6 @@ public final class WirelessDisplayManager {
                 port: serverPort,
                 pipeline: createdPipeline,
                 config: config,
-                touchEnabled: config.allowTouch,
                 captivePortalBypass: captivePortalBypassEnabled,
                 sessionToken: token
             )
@@ -310,6 +313,8 @@ public final class WirelessDisplayManager {
         }
 
         webServer.stop()
+        // No viewer can reach the session any more, so nothing else would let go of a held button.
+        touchManager.releaseHeldButtonAndWait()
         removeHotspotBridge()
 
         if let existingPipeline = pipeline {
@@ -332,6 +337,7 @@ public final class WirelessDisplayManager {
     /// Synchronous teardown used during `applicationWillTerminate`.
     func stopSessionForTermination() {
         webServer.stop()
+        touchManager.releaseHeldButtonAndWait()
         removeHotspotBridge()
         virtualDisplayManager.destroyVirtualDisplay()
         pipeline = nil
@@ -343,6 +349,8 @@ public final class WirelessDisplayManager {
     private func rebuildPipelineWhileStreaming(generation: UInt64) async {
         guard isStreaming else { return }
 
+        // Released while the display it was pressed on still exists.
+        touchManager.releaseHeldButtonAndWait()
         if let existing = pipeline {
             await existing.stop()
         }
@@ -403,43 +411,41 @@ public final class WirelessDisplayManager {
 
         try? await Task.sleep(nanoseconds: 150_000_000)
 
+        let server = self.webServer
+        let callbacks = ScreenCapturePipeline.Callbacks(
+            onEncodedFrame: { data, index in
+                server.notifyNewFrame(data: data, index: index)
+            },
+            hasActiveViewers: {
+                server.hasActiveViewers()
+            },
+            shouldGeneratePreview: { [weak self] in
+                self?.isPreviewCurrentlyVisible() ?? false
+            },
+            onPreviewFrame: { [weak self] cgImg, fps, bytes in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if let cgImg {
+                        self.previewImage = cgImg
+                    }
+                    self.measuredFPS = fps
+                    self.frameKB = max(1, bytes / 1024)
+                }
+            },
+            onCaptureStopped: { [weak self] stopped, message in
+                Task { @MainActor [weak self] in
+                    await self?.captureStopped(stopped, message: message)
+                }
+            }
+        )
         let newPipeline = ScreenCapturePipeline(
             targetDisplayID: targetDisplayID,
             width: config.preset.width,
             height: config.preset.height,
             fps: Int(config.fps),
-            jpegQuality: config.jpegQuality
+            jpegQuality: config.jpegQuality,
+            callbacks: callbacks
         )
-
-        let server = self.webServer
-        newPipeline.onEncodedFrame = { data, index in
-            server.notifyNewFrame(data: data, index: index)
-        }
-
-        newPipeline.hasActiveViewers = {
-            server.hasActiveViewers()
-        }
-
-        newPipeline.shouldGeneratePreview = { [weak self] in
-            self?.isPreviewCurrentlyVisible() ?? false
-        }
-
-        newPipeline.onPreviewFrame = { [weak self] cgImg, fps, bytes in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if let cgImg {
-                    self.previewImage = cgImg
-                }
-                self.measuredFPS = fps
-                self.frameKB = max(1, bytes / 1024)
-            }
-        }
-
-        newPipeline.onError = { [weak self] errMsg in
-            Task { @MainActor [weak self] in
-                self?.log(.error, "Stream error: \(errMsg)")
-            }
-        }
 
         do {
             try await newPipeline.start()
@@ -451,12 +457,25 @@ public final class WirelessDisplayManager {
         return (targetDisplayID, newPipeline, createdVirtualDisplay)
     }
 
+    /// The system ended a pipeline's capture. If that pipeline is the session's, the session has no
+    /// picture left to send, so it stops and says why instead of going on showing "Streaming".
+    private func captureStopped(_ stopped: ScreenCapturePipeline, message: String) async {
+        guard stopped === pipeline else {
+            // A pipeline that was being replaced or thrown away.
+            log(.warning, "Screen capture ended: \(message)")
+            return
+        }
+        log(.error, "Screen capture stopped: \(message). Wireless Display was turned off.")
+        await stopSession()
+    }
+
     // MARK: - Tesla Hotspot Bridge Helper (`198.18.0.1` Alias)
 
     /// Adds the `198.18.0.1` alias and a port-80 redirect for the Tesla browser, after an administrator
     /// prompt. Both are taken down again when the session stops or the app exits.
     func applyTeslaHotspotAliasWithAdminPrompt() {
-        let port = max(1024, serverPort)
+        // `serverPort` is already held to 1024...65535.
+        let port = serverPort
 
         // A helper from an earlier setup takes that one down; this setup gets its own marker file.
         removeHotspotBridge()
@@ -476,29 +495,27 @@ public final class WirelessDisplayManager {
         let appleScriptSource = HotspotBridge.appleScript(runningAsAdministrator: command)
 
         log(.info, "Configuring bridge100 alias \(HotspotBridge.aliasAddress) for Tesla browser…")
-        // NSAppleScript is documented as main-thread only, so the script runs here rather than on a
-        // detached task. The administrator prompt belongs to another process and the helper goes to
-        // the background, so the main thread waits only for the password. The stream itself runs on
-        // its own queues and keeps going meanwhile. The next turn of the run loop lets the log line
-        // above show first.
+        // The administrator prompt stays up for as long as the user takes. `osascript` shows it from its
+        // own process, so the main thread, and with it the popover, the media keys, the hotkeys and
+        // the Accessibility callbacks, keeps running; the result comes back here when it is answered.
         Task { @MainActor [weak self] in
-            var errorDict: NSDictionary?
-            let script = NSAppleScript(source: appleScriptSource)
-            _ = script?.executeAndReturnError(&errorDict)
+            let failure = await HotspotBridge.runAppleScript(appleScriptSource)
             guard let self else { return }
-            if script == nil || errorDict != nil {
-                let errMessage = errorDict?[NSAppleScript.errorMessage] as? String ?? "the script could not be run"
-                self.log(.error, "Hotspot alias failed: \(errMessage)")
+            // Stopping the session or starting the setup again meanwhile has replaced this marker.
+            let isCurrent = self.hotspotBridgeSentinel == sentinel
+            if let failure {
+                self.log(.error, "Hotspot alias failed: \(failure)")
                 // Nothing was set up, or the helper that would undo it never started.
-                if self.hotspotBridgeSentinel == sentinel {
+                if isCurrent {
                     self.removeHotspotBridge()
                 } else {
                     try? FileManager.default.removeItem(at: sentinel)
                 }
-            } else {
+            } else if isCurrent {
                 self.log(.success, "Configured \(HotspotBridge.aliasAddress) on bridge100! Open \(self.hotspotStreamURL) in Tesla browser.")
                 self.refreshNetworkInterfaces()
             }
+            // Otherwise the helper found its marker gone and has already taken the bridge down again.
         }
     }
 
@@ -563,13 +580,22 @@ nonisolated enum HotspotBridge {
             "[ -n \"$T\" ] && pfctl -X \"$T\" 2>/dev/null",
             "ifconfig \(interface) -alias \(aliasAddress) 2>/dev/null"
         ].joined(separator: "; ")
+        // Without the redirect the alias answers on no port the Tesla browser can reach, so a ruleset
+        // pf refuses fails the whole setup: the alias comes off again and the caller is told.
+        let redirectFailed = [
+            "ifconfig \(interface) -alias \(aliasAddress) 2>/dev/null",
+            "echo \(shellQuoted(redirectFailureMessage)) >&2",
+            "exit 1"
+        ].joined(separator: "; ")
         return [
             "ifconfig \(interface) alias \(aliasAddress) netmask 255.255.255.0 up || exit 1",
-            "echo \(shellQuoted(rule)) | pfctl -a \(anchor) -f - 2>/dev/null",
+            "echo \(shellQuoted(rule)) | pfctl -a \(anchor) -f - 2>/dev/null || { \(redirectFailed); }",
             "T=$(pfctl -E 2>&1 | awk '/Token/ {print $NF}')",
             "(while kill -0 \(appProcessID) 2>/dev/null && [ -e \(sentinel) ]; do sleep 1; done; \(teardown)) >/dev/null 2>&1 &"
         ].joined(separator: "; ")
     }
+
+    static let redirectFailureMessage = "the port 80 redirect could not be loaded into pf"
 
     /// AppleScript that runs `command` as root after the system's administrator prompt.
     static func appleScript(runningAsAdministrator command: String) -> String {
@@ -577,6 +603,59 @@ nonisolated enum HotspotBridge {
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         return "do shell script \"\(escaped)\" with administrator privileges"
+    }
+
+    /// How a script is run: by `osascript`, in a process of its own.
+    static func osascriptInvocation(script: String) -> (executable: URL, arguments: [String]) {
+        (URL(fileURLWithPath: "/usr/bin/osascript"), ["-e", script])
+    }
+
+    /// Runs `source` with `osascript` and waits for it without blocking any thread. Nil when it
+    /// succeeded, otherwise what went wrong.
+    static func runAppleScript(_ source: String) async -> String? {
+        let invocation = osascriptInvocation(script: source)
+        // The error text goes to a file rather than a pipe: a pipe is only at its end once every
+        // process holding it has let go, and the script leaves a helper running.
+        let errorFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aerontools-osascript-\(UUID().uuidString).err")
+        guard FileManager.default.createFile(atPath: errorFile.path, contents: nil),
+              let errorHandle = try? FileHandle(forWritingTo: errorFile) else {
+            return "could not write to the temporary folder"
+        }
+
+        let process = Process()
+        process.executableURL = invocation.executable
+        process.arguments = invocation.arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = errorHandle
+
+        let failure: String? = await withCheckedContinuation { continuation in
+            process.terminationHandler = { finished in
+                let output = (try? String(contentsOf: errorFile, encoding: .utf8)) ?? ""
+                continuation.resume(returning: scriptFailure(status: finished.terminationStatus, errorOutput: output))
+            }
+            do {
+                try process.run()
+            } catch {
+                process.terminationHandler = nil
+                continuation.resume(returning: error.localizedDescription)
+            }
+        }
+        try? errorHandle.close()
+        try? FileManager.default.removeItem(at: errorFile)
+        return failure
+    }
+
+    /// What to tell the user about a finished `osascript`: nil when it succeeded. Its own errors read
+    /// like `0:92: execution error: User canceled. (-128)`; the position in the script is left out.
+    static func scriptFailure(status: Int32, errorOutput: String) -> String? {
+        guard status != 0 else { return nil }
+        var message = errorOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let marker = message.range(of: "execution error: ") {
+            message = String(message[marker.upperBound...])
+        }
+        return message.isEmpty ? "the script could not be run (status \(status))" : message
     }
 
     private static func shellQuoted(_ value: String) -> String {

@@ -218,6 +218,10 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
     private var listenerGeneration: UInt64 = 0
     private var isRunning: Bool = false
     private var activeConnections: [UUID: NWConnection] = [:]
+    /// Connections that have sent a request with the session token. Only these may sit idle.
+    private var authorizedConnections: Set<UUID> = []
+    /// For every other connection, the moment it is dropped unless a complete request arrives first.
+    private var requestDeadlines: [UUID: DispatchWorkItem] = [:]
     private var frameWaiters: [UUID: FrameWaiter] = [:]
     private var mjpegClients: [UUID: MJPEGClient] = [:]
     /// The long-polling client briefly has no request open between frames, so a recent frame request
@@ -227,15 +231,43 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
 
     private var _pipeline: ScreenCapturePipeline?
     private var _config: CoreWirelessDisplaySettings = SharedCoreEngine.defaultPreferences.wirelessDisplay
-    private var _touchEnabled: Bool = true
     private var _captivePortalBypass: Bool = true
     private var _sessionToken: String = ""
     private var _cachedHTMLData: Data = Data()
 
-    var onTouchEvent: (@Sendable (TouchEventPayload) -> Void)?
-    var onLog: (@Sendable (DiagnosticEntry.Level, String) -> Void)?
+    private var _onTouchEvent: (@Sendable (TouchEventPayload) -> Void)?
+    private var _onLog: (@Sendable (DiagnosticEntry.Level, String) -> Void)?
+    private var _onListenerFailure: (@Sendable (String) -> Void)?
+
+    /// Receives every touch a viewer sends, already sanitized. Called on the server's queue.
+    var onTouchEvent: (@Sendable (TouchEventPayload) -> Void)? {
+        get { stateLock.withLock { _onTouchEvent } }
+        set { stateLock.withLock { _onTouchEvent = newValue } }
+    }
+
+    var onLog: (@Sendable (DiagnosticEntry.Level, String) -> Void)? {
+        get { stateLock.withLock { _onLog } }
+        set { stateLock.withLock { _onLog = newValue } }
+    }
+
     /// The listener failed after it had started. A failure while starting is thrown by `start` instead.
-    var onListenerFailure: (@Sendable (String) -> Void)?
+    var onListenerFailure: (@Sendable (String) -> Void)? {
+        get { stateLock.withLock { _onListenerFailure } }
+        set { stateLock.withLock { _onListenerFailure = newValue } }
+    }
+
+    /// The most sockets held open at once. A viewer uses a handful; anything on the network can open more.
+    private let maxConnections: Int
+    /// How long a connection that hasn't shown the session token may take to send a complete request.
+    private let requestTimeout: TimeInterval
+    private let loopbackOnly: Bool
+
+    /// - Parameter loopbackOnly: Listen on this Mac only. For tests.
+    init(maxConnections: Int = 32, requestTimeout: TimeInterval = 5, loopbackOnly: Bool = false) {
+        self.maxConnections = maxConnections
+        self.requestTimeout = requestTimeout
+        self.loopbackOnly = loopbackOnly
+    }
 
     private static let captive204Response = Data(
         "HTTP/1.1 204 No Content\r\nContent-Type: text/plain\r\nContent-Length: 0\r\nCache-Control: no-store, no-cache\r\nConnection: keep-alive\r\n\r\n".utf8
@@ -249,16 +281,11 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
 
     func updateConfiguration(
         config: CoreWirelessDisplaySettings,
-        touchEnabled: Bool,
         captivePortalBypass: Bool
     ) {
-        let renderedHTML = Data(WebClientHTML.render(
-            config: config,
-            touchEnabled: touchEnabled && config.allowTouch
-        ).utf8)
+        let renderedHTML = Data(WebClientHTML.render(config: config, touchEnabled: config.allowTouch).utf8)
         stateLock.lock()
         _config = config
-        _touchEnabled = touchEnabled
         _captivePortalBypass = captivePortalBypass
         _cachedHTMLData = renderedHTML
         stateLock.unlock()
@@ -295,18 +322,17 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
         port: UInt16,
         pipeline: ScreenCapturePipeline?,
         config: CoreWirelessDisplaySettings,
-        touchEnabled: Bool,
         captivePortalBypass: Bool,
         sessionToken: String
     ) async throws {
         stop()
 
-        let renderedHTML = Data(WebClientHTML.render(
-            config: config,
-            touchEnabled: touchEnabled && config.allowTouch
-        ).utf8)
+        let renderedHTML = Data(WebClientHTML.render(config: config, touchEnabled: config.allowTouch).utf8)
 
         let params = NWParameters.tcp
+        if loopbackOnly {
+            params.requiredInterfaceType = .loopback
+        }
         params.allowLocalEndpointReuse = true
         params.serviceClass = .interactiveVideo
         if let tcpOptions = params.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
@@ -324,7 +350,6 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
         let generation: UInt64 = stateLock.withLock {
             _pipeline = pipeline
             _config = config
-            _touchEnabled = touchEnabled
             _captivePortalBypass = captivePortalBypass
             _sessionToken = sessionToken
             _cachedHTMLData = renderedHTML
@@ -408,14 +433,22 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
         listener = nil
         listenerGeneration &+= 1
         _sessionToken = ""
+        // The pipeline belongs to the session that just ended; the server must not keep it alive.
+        _pipeline = nil
         let currentConnections = Array(activeConnections.values)
         activeConnections.removeAll()
+        authorizedConnections.removeAll()
+        let deadlines = Array(requestDeadlines.values)
+        requestDeadlines.removeAll()
         let waiters = Array(frameWaiters.values)
         frameWaiters.removeAll()
         mjpegClients.removeAll()
         stateLock.unlock()
 
         stoppedListener?.cancel()
+        for deadline in deadlines {
+            deadline.cancel()
+        }
         for waiter in waiters {
             waiter.timeoutWorkItem.cancel()
         }
@@ -427,14 +460,13 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
     private func snapshotConfig() -> (
         pipeline: ScreenCapturePipeline?,
         config: CoreWirelessDisplaySettings,
-        touchEnabled: Bool,
         captivePortalBypass: Bool,
         sessionToken: String,
         htmlData: Data
     ) {
         stateLock.lock()
         defer { stateLock.unlock() }
-        return (_pipeline, _config, _touchEnabled, _captivePortalBypass, _sessionToken, _cachedHTMLData)
+        return (_pipeline, _config, _captivePortalBypass, _sessionToken, _cachedHTMLData)
     }
 
     // MARK: - Connection & HTTP Loop
@@ -442,8 +474,16 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
     private func handleNewConnection(_ connection: NWConnection) {
         let connId = UUID()
         stateLock.lock()
-        activeConnections[connId] = connection
+        let hasRoom = activeConnections.count < maxConnections
+        if hasRoom {
+            activeConnections[connId] = connection
+        }
         stateLock.unlock()
+        guard hasRoom else {
+            // Never started, so it holds no buffer; the client sees the connection close.
+            connection.cancel()
+            return
+        }
 
         connection.stateUpdateHandler = { [weak self] state in
             switch state {
@@ -455,16 +495,57 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
         }
 
         connection.start(queue: serverQueue)
-        receiveLoop(on: connection, id: connId, buffer: Data())
+        awaitRequest(on: connection, id: connId, buffer: Data())
     }
 
     private func removeConnection(_ id: UUID) {
         stateLock.lock()
         activeConnections.removeValue(forKey: id)
+        authorizedConnections.remove(id)
+        let deadline = requestDeadlines.removeValue(forKey: id)
         let waiter = frameWaiters.removeValue(forKey: id)
         mjpegClients.removeValue(forKey: id)
         stateLock.unlock()
+        deadline?.cancel()
         waiter?.timeoutWorkItem.cancel()
+    }
+
+    /// Waits for the connection's next request. Until a connection has shown the session token it gets
+    /// `requestTimeout` to deliver each complete request, so a socket that only connects, or trickles
+    /// bytes, is dropped instead of holding its slot and its buffer.
+    private func awaitRequest(on connection: NWConnection, id: UUID, buffer: Data) {
+        armRequestDeadline(on: connection, id: id)
+        receiveLoop(on: connection, id: id, buffer: buffer)
+    }
+
+    private func armRequestDeadline(on connection: NWConnection, id: UUID) {
+        let deadline = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let expired = self.stateLock.withLock { self.requestDeadlines.removeValue(forKey: id) != nil }
+            guard expired else { return }
+            connection.cancel()
+            self.removeConnection(id)
+        }
+        stateLock.lock()
+        guard activeConnections[id] != nil, !authorizedConnections.contains(id) else {
+            stateLock.unlock()
+            return
+        }
+        let previous = requestDeadlines.updateValue(deadline, forKey: id)
+        stateLock.unlock()
+        previous?.cancel()
+        serverQueue.asyncAfter(deadline: .now() + requestTimeout, execute: deadline)
+    }
+
+    /// A complete request arrived: its deadline is met, and a request with the token lifts it for good.
+    private func requestArrived(on id: UUID, authorized: Bool) {
+        stateLock.lock()
+        let deadline = requestDeadlines.removeValue(forKey: id)
+        if authorized, activeConnections[id] != nil {
+            authorizedConnections.insert(id)
+        }
+        stateLock.unlock()
+        deadline?.cancel()
     }
 
     private func receiveLoop(on connection: NWConnection, id: UUID, buffer: Data) {
@@ -513,6 +594,13 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
         )
 
         switch route {
+        case .forbidden, .captiveProbe:
+            requestArrived(on: id, authorized: false)
+        case .methodNotAllowed, .touch, .frame, .mjpeg, .status, .viewer:
+            requestArrived(on: id, authorized: true)
+        }
+
+        switch route {
         case .forbidden:
             sendRawResponse(
                 status: "403 Forbidden",
@@ -542,17 +630,21 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
 
         // 1. Fast-path Touch / Mouse / Scroll API endpoint
         if route == .touch {
-            if snapshot.touchEnabled {
-                if let type = request.queryItems["t"],
-                   let x = Double(request.queryItems["x"] ?? ""),
-                   let y = Double(request.queryItems["y"] ?? "") {
-                    let dx = request.queryItems["dx"].flatMap(Double.init)
-                    let dy = request.queryItems["dy"].flatMap(Double.init)
-                    onTouchEvent?(TouchEventPayload(type: type, x: x, y: y, deltaX: dx, deltaY: dy))
-                } else if !request.body.isEmpty,
-                          let payload = try? JSONDecoder().decode(TouchEventPayload.self, from: request.body) {
-                    onTouchEvent?(payload)
-                }
+            // Parsed even while touch is off, so a malformed request is answered the same either way.
+            guard let payload = TouchEventPayload.parse(request) else {
+                sendRawResponse(
+                    status: "400 Bad Request",
+                    contentType: "text/plain",
+                    body: Data(),
+                    keepAlive: keepAlive,
+                    on: connection,
+                    id: id,
+                    remainingBuffer: remainingBuffer
+                )
+                return
+            }
+            if snapshot.config.allowTouch {
+                onTouchEvent?(payload)
             }
             if keepAlive {
                 connection.send(content: Self.captive204Response, completion: .contentProcessed { [weak self] error in
@@ -561,7 +653,7 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
                         connection.cancel()
                         self.removeConnection(id)
                     } else {
-                        self.receiveLoop(on: connection, id: id, buffer: remainingBuffer)
+                        self.awaitRequest(on: connection, id: id, buffer: remainingBuffer)
                     }
                 })
             } else {
@@ -686,7 +778,7 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
 
         // 6. Main Viewer Web UI (served from pre-rendered cache)
         let htmlBody = snapshot.htmlData.isEmpty
-            ? Data(WebClientHTML.render(config: snapshot.config, touchEnabled: snapshot.touchEnabled && snapshot.config.allowTouch).utf8)
+            ? Data(WebClientHTML.render(config: snapshot.config, touchEnabled: snapshot.config.allowTouch).utf8)
             : snapshot.htmlData
         sendRawResponse(
             status: "200 OK",
@@ -881,7 +973,7 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
                     connection.cancel()
                     self.removeConnection(id)
                 } else {
-                    self.receiveLoop(on: connection, id: id, buffer: remainingBuffer)
+                    self.awaitRequest(on: connection, id: id, buffer: remainingBuffer)
                 }
             })
         } else {
@@ -894,7 +986,7 @@ nonisolated final class StreamingWebServer: @unchecked Sendable {
                         connection.cancel()
                         self.removeConnection(id)
                     } else {
-                        self.receiveLoop(on: connection, id: id, buffer: remainingBuffer)
+                        self.awaitRequest(on: connection, id: id, buffer: remainingBuffer)
                     }
                 })
             }
