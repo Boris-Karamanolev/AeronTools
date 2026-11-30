@@ -7,10 +7,11 @@
 //!
 //! This file holds the backend's state and the sysfs readers the others share. Its
 //! `PlatformBackend` impl is in `backend`; each concern has its own file: `ddc`, `displays`,
-//! `power`, `thermals` and `docks`.
+//! `ddcutil_detect`, `power`, `thermals` and `docks`.
 
 mod backend;
 mod ddc;
+mod ddcutil_detect;
 mod displays;
 mod docks;
 mod power;

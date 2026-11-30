@@ -1,6 +1,6 @@
 //! DDC/CI to external monitors over `/dev/i2c-*` with a `ddcutil` fallback, and the write queue.
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::process::{Command, Stdio};
@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use aeron_protocols::ddc;
-use tracing::{debug, warn};
+use tracing::debug;
 
 use crate::ddc_queue::{DdcWriteQueue, Spacing};
 
@@ -30,7 +30,32 @@ pub(super) fn write_queue() -> DdcWriteQueue<String, ()> {
 
 // MARK: - Native `/dev/i2c-*` DDC/CI + `ddcutil` fallback
 
+/// How many times a native read is tried. Monitors often answer a DDC read with nothing or a
+/// corrupt reply the first time, most of all while waking.
+const NATIVE_READ_ATTEMPTS: usize = 3;
+
+/// The wait between two tries of a native read.
+const NATIVE_READ_RETRY_DELAY: Duration = Duration::from_millis(40);
+
+/// Runs `attempt` up to `attempts` times, calling `pause` between tries, until it answers.
+fn first_answer<T>(
+    attempts: usize,
+    mut pause: impl FnMut(),
+    mut attempt: impl FnMut() -> Option<T>,
+) -> Option<T> {
+    for tried in 0..attempts {
+        if tried > 0 {
+            pause();
+        }
+        if let Some(answer) = attempt() {
+            return Some(answer);
+        }
+    }
+    None
+}
+
 pub(super) fn native_i2c_get_vcp(bus: &str, vcp_code: u8) -> Option<(u16, u16)> {
+    // A bus that cannot be opened is not a flaky monitor: there is no point trying it again.
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -40,6 +65,14 @@ pub(super) fn native_i2c_get_vcp(bus: &str, vcp_code: u8) -> Option<(u16, u16)> 
     if rc < 0 {
         return None;
     }
+    first_answer(
+        NATIVE_READ_ATTEMPTS,
+        || thread::sleep(NATIVE_READ_RETRY_DELAY),
+        || native_i2c_read_once(&mut file, vcp_code),
+    )
+}
+
+fn native_i2c_read_once(file: &mut File, vcp_code: u8) -> Option<(u16, u16)> {
     let payload = ddc::get_vcp_packet(vcp_code);
     let mut frame = Vec::with_capacity(payload.len() + 1);
     frame.push(ddc::DATA_ADDRESS);
@@ -126,7 +159,47 @@ fn ddcutil_set_vcp(bus: &str, vcp_code: u8, value: u16) -> Result<(), String> {
         .status()
         .map_err(|e| format!("ddcutil failed: {e}"))?;
     if !status.success() {
-        warn!("ddcutil setvcp returned non-zero status on bus {bus}");
+        // An error, so the write queue does not record the value as sent and tries it again.
+        return Err(format!("ddcutil setvcp 0x{vcp_code:02X} failed on bus {bus}: {status}"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_that_fails_once_is_tried_again() {
+        let mut tries = 0;
+        let mut pauses = 0;
+        let answer = first_answer(
+            3,
+            || pauses += 1,
+            || {
+                tries += 1;
+                (tries == 2).then_some((40u16, 100u16))
+            },
+        );
+        assert_eq!(answer, Some((40, 100)));
+        assert_eq!(tries, 2);
+        assert_eq!(pauses, 1);
+    }
+
+    #[test]
+    fn a_read_that_never_answers_stops_after_its_attempts() {
+        let mut tries = 0;
+        let mut pauses = 0;
+        let answer: Option<(u16, u16)> = first_answer(
+            3,
+            || pauses += 1,
+            || {
+                tries += 1;
+                None
+            },
+        );
+        assert_eq!(answer, None);
+        assert_eq!(tries, 3);
+        assert_eq!(pauses, 2);
+    }
 }
