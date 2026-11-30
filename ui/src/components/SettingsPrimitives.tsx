@@ -279,15 +279,18 @@ export function DPIControlRow({
   const [text, setText] = useState(String(dpi));
   useEffect(() => setText(String(dpi)), [dpi]);
 
+  // Runs when the field loses focus, which is also how Enter commits. A value the mouse already
+  // has is not sent again: every write is a flash save on the Keychron, and tabbing through the
+  // field is not a change.
   const commitText = () => {
     const parsed = parseInt(text.trim(), 10);
-    if (!Number.isNaN(parsed)) {
-      const clamped = Math.min(Math.max(parsed, min), max);
-      onCommit(clamped);
-      setText(String(clamped));
-    } else {
+    if (Number.isNaN(parsed)) {
       setText(String(dpi));
+      return;
     }
+    const clamped = Math.min(Math.max(parsed, min), max);
+    setText(String(clamped));
+    if (clamped !== dpi) onCommit(clamped);
   };
 
   return (
@@ -317,10 +320,8 @@ export function DPIControlRow({
           onChange={(e) => setText(e.target.value)}
           onBlur={commitText}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              commitText();
-              (e.currentTarget as HTMLInputElement).blur();
-            }
+            // Blurring commits, through onBlur. Committing here too would write twice.
+            if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
           }}
           className="aeron-input font-mono-tabular h-[24px] w-[60px] text-right"
           aria-label="Custom DPI"
