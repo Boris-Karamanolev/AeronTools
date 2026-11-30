@@ -2,6 +2,7 @@
 //! what a setter and the snapshot see while the session is in a device step.
 
 use aeron_protocols::hidpp::{MxWheelMode, SOFTWARE_ID};
+use aeron_protocols::logitech_g::TriggerSettings;
 use aeron_protocols::logitech_keyboard::BacklightEffect;
 
 use super::session::is_own_reply;
@@ -72,11 +73,22 @@ fn mx_slider_bursts_keep_only_the_newest_dpi_and_smart_shift() {
 }
 
 #[test]
-fn other_writes_are_kept_in_order() {
+fn g_mouse_slider_bursts_keep_only_the_newest_dpi_rate_and_triggers() {
+    let triggers = |actuation| DeviceWrite::GTriggers(TriggerSettings { actuation, ..TriggerSettings::default() });
     let mut pending = Vec::new();
+    DeviceWrite::GDpi { dpi: 800, lod: 1 }.queue_into(&mut pending);
     DeviceWrite::GReportRate(500).queue_into(&mut pending);
+    triggers(2).queue_into(&mut pending);
+    DeviceWrite::MxDpi(1200).queue_into(&mut pending);
+    DeviceWrite::GDpi { dpi: 1600, lod: 2 }.queue_into(&mut pending);
     DeviceWrite::GReportRate(1000).queue_into(&mut pending);
-    assert_eq!(pending.len(), 2);
+    triggers(5).queue_into(&mut pending);
+    DeviceWrite::GDpi { dpi: 2400, lod: 2 }.queue_into(&mut pending);
+    assert_eq!(pending.len(), 4);
+    assert!(matches!(pending[0], DeviceWrite::MxDpi(1200)), "another device's write is left alone");
+    assert!(matches!(pending[1], DeviceWrite::GReportRate(1000)));
+    assert!(matches!(pending[2], DeviceWrite::GTriggers(TriggerSettings { actuation: 5, .. })));
+    assert!(matches!(pending[3], DeviceWrite::GDpi { dpi: 2400, lod: 2 }));
 }
 
 fn mx_state() -> SessionState {
