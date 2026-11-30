@@ -441,9 +441,16 @@ public final class SharedCoreEngine {
         brightness: UInt8?,
         lighting: CoreRazerLighting?
     ) async {
-        await runMutation { engine in
+        await runMutation(key: Self.razerDockLightingKey(brightness: brightness, lighting: lighting)) { engine in
             engine.setRazerDockLighting(brightness: brightness, lighting: lighting)
         }
+    }
+
+    /// The brightness slider sends brightness alone and the effect controls send the lighting group
+    /// alone, both through `setRazerDockLighting`. Each kind of write waits in its own line: in one
+    /// line the newer write would replace the other kind before it was sent, and that change would be lost.
+    nonisolated static func razerDockLightingKey(brightness: UInt8?, lighting: CoreRazerLighting?) -> String {
+        "setRazerDockLighting" + (brightness != nil ? ".brightness" : "") + (lighting != nil ? ".lighting" : "")
     }
 
     /// Saves a preference change still waiting its turn, then releases what the engine holds.
@@ -462,8 +469,7 @@ public final class SharedCoreEngine {
 
     // MARK: - Helpers
 
-    @ObservationIgnored private var pendingMutations: [String: @Sendable (AeronEngine) -> CoreAccessoriesSnapshot?] = [:]
-    @ObservationIgnored private var runningMutations: Set<String> = []
+    @ObservationIgnored private let mutations = LatestWinsQueue<@Sendable (AeronEngine) -> CoreAccessoriesSnapshot?>()
 
     /// Runs engine writes one at a time per key, newest value wins. Sliders and colour pickers fire many
     /// changes a second; detached tasks would reach the device in any order and could leave it on a stale value.
@@ -474,17 +480,33 @@ public final class SharedCoreEngine {
     ) async {
         await startIfNeeded()
         guard let box else { return }
-        pendingMutations[key] = work
-        guard !runningMutations.contains(key) else { return }
-        runningMutations.insert(key)
-        defer { runningMutations.remove(key) }
-        while let next = pendingMutations.removeValue(forKey: key) {
+        await mutations.submit(work, key: key) { next in
             let updated = await Task.detached(priority: .userInitiated) {
                 next(box.engine)
             }.value
             if let updated {
-                publish(updated)
+                self.publish(updated)
             }
+        }
+    }
+}
+
+/// Runs work one piece at a time per key. Work handed in while a key is busy waits, and only the
+/// newest waiting piece for that key is kept. Different keys don't wait for each other.
+@MainActor
+final class LatestWinsQueue<Work> {
+    private var pending: [String: Work] = [:]
+    private var running: Set<String> = []
+
+    /// Hands in `work` for `key`. The call that finds the key idle runs it with `perform`, then whatever
+    /// arrived meanwhile, and returns when the key is idle again; a call that finds it busy returns at once.
+    func submit(_ work: Work, key: String, perform: (Work) async -> Void) async {
+        pending[key] = work
+        guard !running.contains(key) else { return }
+        running.insert(key)
+        defer { running.remove(key) }
+        while let next = pending.removeValue(forKey: key) {
+            await perform(next)
         }
     }
 }
