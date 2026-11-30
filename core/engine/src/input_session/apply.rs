@@ -168,6 +168,7 @@ pub(super) fn perform_write(dev: &dyn HidTransport, live: &mut DeviceRuntime, wr
 /// lighting control and the effect. Nothing if the user hasn't chosen any. Features and effects
 /// the keyboard hasn't been asked for yet are asked for here, and kept.
 fn write_g_keyboard_lighting(dev: &dyn HidTransport, keyboard: &mut GKeyboardLive, brightness: bool, effect: bool) {
+    tracing::debug!(brightness, effect, chosen = ?keyboard.chosen, rgb = ?keyboard.rgb_feature, "G keyboard: writing lighting");
     let Some(chosen) = keyboard.chosen else {
         return;
     };

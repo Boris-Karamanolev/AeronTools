@@ -26,6 +26,7 @@ pub struct AeronEngine {
 impl AeronEngine {
     #[uniffi::constructor]
     pub fn new() -> Arc<Self> {
+        start_file_log();
         EXPORTED_HOST_ACTION.store(KEEP_HOST_ACTION_EXPORT as *mut (), Ordering::Relaxed);
         Arc::new(Self {
             core: AeronCore::for_menu_bar(),
@@ -139,3 +140,27 @@ impl AeronEngine {
         self.core.prepare_for_termination();
     }
 }
+
+/// For diagnosing device behaviour on a user's machine: with `AERON_LOG_FILE` set at launch (for
+/// example `open --env AERON_LOG_FILE=/tmp/aeron.log "/Applications/Aeron Tools.app"`), the
+/// engine writes its log to that file. `AERON_LOG` sets the filter; the default is the engine's
+/// debug output. Off otherwise.
+fn start_file_log() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let Ok(path) = std::env::var("AERON_LOG_FILE") else {
+            return;
+        };
+        let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) else {
+            return;
+        };
+        let filter = tracing_subscriber::EnvFilter::try_from_env("AERON_LOG")
+            .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("aeron_platform=debug"));
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(file))
+            .try_init();
+    });
+}
+
