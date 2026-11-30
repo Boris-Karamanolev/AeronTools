@@ -116,13 +116,14 @@ impl HidManager {
         let mouse = &mut self.state.keychron_m3_mini;
         mouse.battery_percent = power.percent;
         mouse.is_charging = power.is_charging;
-        mouse.active_stage = power.active_stage;
         if let Some(max_hz) = power.max_report_rate_hz {
             mouse.max_report_rate_hz = max_hz;
         }
+        // The DPI button moved the mouse to another stage. Its DPI differs only until the first
+        // DPI set from here, which gives every stage the same one.
         if let Some(block) = self.keychron_settings_block.as_mut() {
-            let count = block.stage_count();
-            block.set_active_stage(power.active_stage.min(count.saturating_sub(1) as u8));
+            block.set_active_stage(power.active_stage);
+            mouse.dpi = block.active_dpi();
         }
         if let Some(link) = self.keychron_links.get_mut(path) {
             link.last_power = Some(Instant::now());
@@ -234,11 +235,8 @@ impl HidManager {
         let Some(mut block) = KeychronSettingsBlock::parse(&rep) else {
             return;
         };
-        let count = block.stage_count();
-        self.state.keychron_m3_mini.stage_dpis = (0..count).map(|i| block.dpi(i)).collect();
-        let stage = power.active_stage.min(count.saturating_sub(1) as u8);
-        block.set_active_stage(stage);
-        self.state.keychron_m3_mini.active_stage = stage;
+        block.set_active_stage(power.active_stage);
+        self.state.keychron_m3_mini.dpi = block.active_dpi();
         if let Some(hz) = block.report_rate_hz() {
             self.state.keychron_m3_mini.report_rate_hz = hz;
         }
@@ -329,9 +327,9 @@ impl HidManager {
         true
     }
 
+    /// `dpi` goes to every stage of the mouse, so its DPI button no longer changes it.
     pub fn set_keychron_settings(
         &mut self,
-        active_stage: u8,
         dpi: u16,
         report_rate_hz: u16,
         lift_off_mm: u8,
@@ -348,9 +346,10 @@ impl HidManager {
             .clone()
             .filter(|(path, routed)| self.ensure_keychron_link(path, *routed));
 
-        // The UI sends back the stage it last showed. If that isn't a stage change, use the mouse's
-        // current stage instead, so a change made with the DPI button isn't undone.
-        let shown_stage = self.state.keychron_m3_mini.active_stage;
+        // The UI sends back the DPI it last showed with every setting. Until the stages share one
+        // DPI the button under the wheel still changes it, so catch up with the mouse first: an
+        // unchanged DPI then means the mouse's current one.
+        let shown_dpi = self.state.keychron_m3_mini.dpi;
         if let Some((path, routed)) = &link {
             self.drain_keychron_reports(path);
             let stale = self
@@ -358,45 +357,14 @@ impl HidManager {
                 .get(path.as_str())
                 .and_then(|l| l.last_power)
                 .is_none_or(|at| at.elapsed() > Duration::from_secs(5));
-            if active_stage == shown_stage && stale {
+            if stale {
                 self.read_keychron_power(path, *routed);
             }
         }
-        let shown_dpi = self
-            .state
-            .keychron_m3_mini
-            .stage_dpis
-            .get(shown_stage as usize)
-            .copied();
-        let (active_stage, dpi) = if active_stage == shown_stage {
-            let actual = self.state.keychron_m3_mini.active_stage;
-            // The DPI sent is the shown stage's. If the user didn't change it, keep the actual
-            // stage's own DPI rather than copying the shown one into it.
-            let dpi = if actual != shown_stage && Some(dpi) == shown_dpi {
-                self.state
-                    .keychron_m3_mini
-                    .stage_dpis
-                    .get(actual as usize)
-                    .copied()
-                    .unwrap_or(dpi)
-            } else {
-                dpi
-            };
-            (actual, dpi)
-        } else {
-            (active_stage, dpi)
-        };
+        let dpi = if dpi == shown_dpi { self.state.keychron_m3_mini.dpi } else { dpi };
 
         let clamped_dpi = keychron::clamp_dpi(dpi);
-        self.state.keychron_m3_mini.active_stage = active_stage;
-        if let Some(slot) = self
-            .state
-            .keychron_m3_mini
-            .stage_dpis
-            .get_mut(active_stage as usize)
-        {
-            *slot = clamped_dpi;
-        }
+        self.state.keychron_m3_mini.dpi = clamped_dpi;
         self.state.keychron_m3_mini.report_rate_hz = report_rate_hz;
         self.state.keychron_m3_mini.lift_off_mm = lift_off_mm.clamp(1, 2);
         self.state.keychron_m3_mini.motion_sync = motion_sync;
@@ -406,8 +374,7 @@ impl HidManager {
         else {
             return;
         };
-        block.set_active_stage(active_stage);
-        block.set_dpi(active_stage as usize, clamped_dpi);
+        block.set_all_dpi(clamped_dpi);
         block.set_report_rate_hz(report_rate_hz);
         block.set_lift_off_mm(lift_off_mm);
         block.set_motion_sync(motion_sync);
@@ -479,6 +446,15 @@ mod replay_tests {
         );
     }
 
+    /// The settings block the recorded mouse answers with: five stages, stage 2 (1600 DPI) active.
+    fn recorded_block() -> KeychronSettingsBlock {
+        let request = keychron::packet(keychron::Command::READ_SETTINGS, true, &[]);
+        let mut on_wire = vec![0u8];
+        on_wire.extend_from_slice(&request);
+        let trace = fixture("keychron_m3_mini_receiver_scan");
+        KeychronSettingsBlock::parse(trace.reply_to(&on_wire).expect("the recorded settings")).unwrap()
+    }
+
     #[test]
     fn receiver_scan_reads_power_and_settings_once_per_link() {
         let replay = Replay::shared(fixture("keychron_m3_mini_receiver_scan"));
@@ -498,8 +474,7 @@ mod replay_tests {
         assert_eq!(mouse.battery_percent, Some(75));
         assert!(!mouse.is_charging);
         assert_eq!(mouse.max_report_rate_hz, 4000);
-        assert_eq!(mouse.stage_dpis, [400, 800, 1600, 3200, 6400]);
-        assert_eq!(mouse.active_stage, 2);
+        assert_eq!(mouse.dpi, 1600, "the active stage's, of 400, 800, 1600, 3200 and 6400");
         assert_eq!(mouse.report_rate_hz, 1000);
         assert_eq!(mouse.lift_off_mm, 1);
         assert!(mouse.motion_sync);
@@ -530,13 +505,15 @@ mod replay_tests {
         let replay = Replay::shared(fixture("keychron_m3_mini_buffered_reports"));
         let mut manager = HidManager::for_tests();
         link(&mut manager, &replay, true);
+        manager.keychron_settings_block = Some(recorded_block());
         manager.drain_keychron_reports("rx");
         replay.assert_done();
 
         let mouse = &manager.state.keychron_m3_mini;
         assert_eq!(mouse.battery_percent, Some(90));
         assert!(mouse.is_charging);
-        assert_eq!(mouse.active_stage, 3);
+        assert_eq!(mouse.dpi, 3200, "stage 3's, while the stages still differ");
+        assert_eq!(manager.keychron_settings_block.as_ref().unwrap().active_stage(), 3);
         assert!(!manager.keychron_links["rx"].loaded, "read again on the next link");
     }
 
@@ -575,7 +552,7 @@ mod replay_tests {
             seen.lock().unwrap().push(report.to_vec());
             Vec::new()
         }));
-        manager.set_keychron_settings(2, 3200, 1000, 1, true, false);
+        manager.set_keychron_settings(3200, 1000, 1, true, false);
 
         let write = keychron::packet(keychron::Command::WRITE_SETTINGS, true, &[]);
         let writes = writes.lock().unwrap();
@@ -583,8 +560,120 @@ mod replay_tests {
         assert_eq!(tries, 1, "no second try while the setter holds the lock");
         let (path, block) = manager.keychron_pending_write.clone().expect("kept for the next scan");
         assert_eq!(path, "rx");
-        assert_eq!(block.dpi(2), 3200);
-        assert_eq!(manager.state.keychron_m3_mini.stage_dpis[2], 3200, "the UI shows what was asked for");
+        assert_eq!(block.active_dpi(), 3200);
+        assert_eq!(manager.state.keychron_m3_mini.dpi, 3200, "the UI shows what was asked for");
+    }
+
+    /// A manager that has read the recorded mouse, which now answers every request with its own
+    /// header. Returns the reports written to it from here on.
+    fn awake_mouse() -> (HidManager, Arc<std::sync::Mutex<Vec<Vec<u8>>>>) {
+        let replay = Replay::shared(fixture("keychron_m3_mini_receiver_scan"));
+        #[cfg(target_os = "macos")]
+        replay.then(fixture("keychron_m3_mini_buttons_asleep"));
+        let mut manager = HidManager::for_tests();
+        link(&mut manager, &replay, false);
+        manager.probe_keychron("rx", true, &mut ScanSeen::default());
+        replay.assert_done();
+
+        let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&writes);
+        manager.keychron_links.get_mut("rx").unwrap().dev = Box::new(Scripted::new(move |report: &[u8]| {
+            seen.lock().unwrap().push(report.to_vec());
+            vec![report[1..].to_vec()]
+        }));
+        (manager, writes)
+    }
+
+    /// The settings block of the last write among `writes`.
+    fn written_block(writes: &std::sync::Mutex<Vec<Vec<u8>>>) -> KeychronSettingsBlock {
+        let write = keychron::packet(keychron::Command::WRITE_SETTINGS, true, &[]);
+        let writes = writes.lock().unwrap();
+        let report = writes
+            .iter()
+            .rfind(|report| report[1] == write[0] && report[3] == write[2])
+            .expect("a settings write");
+        let mut raw = [0u8; 52];
+        raw.copy_from_slice(&report[5..57]);
+        KeychronSettingsBlock { raw }
+    }
+
+    #[test]
+    fn a_dpi_write_gives_every_stage_that_dpi_and_changes_nothing_else() {
+        let (mut manager, writes) = awake_mouse();
+        let before = recorded_block();
+        assert_eq!(manager.keychron_settings_block, Some(before.clone()));
+
+        // A new DPI, with the rate, lift-off, motion sync and angle snapping the mouse already has.
+        manager.set_keychron_settings(3200, 1000, 1, true, false);
+
+        let block = written_block(&writes);
+        for stage in 0..keychron::STAGE_COUNT {
+            assert_eq!(block.dpi(stage), 3200, "stage {stage}");
+        }
+        // Stages are bytes 4..24 of the block: X and Y for each of the five.
+        assert!(block.raw[4..24].chunks(2).all(|dpi| dpi == 3200u16.to_le_bytes()));
+        assert_eq!(block.raw[..4], before.raw[..4], "sensor bits, rate, stage mask and active stage");
+        assert_eq!(block.raw[24..], before.raw[24..], "lift-off and the rest");
+        assert_eq!(block.stage_count(), before.stage_count());
+        assert_eq!(block.active_stage(), before.active_stage());
+        assert_eq!(block.report_rate_hz(), Some(1000));
+        assert_eq!(block.lift_off_mm(), 1);
+        assert!(block.motion_sync());
+        assert!(!block.angle_snapping());
+
+        assert_eq!(manager.state.keychron_m3_mini.dpi, 3200);
+        assert_eq!(manager.keychron_settings_block, Some(block));
+        assert!(manager.keychron_pending_write.is_none());
+    }
+
+    #[test]
+    fn another_setting_keeps_the_dpi_and_gives_it_to_every_stage() {
+        let (mut manager, writes) = awake_mouse();
+        let before = recorded_block();
+
+        // The UI sends the DPI it shows along with the new rate and sensor settings.
+        manager.set_keychron_settings(1600, 500, 2, false, true);
+
+        let block = written_block(&writes);
+        for stage in 0..keychron::STAGE_COUNT {
+            assert_eq!(block.dpi(stage), 1600, "stage {stage}");
+        }
+        assert_eq!(block.report_rate_hz(), Some(500));
+        assert_eq!(block.lift_off_mm(), 2);
+        assert!(!block.motion_sync());
+        assert!(block.angle_snapping());
+        assert_eq!(block.stage_count(), before.stage_count());
+        assert_eq!(block.active_stage(), before.active_stage());
+    }
+
+    #[test]
+    fn a_setting_sent_with_a_stale_dpi_keeps_the_one_the_dpi_button_chose() {
+        let (mut manager, _) = awake_mouse();
+        // The stages still differ, and the mouse reports its DPI button (stage 3, 3200 DPI) just
+        // before the UI, still showing 1600, changes the report rate.
+        let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&writes);
+        let button = fixture("keychron_m3_mini_buffered_reports").reports()[0].to_vec();
+        let mut queued = Some(button);
+        manager.keychron_links.get_mut("rx").unwrap().dev = Box::new(Scripted::new(move |report: &[u8]| {
+            seen.lock().unwrap().push(report.to_vec());
+            let mut replies = vec![report[1..].to_vec()];
+            replies.extend(queued.take());
+            replies
+        }));
+        let version = keychron::packet(keychron::Command::VERSION, true, &[]);
+        assert!(manager.keychron_send("rx", &version).is_some());
+        assert_eq!(manager.state.keychron_m3_mini.dpi, 1600, "the button's report is still unread");
+
+        manager.set_keychron_settings(1600, 500, 1, true, false);
+
+        let block = written_block(&writes);
+        for stage in 0..keychron::STAGE_COUNT {
+            assert_eq!(block.dpi(stage), 3200, "stage {stage}");
+        }
+        assert_eq!(block.active_stage(), 3);
+        assert_eq!(block.report_rate_hz(), Some(500));
+        assert_eq!(manager.state.keychron_m3_mini.dpi, 3200);
     }
 
     #[test]
@@ -596,7 +685,7 @@ mod replay_tests {
         link(&mut manager, &replay, false);
         manager.probe_keychron("rx", true, &mut ScanSeen::default());
         let mut block = manager.keychron_settings_block.clone().unwrap();
-        block.set_dpi(2, 3200);
+        block.set_all_dpi(3200);
         manager.keychron_pending_write = Some(("rx".to_string(), block.clone()));
 
         // Awake again: every request is answered with its own header.

@@ -43,7 +43,6 @@ pub enum Action {
     SetMxKeyboardFnInversion { standard_fn: bool },
     SetGKeyboardLighting { brightness: u16, lighting: RgbLighting },
     SetKeychronSettings {
-        active_stage: u8,
         dpi: u16,
         report_rate_hz: u16,
         lift_off_mm: u8,
@@ -114,8 +113,8 @@ pub fn apply(core: &AeronCore, action: Action) -> Result<AppSnapshot, String> {
         Action::SetGKeyboardLighting { brightness, lighting } => {
             core.set_g_keyboard_lighting(brightness, lighting);
         }
-        Action::SetKeychronSettings { active_stage, dpi, report_rate_hz, lift_off_mm, motion_sync, angle_snapping } => {
-            core.set_keychron_settings(active_stage, dpi, report_rate_hz, lift_off_mm, motion_sync, angle_snapping);
+        Action::SetKeychronSettings { dpi, report_rate_hz, lift_off_mm, motion_sync, angle_snapping } => {
+            core.set_keychron_settings(dpi, report_rate_hz, lift_off_mm, motion_sync, angle_snapping);
         }
         Action::SetRazerDockLighting { brightness, lighting } => {
             core.set_razer_dock_lighting(brightness, lighting);

@@ -211,8 +211,7 @@ mod tests {
                 "lighting": { "effect": "fixed", "color": { "red": 1, "green": 2, "blue": 3 }, "speed": 5 },
             }),
             "setKeychronSettings" => json!({
-                "activeStage": 1, "dpi": 1600, "reportRateHz": 1000, "liftOffMm": 1,
-                "motionSync": true, "angleSnapping": false,
+                "dpi": 1600, "reportRateHz": 1000, "liftOffMm": 1, "motionSync": true, "angleSnapping": false,
             }),
             "setRazerDockLighting" => json!({ "brightness": 128 }),
             other => panic!("no sample body for {other}"),
@@ -325,6 +324,18 @@ mod tests {
         assert!(matches!(
             action,
             Ok(Action::SetMxKeyboardBacklight { battery_saving: false, duration_seconds: 60, level: 4, .. })
+        ));
+    }
+
+    #[test]
+    fn the_keychron_settings_ignore_the_stage_an_older_panel_still_sends() {
+        let body = json!({
+            "activeStage": 3, "dpi": 3200, "reportRateHz": 1000, "liftOffMm": 1,
+            "motionSync": true, "angleSnapping": false,
+        });
+        assert!(matches!(
+            Action::from_route("setKeychronSettings", None, body),
+            Ok(Action::SetKeychronSettings { dpi: 3200, report_rate_hz: 1000, .. })
         ));
     }
 
