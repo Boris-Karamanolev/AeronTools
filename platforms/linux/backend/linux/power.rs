@@ -1,6 +1,7 @@
 //! Power and battery from `/sys/class/power_supply` and `hwmon` package power.
 
 use std::fs;
+use std::path::Path;
 
 use aeron_protocols::models::WattageSnapshot;
 
@@ -41,6 +42,20 @@ fn read_hwmon_package_watts() -> Option<f64> {
 }
 
 pub(super) fn read_power_supply_wattage() -> WattageSnapshot {
+    read_power_supplies(Path::new("/sys/class/power_supply"), read_hwmon_package_watts())
+}
+
+/// Whether a supply powers one peripheral rather than the computer. The kernel marks those
+/// `scope=Device`: a Logitech mouse's `hidpp_battery_0` is a `type=Battery` supply too.
+fn powers_a_peripheral(supply: &Path) -> bool {
+    fs::read_to_string(supply.join("scope"))
+        .map(|scope| scope.trim().eq_ignore_ascii_case("device"))
+        .unwrap_or(false)
+}
+
+/// The computer's power state from a `power_supply` class directory. `hwmon_watts` is the package
+/// power the hwmon sensors report, used when no supply measures the load.
+fn read_power_supplies(class_dir: &Path, hwmon_watts: Option<f64>) -> WattageSnapshot {
     let mut is_plugged_in = false;
     let mut is_charging = false;
     let mut battery_level: Option<u8> = None;
@@ -53,9 +68,12 @@ pub(super) fn read_power_supply_wattage() -> WattageSnapshot {
     let mut ac_input_watts: Option<f64> = None;
     let mut supported = false;
 
-    if let Ok(entries) = fs::read_dir("/sys/class/power_supply") {
+    if let Ok(entries) = fs::read_dir(class_dir) {
         for entry in entries.flatten() {
             let dir = entry.path();
+            if powers_a_peripheral(&dir) {
+                continue;
+            }
             let ptype = fs::read_to_string(dir.join("type"))
                 .unwrap_or_default()
                 .trim()
@@ -137,7 +155,6 @@ pub(super) fn read_power_supply_wattage() -> WattageSnapshot {
         }
     }
 
-    let hwmon_watts = read_hwmon_package_watts();
     if hwmon_watts.is_some() {
         supported = true;
     }
@@ -178,5 +195,109 @@ pub(super) fn read_power_supply_wattage() -> WattageSnapshot {
         battery_health_percent,
         cycle_count,
         design_cycle_count: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// A throwaway `/sys/class/power_supply`, one directory per supply.
+    struct PowerSupplyFixture {
+        root: PathBuf,
+    }
+
+    impl PowerSupplyFixture {
+        fn new(tag: &str) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "aeron-power-{tag}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(&root).unwrap();
+            Self { root }
+        }
+
+        fn supply(&self, name: &str, files: &[(&str, &str)]) {
+            let dir = self.root.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            for (file, contents) in files {
+                fs::write(dir.join(file), format!("{contents}\n")).unwrap();
+            }
+        }
+    }
+
+    impl Drop for PowerSupplyFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    const LAPTOP_BATTERY: &[(&str, &str)] = &[
+        ("type", "Battery"),
+        ("scope", "System"),
+        ("capacity", "81"),
+        ("status", "Discharging"),
+        ("voltage_now", "7700000"),
+        ("current_now", "1500000"),
+        ("cycle_count", "42"),
+        ("charge_full", "4500000"),
+        ("charge_full_design", "5000000"),
+    ];
+
+    const MOUSE_BATTERY: &[(&str, &str)] = &[
+        ("type", "Battery"),
+        ("scope", "Device"),
+        ("capacity", "12"),
+        ("status", "Charging"),
+        ("voltage_now", "3900000"),
+        ("model_name", "MX Master 3S"),
+    ];
+
+    #[test]
+    fn a_peripheral_battery_is_not_the_computers() {
+        // Both orders of name, because `read_dir` promises none: whichever the directory listed
+        // last used to win.
+        for (laptop, mouse) in [("BAT1", "hidpp_battery_0"), ("hidpp_battery_0", "BAT1")] {
+            let sysfs = PowerSupplyFixture::new("mixed");
+            sysfs.supply(laptop, LAPTOP_BATTERY);
+            sysfs.supply(mouse, MOUSE_BATTERY);
+
+            let snapshot = read_power_supplies(&sysfs.root, None);
+
+            assert!(snapshot.supported);
+            assert_eq!(snapshot.battery_level, Some(81));
+            assert!(!snapshot.is_charging);
+            assert!(!snapshot.is_plugged_in);
+            assert_eq!(snapshot.cycle_count, Some(42));
+            assert_eq!(snapshot.battery_health_percent, Some(90));
+            assert_eq!(snapshot.voltage, Some(7.7));
+        }
+    }
+
+    #[test]
+    fn a_desktop_with_only_a_peripheral_battery_has_no_battery() {
+        let sysfs = PowerSupplyFixture::new("desktop");
+        sysfs.supply("hidpp_battery_0", MOUSE_BATTERY);
+
+        let snapshot = read_power_supplies(&sysfs.root, None);
+
+        assert!(!snapshot.supported);
+        assert_eq!(snapshot.battery_level, None);
+        assert!(!snapshot.is_charging);
+        assert!(!snapshot.is_plugged_in);
+    }
+
+    #[test]
+    fn a_battery_with_no_scope_file_is_the_computers() {
+        let sysfs = PowerSupplyFixture::new("noscope");
+        sysfs.supply("BAT0", &[("type", "Battery"), ("capacity", "55"), ("status", "Full")]);
+
+        let snapshot = read_power_supplies(&sysfs.root, None);
+
+        assert_eq!(snapshot.battery_level, Some(55));
+        assert!(snapshot.is_plugged_in);
     }
 }
