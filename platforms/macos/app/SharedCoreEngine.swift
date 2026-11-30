@@ -469,7 +469,7 @@ public final class SharedCoreEngine {
 
     // MARK: - Helpers
 
-    @ObservationIgnored private let mutations = LatestWinsQueue<@Sendable (AeronEngine) -> CoreAccessoriesSnapshot?>()
+    @ObservationIgnored private let mutations = LatestWinsQueue()
 
     /// Runs engine writes one at a time per key, newest value wins. Sliders and colour pickers fire many
     /// changes a second; detached tasks would reach the device in any order and could leave it on a stale value.
@@ -480,9 +480,9 @@ public final class SharedCoreEngine {
     ) async {
         await startIfNeeded()
         guard let box else { return }
-        await mutations.submit(work, key: key) { next in
+        await mutations.submit(key: key) {
             let updated = await Task.detached(priority: .userInitiated) {
-                next(box.engine)
+                work(box.engine)
             }.value
             if let updated {
                 self.publish(updated)
@@ -493,20 +493,25 @@ public final class SharedCoreEngine {
 
 /// Runs work one piece at a time per key. Work handed in while a key is busy waits, and only the
 /// newest waiting piece for that key is kept. Different keys don't wait for each other.
+///
+/// Not generic on purpose: Swift 6.3's optimizer crashes on the deinit of a generic version of this
+/// class (`EarlyPerfInliner`, Xcode 26.6), so the work is a type-erased closure.
 @MainActor
-final class LatestWinsQueue<Work> {
+final class LatestWinsQueue {
+    typealias Work = @MainActor () async -> Void
+
     private var pending: [String: Work] = [:]
     private var running: Set<String> = []
 
-    /// Hands in `work` for `key`. The call that finds the key idle runs it with `perform`, then whatever
-    /// arrived meanwhile, and returns when the key is idle again; a call that finds it busy returns at once.
-    func submit(_ work: Work, key: String, perform: (Work) async -> Void) async {
+    /// Hands in `work` for `key`. The call that finds the key idle runs it, then whatever arrived
+    /// meanwhile, and returns when the key is idle again; a call that finds it busy returns at once.
+    func submit(key: String, _ work: @escaping Work) async {
         pending[key] = work
         guard !running.contains(key) else { return }
         running.insert(key)
         defer { running.remove(key) }
         while let next = pending.removeValue(forKey: key) {
-            await perform(next)
+            await next()
         }
     }
 }
