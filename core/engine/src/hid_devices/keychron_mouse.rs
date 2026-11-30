@@ -414,12 +414,10 @@ impl HidManager {
         block.set_angle_snapping(angle_snapping);
         self.keychron_settings_block = Some(block.clone());
 
-        let mut written = self.write_keychron_settings(&path, routed, &block);
-        if !written {
-            std::thread::sleep(Duration::from_millis(500));
-            written = self.write_keychron_settings(&path, routed, &block);
-        }
-        // A dozing mouse missed it: keep it and send it again once the mouse answers.
+        // One try only: this runs under the `hid` lock, which the snapshot and every other setter
+        // wait for. A dozing mouse missed it: keep it, and the next scan sends it again once the
+        // mouse answers (`flush_keychron_pending`).
+        let written = self.write_keychron_settings(&path, routed, &block);
         self.keychron_pending_write = (!written).then_some((path, block));
     }
 
@@ -465,7 +463,7 @@ mod replay_tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::hid_transport::replay::Replay;
+    use crate::hid_transport::replay::{Replay, Scripted};
     use aeron_protocols::trace::{fixture, Trace};
 
     fn link(manager: &mut HidManager, replay: &Arc<Replay>, loaded: bool) {
@@ -557,5 +555,65 @@ mod replay_tests {
         assert_eq!(manager.keychron_send("rx", &pkt), None);
         replay.assert_done();
         assert!(!manager.keychron_links.contains_key("rx"), "the next scan opens it again");
+    }
+
+    #[test]
+    fn a_settings_write_the_mouse_misses_is_tried_once_and_kept_for_the_next_scan() {
+        // Read the mouse while it is awake.
+        let replay = Replay::shared(fixture("keychron_m3_mini_receiver_scan"));
+        #[cfg(target_os = "macos")]
+        replay.then(fixture("keychron_m3_mini_buttons_asleep"));
+        let mut manager = HidManager::for_tests();
+        link(&mut manager, &replay, false);
+        manager.probe_keychron("rx", true, &mut ScanSeen::default());
+        replay.assert_done();
+
+        // Then it dozes off: it takes the write but answers nothing.
+        let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&writes);
+        manager.keychron_links.get_mut("rx").unwrap().dev = Box::new(Scripted::new(move |report: &[u8]| {
+            seen.lock().unwrap().push(report.to_vec());
+            Vec::new()
+        }));
+        manager.set_keychron_settings(2, 3200, 1000, 1, true, false);
+
+        let write = keychron::packet(keychron::Command::WRITE_SETTINGS, true, &[]);
+        let writes = writes.lock().unwrap();
+        let tries = writes.iter().filter(|report| report[1] == write[0] && report[3] == write[2]).count();
+        assert_eq!(tries, 1, "no second try while the setter holds the lock");
+        let (path, block) = manager.keychron_pending_write.clone().expect("kept for the next scan");
+        assert_eq!(path, "rx");
+        assert_eq!(block.dpi(2), 3200);
+        assert_eq!(manager.state.keychron_m3_mini.stage_dpis[2], 3200, "the UI shows what was asked for");
+    }
+
+    #[test]
+    fn the_next_scan_sends_a_pending_settings_write() {
+        let replay = Replay::shared(fixture("keychron_m3_mini_receiver_scan"));
+        #[cfg(target_os = "macos")]
+        replay.then(fixture("keychron_m3_mini_buttons_asleep"));
+        let mut manager = HidManager::for_tests();
+        link(&mut manager, &replay, false);
+        manager.probe_keychron("rx", true, &mut ScanSeen::default());
+        let mut block = manager.keychron_settings_block.clone().unwrap();
+        block.set_dpi(2, 3200);
+        manager.keychron_pending_write = Some(("rx".to_string(), block.clone()));
+
+        // Awake again: every request is answered with its own header.
+        let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&writes);
+        manager.keychron_links.get_mut("rx").unwrap().dev = Box::new(Scripted::new(move |report: &[u8]| {
+            seen.lock().unwrap().push(report.to_vec());
+            let mut reply = report[1..].to_vec();
+            if report[1] == keychron::Command::POWER.id {
+                reply[4] = keychron::LINKED_STATE;
+            }
+            vec![reply]
+        }));
+        manager.probe_keychron("rx", true, &mut ScanSeen::default());
+
+        let write = keychron::packet(keychron::Command::WRITE_SETTINGS, true, &block.raw);
+        assert!(writes.lock().unwrap().iter().any(|report| report[1..] == write), "the pending block was written");
+        assert!(manager.keychron_pending_write.is_none());
     }
 }
