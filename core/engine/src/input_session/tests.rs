@@ -96,6 +96,7 @@ fn mx_state() -> SessionState {
         mx: Some(MxLive::from_state(1, &default_accessories_snapshot().mx_master, false, false)),
         keyboard: None,
         g_mouse: None,
+        g_keyboard: None,
     })
 }
 

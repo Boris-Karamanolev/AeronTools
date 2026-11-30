@@ -23,6 +23,7 @@ Windows/Linux app and the Steam Deck panel alike.
 |---|---|---|
 | Logitech, Keychron and Razer devices | `core/protocols` (HID++, Keychron 4K, Razer Chroma), `core/engine/src/hid_devices/` | none: hidapi on every OS |
 | Mouse buttons, gestures, scrolling, F-key remapping | `core/engine/src/input_session/`, `hid_input.rs` | macOS only by design; posting the key or click is `platforms/macos/backend/input_perform.rs` |
+| G keyboard Game Mode key | the same sessions, listen-only for a G keyboard | none: a session runs for it on every OS |
 | Low-battery notifications | `battery_alerts.rs`, `aeron_core/alerts.rs` | showing the notification: Swift `UNUserNotificationCenter`, Tauri notification plugin |
 | Device, dock and network change events | `device_events.rs`, `watcher.rs` | the OS notification APIs, in the same file per OS |
 | Dock port layout | `core/protocols/src/dock_topology.rs` | reading the USB tree: each backend's `docks.rs` |

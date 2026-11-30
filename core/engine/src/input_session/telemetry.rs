@@ -1,8 +1,8 @@
 //! Telemetry read back from devices: battery, DPI and SmartShift, the keyboard's backlight, host
-//! and Fn state, and a G mouse's DPI and report rate.
+//! and Fn state, a G mouse's DPI and report rate, and a G keyboard's Game Mode.
 
-// Input sessions run only on macOS. The device manager compiles their types everywhere so its
-// setters read the same on every platform; elsewhere they are never started.
+// Only macOS sessions divert input. Elsewhere a session just listens for a G keyboard's Game Mode
+// key, and the rest is compiled so the device manager's setters read the same on every platform.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use aeron_protocols::hidpp::{self, SOFTWARE_ID};
@@ -12,7 +12,7 @@ use aeron_protocols::logitech_keyboard;
 use super::discovery::resolve;
 use super::exchange::{exchange, exchange_patient};
 use super::DeviceRuntime;
-use crate::hid_input::{BatteryLive, KeyboardLive};
+use crate::hid_input::{BatteryLive, GKeyboardLive, KeyboardLive};
 use crate::hid_transport::HidTransport;
 
 fn poll_battery(dev: &dyn HidTransport, live: &mut DeviceRuntime) {
@@ -114,6 +114,31 @@ pub(super) fn absorb_telemetry(dev: &dyn HidTransport, live: &mut DeviceRuntime)
                 }
             }
         }
+    }
+    if let Some(keyboard) = live.g_keyboard.as_mut() {
+        read_game_mode(dev, keyboard);
+    }
+}
+
+/// Asks a G keyboard for its Game Mode state. The keyboard reports each press of the key on its
+/// own; this catches one made while nobody listened: before the session started, or while the
+/// keyboard was out of reach.
+fn read_game_mode(dev: &dyn HidTransport, keyboard: &mut GKeyboardLive) {
+    let index = keyboard.device_index;
+    if keyboard.game_mode_feature.is_none() {
+        // A keyboard that was asleep when the session started hasn't answered for it yet.
+        keyboard.game_mode_feature = resolve(dev, index, logitech_keyboard::FEATURE_GAME_MODE);
+    }
+    let Some(feature) = keyboard.game_mode_feature else {
+        return;
+    };
+    let packet = hidpp::make_long_packet(index, feature, 2, SOFTWARE_ID, &[]);
+    if let Some(on) = exchange(dev, &packet)
+        .filter(|reply| !hidpp::is_error_response(reply))
+        .as_deref()
+        .and_then(logitech_keyboard::parse_game_mode_state)
+    {
+        keyboard.game_mode_on = Some(on);
     }
 }
 

@@ -25,6 +25,7 @@ fn runtime() -> DeviceRuntime {
         mx: None,
         keyboard: None,
         g_mouse: None,
+        g_keyboard: None,
     }
 }
 

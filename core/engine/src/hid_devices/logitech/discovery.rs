@@ -32,6 +32,10 @@ impl HidManager {
         product_name: &str,
         seen: &mut ScanSeen,
     ) {
+        // The devices a session owns are left to it. A G keyboard's session only listens for the
+        // Game Mode key, so the keyboard is still probed here: alone when it shares the path with
+        // a device the session owns.
+        let mut only = None;
         if let Some(interest) = self.session_interest(path) {
             if let Some(index) = interest.mx {
                 seen.mx_master = true;
@@ -45,16 +49,21 @@ impl HidManager {
                 seen.logitech_g_mouse = true;
                 self.logitech_g_mouse_path = Some((path.to_string(), index));
             }
-            return;
+            match interest.g_keyboard {
+                Some(index) if interest.owns_a_device() => only = Some(index),
+                Some(_) => {}
+                None => return,
+            }
         }
         let Some(dev) = self.open_path(path) else {
             return;
         };
-        // No input session hears this device's link changes or battery, so ask again later.
+        // No session reads this device's link changes or battery, so ask again later.
         self.needs_recheck = true;
 
-        // Register 0x00 bit 8: wireless connect/disconnect notifications (HID++ 1.0 0x41). Only the
-        // macOS input sessions listen for them, and the setting sticks, so write it once per receiver.
+        // Register 0x00 bit 8: wireless connect/disconnect notifications (HID++ 1.0 0x41). A
+        // session asks for them itself when it starts. Here it is for the macOS sessions about to
+        // start; the setting sticks, so write it once per receiver.
         #[cfg(target_os = "macos")]
         if (pid == hidpp::BOLT_RECEIVER_PRODUCT_ID
             || pid == hidpp::UNIFYING_RECEIVER_PRODUCT_ID
@@ -63,17 +72,20 @@ impl HidManager {
         {
             let _ = dev.write(&hidpp::ENABLE_RECEIVER_NOTIFICATIONS);
         }
-        self.probe_logitech_on(&dev, pid, bus_type, path, product_name, seen);
+        self.probe_logitech_on(&dev, pid, bus_type, path, product_name, only, seen);
     }
 
     /// Reads every device on an open Logitech handle: each receiver slot, or the device itself.
-    pub(super) fn probe_logitech_on(
+    /// With `only`, just the device at that index.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::hid_devices) fn probe_logitech_on(
         &mut self,
         dev: &dyn HidTransport,
         pid: u16,
         bus_type: BusType,
         path: &str,
         product_name: &str,
+        only: Option<u8>,
         seen: &mut ScanSeen,
     ) {
         let is_bolt = pid == hidpp::BOLT_RECEIVER_PRODUCT_ID;
@@ -110,7 +122,7 @@ impl HidManager {
             vec![0xFF]
         };
 
-        for dev_idx in indices {
+        for dev_idx in indices.into_iter().filter(|index| only.is_none_or(|only| only == *index)) {
             let paired = receiver_family
                 .and_then(|family| Self::query_receiver_paired_device(dev, dev_idx, family));
 

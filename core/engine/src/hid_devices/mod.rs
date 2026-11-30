@@ -29,16 +29,15 @@ use tracing::{debug, warn};
 
 use crate::accessory_store;
 use crate::hid_transport::HidTransport;
-#[cfg(target_os = "macos")]
-use crate::hid_input::{GMouseLive, KeyboardLive, MxLive};
-#[cfg(target_os = "macos")]
-use crate::input_session::DeviceRuntime;
-use crate::input_session::{DeviceWrite, Interest, PathSession};
+use crate::hid_input::{GKeyboardLive, GMouseLive, KeyboardLive, MxLive};
+use crate::input_session::{DeviceRuntime, DeviceWrite, Interest, PathSession};
 
 mod keychron_mouse;
 pub(crate) mod logitech;
 mod razer;
-// Input sessions run only on macOS, so that is where their threads are tested.
+#[cfg(test)]
+mod g_keyboard_tests;
+// Sessions that own a device run only on macOS, so that is where their threads are tested.
 #[cfg(all(test, target_os = "macos"))]
 mod session_lock_tests;
 
@@ -264,6 +263,9 @@ impl HidManager {
                     snap.logitech_g_mouse.is_charging = mouse.battery.is_charging;
                 }
             }
+            if let Some(on) = live.g_keyboard.as_ref().and_then(|keyboard| keyboard.game_mode_on) {
+                snap.logitech_g_keyboard.game_mode_on = on;
+            }
         }
         snap
     }
@@ -276,7 +278,7 @@ impl HidManager {
         for (_, thread) in std::mem::take(&mut self.retiring) {
             let _ = thread.join();
         }
-        // macOS sessions hand the G mouse back on stop. Elsewhere there's no session, so leave host mode
+        // macOS sessions hand the G mouse back on stop. Elsewhere no session owns it, so leave host mode
         // here; otherwise the mouse ignores its onboard profile (and G HUB) until it's power-cycled.
         #[cfg(not(target_os = "macos"))]
         if self.g_mouse_hosted {
@@ -492,7 +494,6 @@ impl HidManager {
             .retain(|path| seen_logitech_paths.contains(path));
         self.state.razer_dock.connected =
             seen.razer_dock_hid || self.state.razer_dock.ports.is_present;
-        #[cfg(target_os = "macos")]
         self.sync_sessions();
     }
 
@@ -529,8 +530,9 @@ impl HidManager {
         session.wake();
     }
 
-    #[cfg(target_os = "macos")]
-    fn sync_sessions(&mut self) {
+    /// The one session each path calls for, with every device on it the app follows. Input is
+    /// diverted only on macOS; a G keyboard is listened to everywhere.
+    fn wanted_sessions(&self) -> Vec<(String, Interest)> {
         let mut wanted: Vec<(String, Interest)> = Vec::new();
         let mut add = |path: &str, fill: &dyn Fn(&mut Interest)| {
             if let Some((_, interest)) = wanted.iter_mut().find(|(existing, _)| existing == path) {
@@ -541,16 +543,29 @@ impl HidManager {
                 wanted.push((path.to_string(), interest));
             }
         };
-        if let Some((path, index)) = self.mx_master_path.clone() {
-            add(&path, &|interest| interest.mx = Some(index));
+        #[cfg(target_os = "macos")]
+        {
+            if let Some((path, index)) = self.mx_master_path.clone() {
+                add(&path, &|interest| interest.mx = Some(index));
+            }
+            if let Some((path, index)) = self.mx_keyboard_path.clone() {
+                add(&path, &|interest| interest.keyboard = Some(index));
+            }
+            if let Some((path, index)) = self.logitech_g_mouse_path.clone() {
+                add(&path, &|interest| interest.g_mouse = Some(index));
+            }
         }
-        if let Some((path, index)) = self.mx_keyboard_path.clone() {
-            add(&path, &|interest| interest.keyboard = Some(index));
+        // On the path's one session, also when another device shares the receiver: a path never
+        // has two readers.
+        if let Some((path, index)) = self.logitech_g_keyboard_path.clone() {
+            add(&path, &|interest| interest.g_keyboard = Some(index));
         }
-        if let Some((path, index)) = self.logitech_g_mouse_path.clone() {
-            add(&path, &|interest| interest.g_mouse = Some(index));
-        }
+        wanted
+    }
 
+    /// Starts, restarts and stops sessions to match `wanted_sessions`.
+    fn sync_sessions(&mut self) {
+        let wanted = self.wanted_sessions();
         let stale: Vec<usize> = self
             .sessions
             .iter()
@@ -584,7 +599,6 @@ impl HidManager {
         }
     }
 
-    #[cfg(target_os = "macos")]
     fn start_session(&mut self, path: String, interest: Interest) {
         // One handle only reads, so its thread can block until a report arrives. The other sends
         // commands and reads their replies. Each handle gets its own copy of every report.
@@ -624,6 +638,7 @@ impl HidManager {
                 mouse.profile_dirty = true;
                 mouse
             }),
+            g_keyboard: interest.g_keyboard.map(GKeyboardLive::new),
         };
         // A session this one replaces may still be handing the device back. Its last writes must
         // land before this one's first, so the new thread waits for it.

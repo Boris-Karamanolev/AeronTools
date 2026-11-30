@@ -1,8 +1,8 @@
 //! Pure HID++ input decisions: diversion, gestures, scroll, keyboard keys, G side buttons.
 //! The platform posts the resulting effects. Nothing here opens a device.
 
-// Input sessions run only on macOS. The device manager compiles their types everywhere so its
-// setters read the same on every platform; elsewhere they are never started.
+// Only macOS sessions divert input. Elsewhere a session just listens for a G keyboard's Game Mode
+// key, and the rest is compiled so the device manager's setters read the same on every platform.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use std::collections::{HashMap, HashSet};
@@ -12,7 +12,7 @@ use aeron_protocols::hidpp::{
     CID_HAPTIC_PANEL_BUTTON, CID_MIDDLE_BUTTON, CID_MODE_SHIFT_BUTTON,
 };
 use aeron_protocols::logitech_g::{self, TriggerSettings, SIDE_BUTTON_BACK, SIDE_BUTTON_FORWARD};
-use aeron_protocols::logitech_keyboard::{BacklightConfig, BacklightEffect};
+use aeron_protocols::logitech_keyboard::{self, BacklightConfig, BacklightEffect};
 use aeron_protocols::models::{
     AccessoryButtonAction, MxMasterOptions, MxMasterState, MxThumbwheelAction,
 };
@@ -559,6 +559,37 @@ impl KeyboardLive {
             }
         }
         effects
+    }
+}
+
+/// A G keyboard, which a session only listens to: the state of its Game Mode key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GKeyboardLive {
+    pub device_index: u8,
+    /// Feature index of Game Mode (0x4523), once the keyboard has answered for it.
+    pub game_mode_feature: Option<u8>,
+    /// `None` until the keyboard has said.
+    pub game_mode_on: Option<bool>,
+}
+
+impl GKeyboardLive {
+    pub fn new(device_index: u8) -> Self {
+        Self {
+            device_index,
+            game_mode_feature: None,
+            game_mode_on: None,
+        }
+    }
+
+    /// Takes the keyboard's Game Mode notification. True if it changed the state.
+    pub fn handle_report(&mut self, report: &[u8]) -> bool {
+        let Some(on) = self
+            .game_mode_feature
+            .and_then(|feature| logitech_keyboard::parse_game_mode_event(report, self.device_index, feature))
+        else {
+            return false;
+        };
+        self.game_mode_on.replace(on) != Some(on)
     }
 }
 
