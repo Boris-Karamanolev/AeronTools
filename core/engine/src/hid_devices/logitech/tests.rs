@@ -10,7 +10,7 @@ fn bolt_scan_reads_the_mx_master_in_slot_1() {
     let replay = Replay::new(fixture("mx_master_3s_bolt_scan"));
     let mut manager = HidManager::for_tests();
     let mut seen = ScanSeen::default();
-    manager.probe_logitech_on(&replay, hidpp::BOLT_RECEIVER_PRODUCT_ID, BusType::Usb, "bolt", "USB Receiver", &mut seen);
+    manager.probe_logitech_on(&replay, hidpp::BOLT_RECEIVER_PRODUCT_ID, BusType::Usb, "bolt", "USB Receiver", None, &mut seen);
     replay.assert_done();
 
     assert!(seen.mx_master);
@@ -33,7 +33,7 @@ fn lightspeed_scan_reads_the_g502_and_takes_host_mode() {
     let replay = Replay::new(fixture("g502_x_lightspeed_scan"));
     let mut manager = HidManager::for_tests();
     let mut seen = ScanSeen::default();
-    manager.probe_logitech_on(&replay, 0xC547, BusType::Usb, "lightspeed", "USB Receiver", &mut seen);
+    manager.probe_logitech_on(&replay, 0xC547, BusType::Usb, "lightspeed", "USB Receiver", None, &mut seen);
     replay.assert_done();
 
     assert!(seen.logitech_g_mouse);
@@ -72,7 +72,7 @@ fn a_sleeping_mouse_is_kept_from_its_pairing_record() {
     let mut manager = HidManager::for_tests();
     manager.state.mx_master.battery_percent = Some(40);
     let mut seen = ScanSeen::default();
-    manager.probe_logitech_on(&replay, hidpp::BOLT_RECEIVER_PRODUCT_ID, BusType::Usb, "bolt", "USB Receiver", &mut seen);
+    manager.probe_logitech_on(&replay, hidpp::BOLT_RECEIVER_PRODUCT_ID, BusType::Usb, "bolt", "USB Receiver", None, &mut seen);
     replay.assert_done();
 
     assert!(seen.mx_master);

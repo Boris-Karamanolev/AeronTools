@@ -76,15 +76,17 @@ pub(crate) struct InnerState {
 /// - `inner` holds the displays and preferences. No accessory code takes it, so an accessory scan
 ///   or write never stalls a display brightness or volume slider.
 /// - `hid` holds the device manager. The watcher keeps it for a whole accessory scan, and a scan
-///   asks each device without an input session over HID, at up to a second per unanswered
+///   asks each device no input session owns over HID, at up to a second per unanswered
 ///   request. An accessory setter takes `hid` too, so it can wait for a scan that is running, and
-///   for a device with no input session it does its own device write under `hid`.
+///   for a device no input session owns it does its own device write under `hid`.
 /// - `hid_snapshot` is the published copy. Reading the accessories takes only this, never `hid`.
 ///
-/// An input session (macOS) talks to its device on its own thread, holding neither `hid` nor the
-/// lock on the state it shares with the manager. A setter for a device with a session only
-/// queues the write, and neither it nor the snapshot waits for that device, however slowly it
-/// answers. A scan doesn't wait for a session it stops, either.
+/// An input session talks to its device on its own thread, holding neither `hid` nor the lock on
+/// the state it shares with the manager. On macOS it owns its MX devices and G mouse: a setter
+/// for one only queues the write, and neither it nor the snapshot waits for that device, however
+/// slowly it answers. On every OS a session also listens for a G keyboard's Game Mode key; it
+/// doesn't own the keyboard, which is still scanned and written under `hid`. A scan doesn't wait
+/// for a session it stops, either.
 #[derive(Clone)]
 pub struct AeronCore {
     pub(crate) inner: Arc<Mutex<InnerState>>,

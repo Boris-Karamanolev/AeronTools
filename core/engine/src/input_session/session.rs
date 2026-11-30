@@ -1,11 +1,11 @@
 //! The session thread and the report pump: spawning and stopping a session, its event loop,
-//! link notifications, and handing input effects to the host.
+//! link notifications, a G keyboard's Game Mode key, and handing input effects to the host.
 //!
 //! The session thread never holds the shared state's lock while it talks to the device: every
 //! device step goes through `SessionState::with_device` (see `shared`).
 
-// Input sessions run only on macOS. The device manager compiles their types everywhere so its
-// setters read the same on every platform; elsewhere they are never started.
+// Only macOS sessions divert input. Elsewhere a session just listens for a G keyboard's Game Mode
+// key, and the rest is compiled so the device manager's setters read the same on every platform.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -176,6 +176,9 @@ fn interest_label(interest: &Interest) -> String {
     if interest.g_mouse.is_some() {
         parts.push("g");
     }
+    if interest.g_keyboard.is_some() {
+        parts.push("gkeys");
+    }
     if parts.is_empty() {
         "hid".into()
     } else {
@@ -243,6 +246,8 @@ fn reader(
         let mut toggle_wheel = false;
         let mut writes = Vec::new();
         let mut relink = false;
+        // The Game Mode key was pressed: nothing to write, only the snapshot to publish again.
+        let mut game_mode_changed = false;
         {
             // No device I/O in this block: it only handles the report and collects the writes.
             let mut shared = state.lock();
@@ -271,6 +276,9 @@ fn reader(
                 }
                 if let Some(mouse) = live.g_mouse.as_mut() {
                     effects.extend(mouse.handle_report(report));
+                }
+                if let Some(keyboard) = live.g_keyboard.as_mut() {
+                    game_mode_changed |= keyboard.handle_report(report);
                 }
             }
             smoothing = false;
@@ -306,7 +314,7 @@ fn reader(
         // First, before any device I/O: a queued write or setting a device up again can take a
         // second, and the button press or scroll in this report must not wait for it.
         dispatch(&effects);
-        let mut state_changed = false;
+        let mut state_changed = game_mode_changed;
         if !writes.is_empty() {
             state.with_device(|live| {
                 for write in writes {
@@ -361,6 +369,11 @@ pub(super) fn note_link_event(live: &mut DeviceRuntime, report: &[u8]) -> bool {
             mouse.profile_dirty = true;
             relink = true;
         }
+    }
+    // Game Mode may have been switched while the keyboard was out of reach; setting it up again
+    // reads it back.
+    if live.g_keyboard.as_ref().is_some_and(|keyboard| keyboard.device_index == index) {
+        relink |= up;
     }
     relink
 }

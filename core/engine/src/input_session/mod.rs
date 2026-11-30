@@ -1,4 +1,6 @@
-//! One session per HID path, on two handles. A pump thread blocks on the first until the device
+//! One session per HID path, on two handles, for every device on that path the app follows: an
+//! MX mouse or keyboard and a G mouse on macOS, where their input is diverted, and a G keyboard
+//! on every platform, which is only listened to for its Game Mode key. A pump thread blocks on the first until the device
 //! sends a report. The session thread owns the second, sends commands on it and reads their
 //! replies there. It sleeps until a report, a queued write, or a timed job is due, so an idle
 //! device costs no wakeups.
@@ -27,13 +29,24 @@ pub(crate) use exchange::{exchange_within, REGISTER_REPLY_WAIT, REPLY_WAIT};
 pub(crate) use session::PathSession;
 pub(crate) use shared::SessionState;
 
-use crate::hid_input::{GMouseLive, KeyboardLive, MxLive};
+use crate::hid_input::{GKeyboardLive, GMouseLive, KeyboardLive, MxLive};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Interest {
     pub mx: Option<u8>,
     pub keyboard: Option<u8>,
     pub g_mouse: Option<u8>,
+    /// Listen-only: the session never writes a setting to a G keyboard, so the device scan keeps
+    /// probing it and the manager keeps sending its lighting.
+    pub g_keyboard: Option<u8>,
+}
+
+impl Interest {
+    /// The session owns a device on this path: it reads its telemetry and sends its settings, and
+    /// the device scan leaves those devices to it.
+    pub fn owns_a_device(&self) -> bool {
+        self.mx.is_some() || self.keyboard.is_some() || self.g_mouse.is_some()
+    }
 }
 
 /// A session's live device state. The session thread copies it for each device step (see
@@ -43,4 +56,5 @@ pub struct DeviceRuntime {
     pub mx: Option<MxLive>,
     pub keyboard: Option<KeyboardLive>,
     pub g_mouse: Option<GMouseLive>,
+    pub g_keyboard: Option<GKeyboardLive>,
 }

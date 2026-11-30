@@ -139,6 +139,7 @@ fn mx_runtime() -> DeviceRuntime {
         mx: Some(MxLive::from_state(1, &default_accessories_snapshot().mx_master, false, false)),
         keyboard: None,
         g_mouse: None,
+        g_keyboard: None,
     }
 }
 
@@ -151,6 +152,7 @@ fn g_mouse_runtime() -> DeviceRuntime {
             AccessoryButtonAction::SystemDefault,
             AccessoryButtonAction::SystemDefault,
         )),
+        g_keyboard: None,
     }
 }
 
@@ -385,6 +387,7 @@ fn manager_with_a_keyboard_session(log: &Arc<Mutex<Vec<Vec<u8>>>>) -> HidManager
             mx: None,
             keyboard: Some(KeyboardLive::new(2, Default::default())),
             g_mouse: None,
+            g_keyboard: None,
         },
         Some(hook),
         Vec::new(),

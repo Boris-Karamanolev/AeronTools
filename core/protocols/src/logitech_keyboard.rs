@@ -277,6 +277,48 @@ pub fn parse_game_mode_state(report: &[u8]) -> Option<bool> {
     report.get(4).map(|&b| b != 0)
 }
 
+/// The notification a keyboard sends when its Game Mode key is pressed: the Game Mode feature,
+/// function 0, software ID 0, then the new state. A reply to a host's request carries that host's
+/// software ID (never 0) and is not one.
+pub fn parse_game_mode_event(report: &[u8], device_index: u8, feature_index: u8) -> Option<bool> {
+    let norm = crate::hidpp::normalize_report(report)?;
+    (norm.len() > 4 && norm[1] == device_index && norm[2] == feature_index && norm[3] == 0x00)
+        .then(|| norm[4] != 0)
+}
+
+#[cfg(test)]
+mod game_mode_tests {
+    use super::*;
+
+    /// The G515's Game Mode feature sits at index 0x0C; the keyboard is device 1 on its receiver.
+    const GAME_MODE: u8 = 0x0C;
+
+    fn long(head: [u8; 5]) -> [u8; 20] {
+        let mut report = [0u8; 20];
+        report[..5].copy_from_slice(&head);
+        report
+    }
+
+    #[test]
+    fn the_game_mode_key_reports_the_new_state() {
+        assert_eq!(parse_game_mode_event(&long([0x11, 0x01, GAME_MODE, 0x00, 0x01]), 1, GAME_MODE), Some(true));
+        assert_eq!(parse_game_mode_event(&long([0x11, 0x01, GAME_MODE, 0x00, 0x00]), 1, GAME_MODE), Some(false));
+    }
+
+    #[test]
+    fn replies_and_other_notifications_are_not_game_mode_events() {
+        // The reply to this app's own getState (function 2, software ID 10).
+        assert_eq!(parse_game_mode_event(&long([0x11, 0x01, GAME_MODE, 0x2A, 0x01]), 1, GAME_MODE), None);
+        // Function 0 answered to some host: a software ID marks a reply.
+        assert_eq!(parse_game_mode_event(&long([0x11, 0x01, GAME_MODE, 0x0A, 0x01]), 1, GAME_MODE), None);
+        // Another feature's notification, and another device's.
+        assert_eq!(parse_game_mode_event(&long([0x11, 0x01, 0x0E, 0x00, 0x01]), 1, GAME_MODE), None);
+        assert_eq!(parse_game_mode_event(&long([0x11, 0x02, GAME_MODE, 0x00, 0x01]), 1, GAME_MODE), None);
+        // A receiver link notification.
+        assert_eq!(parse_game_mode_event(&[0x10, 0x01, 0x41, 0x04, 0x61, 0x40, 0x00], 1, GAME_MODE), None);
+    }
+}
+
 /// Packet builders and reply parsers against the recorded traffic in `fixtures/`.
 #[cfg(test)]
 mod replay_tests {

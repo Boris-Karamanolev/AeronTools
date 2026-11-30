@@ -13,8 +13,6 @@ pub(crate) const REPLY_WAIT: Duration = Duration::from_millis(180);
 /// A receiver answers a register request itself, without waking the device.
 pub(crate) const REGISTER_REPLY_WAIT: Duration = Duration::from_millis(120);
 
-// Input sessions run only on macOS; elsewhere only the device manager sends requests.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) fn exchange(dev: &dyn HidTransport, packet: &[u8; 20]) -> Option<Vec<u8>> {
     exchange_within(dev, packet, REPLY_WAIT)
 }
