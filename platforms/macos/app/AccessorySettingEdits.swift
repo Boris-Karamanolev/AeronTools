@@ -84,8 +84,7 @@ struct GKeyboardLightingSettings: Equatable {
 }
 
 struct KeychronSettings: Equatable {
-    var activeStage: UInt8
-    /// The DPI of the active stage.
+    /// The one DPI the mouse uses; the engine writes it to every stage.
     var dpi: UInt16
     var reportRateHz: UInt16
     var liftOffMm: UInt8
@@ -175,8 +174,7 @@ enum AccessorySettings {
         read: { snapshot in
             let device = snapshot.keychronM3Mini
             return KeychronSettings(
-                activeStage: device.activeStage,
-                dpi: keychronStageDpi(device.stageDpis, stage: device.activeStage),
+                dpi: device.dpi,
                 reportRateHz: device.reportRateHz,
                 liftOffMm: device.liftOffMm,
                 motionSync: device.motionSync,
@@ -185,7 +183,6 @@ enum AccessorySettings {
         },
         write: { engine, settings in
             await engine.setKeychronSettings(
-                activeStage: settings.activeStage,
                 dpi: settings.dpi,
                 reportRateHz: settings.reportRateHz,
                 liftOffMm: settings.liftOffMm,
@@ -209,11 +206,6 @@ enum AccessorySettings {
         read: { $0.razerDock.lighting },
         write: { await $0.setRazerDockLighting(brightness: nil, lighting: $1) }
     )
-
-    /// The DPI stored for a stage, or a common default when the mouse lists no such stage.
-    static func keychronStageDpi(_ stageDpis: [UInt16], stage: UInt8) -> UInt16 {
-        stageDpis.indices.contains(Int(stage)) ? stageDpis[Int(stage)] : 1600
-    }
 }
 
 // MARK: - Controls

@@ -409,7 +409,6 @@ public final class SharedCoreEngine {
     }
 
     public func setKeychronSettings(
-        activeStage: UInt8,
         dpi: UInt16,
         reportRateHz: UInt16,
         liftOffMm: UInt8,
@@ -418,7 +417,6 @@ public final class SharedCoreEngine {
     ) async {
         await runMutation { engine in
             engine.setKeychronSettings(
-                activeStage: activeStage,
                 dpi: dpi,
                 reportRateHz: reportRateHz,
                 liftOffMm: liftOffMm,
