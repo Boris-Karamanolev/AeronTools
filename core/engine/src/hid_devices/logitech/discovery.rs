@@ -32,9 +32,9 @@ impl HidManager {
         product_name: &str,
         seen: &mut ScanSeen,
     ) {
-        // The devices a session owns are left to it. A G keyboard's session only listens for the
-        // Game Mode key, so the keyboard is still probed here: alone when it shares the path with
-        // a device the session owns.
+        // The devices a session owns are left to it. A G keyboard's session doesn't own it (it
+        // follows the Game Mode key and sends the lighting), so the keyboard is still probed here:
+        // alone when it shares the path with a device the session owns.
         let mut only = None;
         if let Some(interest) = self.session_interest(path) {
             if let Some(index) = interest.mx {
@@ -285,8 +285,14 @@ impl HidManager {
                 || lower.contains("tkl")
                 || lower.contains("keyboard")
             {
-                // It comes back on its onboard lighting, so prime it again then.
-                self.g_keyboard_primed = false;
+                // It comes back on its onboard lighting, so prime it again then. A session
+                // following it on this path does that itself as soon as it links up.
+                let followed = self
+                    .session_interest(found.path)
+                    .is_some_and(|interest| interest.g_keyboard == Some(found.dev_idx));
+                if !followed {
+                    self.g_keyboard_primed = false;
+                }
                 LogitechKind::GKeyboard
             } else if paired.kind.is_pointing_device() {
                 self.g_mouse_primed = false;
@@ -405,37 +411,11 @@ impl HidManager {
                 }
             }
         }
-        if let Some(r_idx) = rgb_idx {
-            let zone_pkt =
-                hidpp::make_long_packet(dev_idx, r_idx, 0, hidpp::SOFTWARE_ID, &[0x00, 0xFF, 0x00]);
-            if let Some(zone) = Self::hidpp_request(dev, &zone_pkt) {
-                if !hidpp::is_error_response(&zone) && zone.len() > 8 {
-                    let count = zone[8].min(32);
-                    let mut indices = HashMap::new();
-                    let mut found = Vec::new();
-                    for effect_slot in 0..count {
-                        let epkt = hidpp::make_long_packet(
-                            dev_idx,
-                            r_idx,
-                            0,
-                            hidpp::SOFTWARE_ID,
-                            &[0x00, effect_slot, 0x00],
-                        );
-                        if let Some(rep) = Self::hidpp_request(dev, &epkt) {
-                            if let Some((idx, eff)) = logitech_keyboard::parse_rgb_zone_effect(&rep) {
-                                indices.insert(eff, idx);
-                                if !found.contains(&eff) {
-                                    found.push(eff);
-                                }
-                            }
-                        }
-                    }
-                    if !found.is_empty() {
-                        self.g_keyboard_effect_indices = indices;
-                        self.state.logitech_g_keyboard.supported_effects = found;
-                    }
-                }
-            }
+        if let Some((indices, offered)) = rgb_idx.and_then(|feature| {
+            super::writes::read_g_keyboard_effects(dev, Self::hidpp_request, dev_idx, feature)
+        }) {
+            self.g_keyboard_effect_indices = indices;
+            self.state.logitech_g_keyboard.supported_effects = offered;
         }
         if let Some(gm_idx) =
             Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_GAME_MODE)

@@ -1,10 +1,16 @@
-//! Logitech G mouse setting writes, shared by the device manager (when no input session runs) and
-//! the input session. Each takes the caller's request/reply exchange.
+//! Logitech G mouse and keyboard setting writes, shared by the device manager (when no input
+//! session runs) and the input session. Each takes the caller's request/reply exchange.
+
+use std::collections::HashMap;
 
 use aeron_protocols::hidpp::{self, SOFTWARE_ID};
 use aeron_protocols::logitech_g::{self, TriggerSettings};
+use aeron_protocols::logitech_keyboard::{self, RgbEffect, RgbLighting};
 
 use crate::hid_transport::HidTransport;
+
+/// A G keyboard has one lighting zone.
+const G_LIGHTING_ZONE: u8 = 0;
 
 /// The manager's `hidpp_request` or the session's `exchange`.
 pub(crate) type Request = fn(&dyn HidTransport, &[u8; 20]) -> Option<Vec<u8>>;
@@ -48,4 +54,65 @@ pub(crate) fn write_g_triggers(dev: &dyn HidTransport, request: Request, index: 
         let params = logitech_g::set_trigger_params(key, triggers);
         let _ = request(dev, &hidpp::make_long_packet(index, feature, 1, SOFTWARE_ID, &params));
     }
+}
+
+/// The effects a G keyboard lists for its one lighting zone, with each one's index there, in the
+/// keyboard's order. `None` if the keyboard didn't say.
+pub(crate) fn read_g_keyboard_effects(
+    dev: &dyn HidTransport,
+    request: Request,
+    index: u8,
+    rgb_feature: u8,
+) -> Option<(HashMap<RgbEffect, u8>, Vec<RgbEffect>)> {
+    let zone_packet = hidpp::make_long_packet(index, rgb_feature, 0, SOFTWARE_ID, &[G_LIGHTING_ZONE, 0xFF, 0x00]);
+    let zone = request(dev, &zone_packet)?;
+    if hidpp::is_error_response(&zone) || zone.len() <= 8 {
+        return None;
+    }
+    let mut indices = HashMap::new();
+    let mut offered = Vec::new();
+    for slot in 0..zone[8].min(32) {
+        let packet = hidpp::make_long_packet(index, rgb_feature, 0, SOFTWARE_ID, &[G_LIGHTING_ZONE, slot, 0x00]);
+        let Some((effect_index, effect)) =
+            request(dev, &packet).and_then(|reply| logitech_keyboard::parse_rgb_zone_effect(&reply))
+        else {
+            continue;
+        };
+        indices.insert(effect, effect_index);
+        if !offered.contains(&effect) {
+            offered.push(effect);
+        }
+    }
+    (!indices.is_empty()).then_some((indices, offered))
+}
+
+pub(crate) fn write_g_keyboard_brightness(
+    dev: &dyn HidTransport,
+    request: Request,
+    index: u8,
+    brightness_feature: u8,
+    brightness: u16,
+) {
+    let params = logitech_keyboard::set_brightness_params(brightness);
+    let _ = request(dev, &hidpp::make_long_packet(index, brightness_feature, 2, SOFTWARE_ID, &params));
+}
+
+/// Takes lighting control from the keyboard's onboard profile (function 5, as G HUB does) and
+/// sends the effect (function 1). Nothing, if the keyboard doesn't list the effect: control isn't
+/// taken without an effect to show.
+pub(crate) fn write_g_keyboard_effect(
+    dev: &dyn HidTransport,
+    request: Request,
+    index: u8,
+    rgb_feature: u8,
+    effect_indices: &HashMap<RgbEffect, u8>,
+    lighting: &RgbLighting,
+) {
+    let Some(&effect_index) = effect_indices.get(&lighting.effect) else {
+        return;
+    };
+    let host = hidpp::make_long_packet(index, rgb_feature, 5, SOFTWARE_ID, &logitech_keyboard::HOST_LIGHTING_CONTROL);
+    let _ = request(dev, &host);
+    let params = logitech_keyboard::set_rgb_effect_params(G_LIGHTING_ZONE, effect_index, lighting);
+    let _ = request(dev, &hidpp::make_long_packet(index, rgb_feature, 1, SOFTWARE_ID, &params));
 }

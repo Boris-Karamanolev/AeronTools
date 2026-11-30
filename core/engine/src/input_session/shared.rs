@@ -13,8 +13,8 @@
 //!   step finishes, then the edit lands on its result.
 //! - `enqueue()` adds to the queued writes, which a step never touches.
 
-// Only macOS sessions divert input. Elsewhere a session just listens for a G keyboard's Game Mode
-// key, and the rest is compiled so the device manager's setters read the same on every platform.
+// Only macOS sessions divert input. Elsewhere a session just follows a G keyboard's Game Mode key
+// and lighting, and the rest is compiled so the device manager's setters read the same everywhere.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use std::ops::Deref;

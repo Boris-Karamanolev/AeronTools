@@ -1,7 +1,7 @@
 //! `DeviceWrite`, a setting change queued for a session, and how a new one replaces older ones.
 
-// Only macOS sessions divert input. Elsewhere a session just listens for a G keyboard's Game Mode
-// key, and the rest is compiled so the device manager's setters read the same on every platform.
+// Only macOS sessions divert input. Elsewhere a session just follows a G keyboard's Game Mode key
+// and lighting, and the rest is compiled so the device manager's setters read the same everywhere.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use aeron_protocols::hidpp::MxWheelMode;
@@ -36,6 +36,10 @@ pub enum DeviceWrite {
     GDpi { dpi: u16, lod: u8 },
     GReportRate(u16),
     GTriggers(TriggerSettings),
+    /// The G keyboard's chosen lighting, as the session holds it when the write runs: the
+    /// brightness, and with `effect`, host lighting control and the effect. The effect is left
+    /// out of brightness drags, since re-sending it restarts animated effects.
+    GKeyboardLighting { brightness: bool, effect: bool },
 }
 
 impl DeviceWrite {
@@ -101,6 +105,20 @@ impl DeviceWrite {
             DeviceWrite::GTriggers(_) => {
                 pending.retain(|write| !matches!(write, DeviceWrite::GTriggers(_)));
                 pending.push(self);
+            }
+            DeviceWrite::GKeyboardLighting { mut brightness, mut effect } => {
+                pending.retain(|write| match write {
+                    DeviceWrite::GKeyboardLighting {
+                        brightness: older_brightness,
+                        effect: older_effect,
+                    } => {
+                        brightness |= *older_brightness;
+                        effect |= *older_effect;
+                        false
+                    }
+                    _ => true,
+                });
+                pending.push(DeviceWrite::GKeyboardLighting { brightness, effect });
             }
             DeviceWrite::Reapply => pending.push(self),
         }

@@ -1,11 +1,12 @@
 //! The session thread and the report pump: spawning and stopping a session, its event loop,
-//! link notifications, a G keyboard's Game Mode key, and handing input effects to the host.
+//! link notifications, a G keyboard's Game Mode key and lighting, and handing input effects to the
+//! host.
 //!
 //! The session thread never holds the shared state's lock while it talks to the device: every
 //! device step goes through `SessionState::with_device` (see `shared`).
 
-// Only macOS sessions divert input. Elsewhere a session just listens for a G keyboard's Game Mode
-// key, and the rest is compiled so the device manager's setters read the same on every platform.
+// Only macOS sessions divert input. Elsewhere a session just follows a G keyboard's Game Mode key
+// and lighting, and the rest is compiled so the device manager's setters read the same everywhere.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -246,8 +247,10 @@ fn reader(
         let mut toggle_wheel = false;
         let mut writes = Vec::new();
         let mut relink = false;
-        // The Game Mode key was pressed: nothing to write, only the snapshot to publish again.
+        // The Game Mode key was pressed: the snapshot to publish again.
         let mut game_mode_changed = false;
+        // The G keyboard's lighting to put back.
+        let mut g_lighting = None;
         {
             // No device I/O in this block: it only handles the report and collects the writes.
             let mut shared = state.lock();
@@ -278,8 +281,16 @@ fn reader(
                     effects.extend(mouse.handle_report(report));
                 }
                 if let Some(keyboard) = live.g_keyboard.as_mut() {
-                    game_mode_changed |= keyboard.handle_report(report);
+                    let outcome = keyboard.handle_report(report, Instant::now());
+                    game_mode_changed |= outcome.game_mode_changed;
+                    if outcome.reapply_effect {
+                        g_lighting = Some(DeviceWrite::GKeyboardLighting { brightness: false, effect: true });
+                    }
                 }
+            }
+            // Back from sleep or out of range, the keyboard shows its onboard lighting.
+            if live.g_keyboard.as_mut().is_some_and(|keyboard| keyboard.take_relinked(Instant::now())) {
+                g_lighting = Some(DeviceWrite::GKeyboardLighting { brightness: true, effect: true });
             }
             smoothing = false;
             if let Some(mx) = live.mx.as_mut() {
@@ -300,6 +311,10 @@ fn reader(
                 writes.push(DeviceWrite::Reapply);
             }
             writes.append(&mut shared.pending);
+            if let Some(write) = g_lighting {
+                // Merged with a lighting write the manager queued, so the lighting goes once.
+                write.queue_into(&mut writes);
+            }
             if toggle_wheel {
                 if let Some(mx) = live.mx.as_mut() {
                     let mode = mx.toggle_wheel();
@@ -371,8 +386,9 @@ pub(super) fn note_link_event(live: &mut DeviceRuntime, report: &[u8]) -> bool {
         }
     }
     // Game Mode may have been switched while the keyboard was out of reach; setting it up again
-    // reads it back.
-    if live.g_keyboard.as_ref().is_some_and(|keyboard| keyboard.device_index == index) {
+    // reads it back. It comes back on its onboard lighting, too.
+    if let Some(keyboard) = live.g_keyboard.as_mut().filter(|keyboard| keyboard.device_index == index) {
+        keyboard.relinked |= up;
         relink |= up;
     }
     relink

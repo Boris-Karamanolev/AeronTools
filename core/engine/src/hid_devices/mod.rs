@@ -29,7 +29,7 @@ use tracing::{debug, warn};
 
 use crate::accessory_store;
 use crate::hid_transport::HidTransport;
-use crate::hid_input::{GKeyboardLive, GMouseLive, KeyboardLive, MxLive};
+use crate::hid_input::{GKeyboardLive, GLighting, GMouseLive, KeyboardLive, MxLive};
 use crate::input_session::{DeviceRuntime, DeviceWrite, Interest, PathSession};
 
 mod keychron_mouse;
@@ -633,7 +633,16 @@ impl HidManager {
                 mouse.profile_dirty = true;
                 mouse
             }),
-            g_keyboard: interest.g_keyboard.map(GKeyboardLive::new),
+            g_keyboard: interest.g_keyboard.map(|index| {
+                let mut keyboard = GKeyboardLive::new(index);
+                let state = &self.state.logitech_g_keyboard;
+                keyboard.chosen = self.stored.g_lighting.then_some(GLighting {
+                    brightness: state.brightness,
+                    lighting: state.lighting,
+                });
+                keyboard.effect_indices = self.g_keyboard_effect_indices.clone();
+                keyboard
+            }),
         };
         // A session this one replaces may still be handing the device back. Its last writes must
         // land before this one's first, so the new thread waits for it.
