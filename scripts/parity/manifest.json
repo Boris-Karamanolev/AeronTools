@@ -670,12 +670,7 @@
     "desktop": "shown",
     "deck": "shown"
   },
-  "KeychronM3MiniState.active_stage": {
-    "mac": "shown",
-    "desktop": "shown",
-    "deck": "shown"
-  },
-  "KeychronM3MiniState.stage_dpis": {
+  "KeychronM3MiniState.dpi": {
     "mac": "shown",
     "desktop": "shown",
     "deck": "shown"

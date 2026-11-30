@@ -20,45 +20,26 @@ const patchMouse =
     },
   });
 
-/** Keychron M3 Mini 4K: DPI stage, report rate and sensor. */
+/** Keychron M3 Mini 4K: DPI, report rate and sensor. */
 export function KeychronSection({ state, compose, sendImmediate, sendThrottled }: SectionProps) {
   const mouse = state.accessories.keychronM3Mini;
-  const keychronActiveDpi = mouse.stageDpis[mouse.activeStage] ?? 1600;
 
   // The mouse takes all of its settings in one write, so every change sends the full set, merged
   // with the changes still on their way.
   const settings = (patch: Partial<KeychronSettings>) => compose(KEYCHRON_PATH, readKeychron, patch);
   const update = (patch: Partial<SensorSettings>) =>
     sendImmediate(KEYCHRON_PATH, settings(patch), patchMouse(patch));
-  // DPI is sent for the active stage, so a new stage goes with its own DPI.
-  const selectStage = (activeStage: number) =>
-    sendImmediate(
-      KEYCHRON_PATH,
-      settings({ activeStage, dpi: mouse.stageDpis[activeStage] ?? 1600 }),
-      patchMouse({ activeStage })
-    );
 
   return (
     <PanelSection title={mouse.name}>
       <PanelSectionRow>
-        <DropdownItem
-          label="DPI Stage"
+        <SliderField
+          label="DPI"
           description={
             formatBatterySubtitle(mouse.batteryPercent, mouse.isCharging, mouse.connection) ||
             undefined
           }
-          rgOptions={mouse.stageDpis.map((dpi, idx) => ({
-            data: idx,
-            label: `Stage ${idx + 1} (${dpi} DPI)`,
-          }))}
-          selectedOption={mouse.activeStage}
-          onChange={(opt) => selectStage(opt.data)}
-        />
-      </PanelSectionRow>
-      <PanelSectionRow>
-        <SliderField
-          label={`Stage ${mouse.activeStage + 1} DPI`}
-          value={keychronActiveDpi}
+          value={mouse.dpi}
           min={100}
           max={26000}
           step={100}
@@ -68,11 +49,7 @@ export function KeychronSection({ state, compose, sendImmediate, sendThrottled }
               "keychron-dpi",
               KEYCHRON_PATH,
               settings({ dpi }),
-              (prev) => {
-                const nextDpis = [...prev.accessories.keychronM3Mini.stageDpis];
-                nextDpis[prev.accessories.keychronM3Mini.activeStage] = dpi;
-                return patchMouse({ stageDpis: nextDpis })(prev);
-              },
+              patchMouse({ dpi }),
               // Each change is a write plus a save to the mouse's flash: send far fewer while dragging.
               400
             )

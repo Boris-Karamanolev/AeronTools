@@ -5,11 +5,10 @@ import { DPIControlRow, LabeledRow, MacSegmented, MacSelect, MacToggle, Settings
 import { GAMING_MOUSE_DPI_PRESETS, formatRateHz } from "../format";
 import type { SettingsPageProps } from "../pageProps";
 
-/** Keychron M3 Mini 4K: DPI stages, report rate and sensor. */
+/** Keychron M3 Mini 4K: DPI, report rate and sensor. */
 export function KeychronPage({ acc }: SettingsPageProps) {
   const write = useWrite();
   const mouse = acc.keychronM3Mini;
-  const activeDpi = mouse.stageDpis[mouse.activeStage] ?? 1600;
 
   // The mouse takes all of its settings in one write, so every change sends the full set, merged
   // with the changes still on their way.
@@ -18,25 +17,9 @@ export function KeychronPage({ acc }: SettingsPageProps) {
 
   return (
     <>
-      <SettingsSection
-        title="Performance"
-        footer="DPI applies to the active stage; the button under the wheel switches stages. Changes are saved to onboard memory."
-      >
-        <LabeledRow title="Active DPI Stage">
-          <MacSegmented<number>
-            value={mouse.activeStage}
-            options={mouse.stageDpis.map((dpi, idx) => ({
-              value: idx,
-              label: `S${idx + 1} · ${dpi}`,
-            }))}
-            onChange={(stage) =>
-              update({ activeStage: stage, dpi: mouse.stageDpis[stage] ?? 1600 })
-            }
-          />
-        </LabeledRow>
-
+      <SettingsSection title="Performance" footer="Changes are saved to onboard memory.">
         <DPIControlRow
-          dpi={activeDpi}
+          dpi={mouse.dpi}
           presets={GAMING_MOUSE_DPI_PRESETS}
           min={100}
           max={26000}

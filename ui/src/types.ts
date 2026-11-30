@@ -266,8 +266,8 @@ export interface KeychronM3MiniState {
   connection: string | null;
   batteryPercent: number | null;
   isCharging: boolean;
-  activeStage: number;
-  stageDpis: number[];
+  /** The one DPI the mouse uses: setting it writes it to every stage. */
+  dpi: number;
   reportRateHz: number;
   maxReportRateHz: number;
   liftOffMm: number;
@@ -416,7 +416,6 @@ export type Action =
   | { type: "setGKeyboardLighting"; brightness: number; lighting: RgbLighting }
   | {
       type: "setKeychronSettings";
-      activeStage: number;
       dpi: number;
       reportRateHz: number;
       liftOffMm: number;
