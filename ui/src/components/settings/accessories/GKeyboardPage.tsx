@@ -32,7 +32,7 @@ export function GKeyboardPage({ acc }: SettingsPageProps) {
         footer={
           offersEffects
             ? "Quit G HUB so it doesn't overwrite onboard effects."
-            : "Lighting effects on this keyboard are controlled by its onboard profile."
+            : "This keyboard offers no built-in lighting effects."
         }
       >
         {offersEffects && (

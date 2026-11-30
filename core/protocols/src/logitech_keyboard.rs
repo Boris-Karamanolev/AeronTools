@@ -1,6 +1,5 @@
 //! Logitech MX & G keyboard HID++ 2.0 features: Backlight2 (0x1982), FnInversion (0x40A3),
-//! ChangeHost (0x1814), RGB Effects (0x8071), Brightness Control (0x8040), Game Mode (0x4523),
-//! and the presence of Profile Management (0x8101).
+//! ChangeHost (0x1814), RGB Effects (0x8071), Brightness Control (0x8040), Game Mode (0x4523).
 
 use serde::{Deserialize, Serialize};
 
@@ -10,9 +9,6 @@ pub const FEATURE_CHANGE_HOST: u16 = 0x1814;
 pub const FEATURE_RGB_EFFECTS: u16 = 0x8071;
 pub const FEATURE_BRIGHTNESS_CONTROL: u16 = 0x8040;
 pub const FEATURE_GAME_MODE: u16 = 0x4523;
-/// Onboard profiles on newer G keyboards (G515). Only looked up, never written: a keyboard that
-/// has it keeps its lighting under the onboard profile.
-pub const FEATURE_PROFILE_MANAGEMENT: u16 = 0x8101;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum), uniffi(name = "CoreBacklightEffect"))]

@@ -396,8 +396,7 @@ impl HidManager {
     }
 
     /// Writes the brightness and, with `send_effect`, takes host lighting control and sends the
-    /// effect. A keyboard whose onboard profile keeps the lighting (see `read_g_keyboard`) gets
-    /// the brightness only.
+    /// effect.
     fn write_g_keyboard_lighting(
         &self,
         dev: &dyn HidTransport,
@@ -413,7 +412,7 @@ impl HidManager {
             let packet = hidpp::make_long_packet(dev_idx, feature, 2, hidpp::SOFTWARE_ID, &params);
             let _ = Self::hidpp_request(dev, &packet);
         }
-        if !send_effect || self.g_keyboard_onboard_lighting {
+        if !send_effect {
             return;
         }
         let Some(feature) = Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_RGB_EFFECTS)
