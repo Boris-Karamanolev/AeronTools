@@ -31,19 +31,19 @@ struct LatestWinsQueueTests {
 
     @Test("Work for a busy key replaces what was already waiting for that key")
     func newestWaitingWins() async {
-        let queue = LatestWinsQueue<String>()
+        let queue = LatestWinsQueue()
         let gate = Gate()
         let first = Task { @MainActor in
-            await queue.submit("first", key: "slider") { value in
-                gate.performed.append(value)
-                if value == "first" { await gate.hold() }
+            await queue.submit(key: "slider") {
+                gate.performed.append("first")
+                await gate.hold()
             }
         }
         await gate.waitUntilHeld()
 
         // The key is busy, so these return at once and leave their work to the call that is running.
-        await queue.submit("second", key: "slider") { _ in Issue.record("only the running call performs") }
-        await queue.submit("third", key: "slider") { _ in Issue.record("only the running call performs") }
+        await queue.submit(key: "slider") { gate.performed.append("second") }
+        await queue.submit(key: "slider") { gate.performed.append("third") }
         #expect(gate.performed == ["first"])
 
         gate.open()
@@ -51,7 +51,7 @@ struct LatestWinsQueueTests {
         #expect(gate.performed == ["first", "third"])
 
         // Idle again: the next piece of work runs straight away.
-        await queue.submit("fourth", key: "slider") { gate.performed.append($0) }
+        await queue.submit(key: "slider") { gate.performed.append("fourth") }
         #expect(gate.performed == ["first", "third", "fourth"])
     }
 
@@ -71,19 +71,19 @@ struct LatestWinsQueueTests {
         // Whatever the values, one kind of write always lands in the same line.
         #expect(brightnessKey == SharedCoreEngine.razerDockLightingKey(brightness: 0, lighting: nil))
 
-        let queue = LatestWinsQueue<String>()
+        let queue = LatestWinsQueue()
         let gate = Gate()
         // A write is at the device while the user drags the slider and then changes the effect.
         let inFlight = Task { @MainActor in
-            await queue.submit("brightness 10", key: brightnessKey) { value in
-                gate.performed.append(value)
-                if value == "brightness 10" { await gate.hold() }
+            await queue.submit(key: brightnessKey) {
+                gate.performed.append("brightness 10")
+                await gate.hold()
             }
         }
         await gate.waitUntilHeld()
-        await queue.submit("brightness 20", key: brightnessKey) { _ in }
-        await queue.submit("lighting wave", key: lightingKey) { gate.performed.append($0) }
-        await queue.submit("brightness 30", key: brightnessKey) { _ in }
+        await queue.submit(key: brightnessKey) { gate.performed.append("brightness 20") }
+        await queue.submit(key: lightingKey) { gate.performed.append("lighting wave") }
+        await queue.submit(key: brightnessKey) { gate.performed.append("brightness 30") }
         // The lighting write didn't wait for the brightness line.
         #expect(gate.performed == ["brightness 10", "lighting wave"])
 
