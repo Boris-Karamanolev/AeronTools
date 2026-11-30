@@ -59,9 +59,12 @@ extension DisplayStateModel {
                 isBuiltinTurnedOff = turnedOff
             }
         }
-        // Also seed when empty: the panel may already be off at launch (e.g. left off by a killed previous run).
-        if !isBuiltinTurnedOff || realExternalIDs.isEmpty {
-            realExternalIDs = Set(detected.map(\.id))
+        // The monitors the built-in screen was turned off for. Refreshed whenever a monitor is active, so one that
+        // comes back under a new display ID (after sleep or a reconnect) still counts as present. Also seeded when
+        // empty: the panel may already be off at launch (e.g. left off by a killed previous run).
+        let activeIDs = Set(detected.map(\.id).filter { isDisplayActive($0) })
+        if !isBuiltinTurnedOff || realExternalIDs.isEmpty || !activeIDs.isEmpty {
+            realExternalIDs = isBuiltinTurnedOff && !activeIDs.isEmpty ? activeIDs : Set(detected.map(\.id))
         }
 
         // Also covers launch with a monitor already attached, where no "display added" event arrives.
@@ -183,6 +186,10 @@ extension DisplayStateModel {
 
     /// Asks the engine whether to turn the built-in screen off or back on, and does it.
     func applyBuiltinPolicy(externalAdded: Bool, previousExternalCount: Int) {
+        // Switching the screen refreshes the displays, which asks again; never decide inside a decision.
+        guard !isApplyingBuiltinPolicy else { return }
+        isApplyingBuiltinPolicy = true
+        defer { isApplyingBuiltinPolicy = false }
         // Until the engine has started, fall back to what this side found.
         let state = SharedCoreEngine.shared.builtinDisplayState()
         let observation = CoreScreenObservation(
@@ -237,11 +244,17 @@ extension DisplayStateModel {
     /// The engine re-enables the panel by the ID it saved at turn-off (built-in detection is unreliable while
     /// the panel is off) and restores its brightness.
     public func turnOnBuiltin() {
+        isTransitioning = true
         _ = SharedCoreEngine.shared.switchBuiltinDisplay(true)
         // Restore regardless of the current setting so the backlight is never left off.
         restoreKeyboardBacklight()
-        isTransitioning = false
-        refreshDisplays()
+        // The panel comes back asynchronously. Until macOS has reconfigured the displays it still reads as off,
+        // so a refresh now would ask to turn it on again. Refresh once it has settled.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            self.isTransitioning = false
+            self.refreshDisplays()
+        }
     }
 
     /// After an unplug, macOS re-applies its own (dark) keyboard backlight state once the display

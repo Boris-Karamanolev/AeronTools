@@ -32,10 +32,19 @@ struct PreferencesMigrationTests {
         return (UserDefaults(suiteName: name)!, name)
     }
 
+    /// Empties the scratch domain and deletes its file. `removePersistentDomain` alone leaves an empty plist in
+    /// ~/Library/Preferences, one per test run.
+    private func discard(_ defaults: UserDefaults, _ name: String) {
+        defaults.removePersistentDomain(forName: name)
+        let file = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Preferences/\(name).plist")
+        try? FileManager.default.removeItem(at: file)
+    }
+
     @Test("Settings a user changed carry over")
     func changedSettingsCarryOver() throws {
         let (defaults, name) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { discard(defaults, name) }
         defaults.set(true, forKey: "autoTurnOffBuiltin")
         defaults.set(false, forKey: "showMXMasterCard")
         defaults.set("wattsAndTemperature", forKey: "menuBarStat")
@@ -69,7 +78,7 @@ struct PreferencesMigrationTests {
     @Test("Settings never changed keep the Mac app's old defaults")
     func untouchedSettingsKeepMacDefaults() {
         let (defaults, name) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { discard(defaults, name) }
         var prefs = SharedCoreEngine.defaultPreferences
         LegacyPreferences.migrate(from: defaults, into: &prefs)
 
@@ -92,7 +101,7 @@ struct PreferencesMigrationTests {
     @Test("Battery alert settings from the MX Master card's old options carry over")
     func legacyBatteryAlertOptions() throws {
         let (defaults, name) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { discard(defaults, name) }
         let options = ["lowBatteryAlertEnabled": false]
         defaults.set(try JSONEncoder().encode(options), forKey: "mxMasterCardOptions")
         var prefs = SharedCoreEngine.defaultPreferences
@@ -103,7 +112,7 @@ struct PreferencesMigrationTests {
     @Test("Global shortcuts carry over, including a cleared list")
     func shortcutsCarryOver() throws {
         let (defaults, name) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { discard(defaults, name) }
         let caffeine = KeyboardShortcut(keyCode: 8, carbonModifiers: UInt32(cmdKey | optionKey), keyLabel: "C")
         let saved = ["toggleCaffeine": caffeine, "someFutureAction": caffeine]
         defaults.set(try JSONEncoder().encode(saved), forKey: "hotKeys")
@@ -129,7 +138,7 @@ struct PreferencesMigrationTests {
     @Test("Wireless Display settings carry over")
     func wirelessDisplayCarriesOver() throws {
         let (defaults, name) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { discard(defaults, name) }
         defaults.set("Hotspot · Share Internet", forKey: "wirelessDisplay.connectionMode")
         defaults.set(9090, forKey: "wirelessDisplay.serverPort")
         defaults.set(false, forKey: "wirelessDisplay.captiveBypass")
@@ -154,7 +163,7 @@ struct PreferencesMigrationTests {
     @Test("Wireless Display defaults match what older builds used")
     func wirelessDisplayDefaults() {
         let (defaults, name) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { discard(defaults, name) }
         var prefs = SharedCoreEngine.defaultPreferences
         LegacyPreferences.migrate(from: defaults, into: &prefs)
 
@@ -181,7 +190,7 @@ struct PreferencesMigrationTests {
 
     private func migrated(_ value: Any, forKey key: String) -> CoreAppPreferences {
         let (defaults, name) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { discard(defaults, name) }
         defaults.set(value, forKey: key)
         var prefs = SharedCoreEngine.defaultPreferences
         LegacyPreferences.migrate(from: defaults, into: &prefs)
