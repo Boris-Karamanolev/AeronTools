@@ -209,9 +209,7 @@ export function AccessoriesSection({
       {keychronM3Mini.connected && (
         <CompactAccessoryCard
           title={keychronM3Mini.name}
-          subtitle={`${formatConnectionLabel(keychronM3Mini.connection)} · ${
-            keychronM3Mini.stageDpis[keychronM3Mini.activeStage] ?? 1600
-          } DPI`}
+          subtitle={`${formatConnectionLabel(keychronM3Mini.connection)} · ${keychronM3Mini.dpi} DPI`}
           accentBg="rgba(10,132,255,0.18)"
           accentColor="#0a84ff"
           icon={<Mouse className="h-[14px] w-[14px]" strokeWidth={2} />}

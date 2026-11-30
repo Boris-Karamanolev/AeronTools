@@ -24,12 +24,11 @@ export const SMART_SHIFT_KEY = "mx-smart-shift";
 export const G_TRIGGERS_KEY = "g-triggers";
 export const G_LIGHTING_KEY = "g-lighting";
 
-/** The mouse's settings, with the DPI of its active stage. */
+/** The mouse's settings, which it takes in one write. */
 export function readKeychron(snapshot: AppSnapshot): KeychronSettings {
   const mouse = snapshot.accessories.keychronM3Mini;
   return {
-    activeStage: mouse.activeStage,
-    dpi: mouse.stageDpis[mouse.activeStage] ?? 1600,
+    dpi: mouse.dpi,
     reportRateHz: mouse.reportRateHz,
     liftOffMm: mouse.liftOffMm,
     motionSync: mouse.motionSync,

@@ -55,7 +55,7 @@ docs/
   - Logitech MX Keyboard (battery, Backlight2, effects, Fn inversion)
   - Logitech G Mouse (battery, Extended DPI, polling rate, analog triggers)
   - Logitech G515 Keyboard (battery, RGB effects, brightness, Game Mode)
-  - Keychron M3 Mini 4K (battery, 5-stage DPI, 125–4000 Hz polling rate, lift-off, motion sync, angle snapping)
+  - Keychron M3 Mini 4K (battery, DPI, 125–4000 Hz polling rate, lift-off, motion sync, angle snapping)
   - Razer Thunderbolt 4 Dock Chroma (underglow RGB lighting, brightness, firmware/serial, USB port topology)
   - Satechi Thunderbolt 4 Slim Hub Pro (USB port topology)
 - **System Controls & Telemetry:** Thermals & fan RPMs (AppleSMC/HID on macOS, `/sys/class/hwmon` on Linux), Power & Battery wattage, Caffeine, and Global Shortcuts. Game Mode is in the Mac app only (Apple's, through `gamepolicyctl`).

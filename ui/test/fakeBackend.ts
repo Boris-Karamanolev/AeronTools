@@ -43,7 +43,7 @@ function reduce(state: AppSnapshot, sent: SentAction): AppSnapshot {
       return display(action.displayId, { isMuted: action.muted });
     case "setKeychronSettings":
       return accessory("keychronM3Mini", {
-        activeStage: action.activeStage,
+        dpi: action.dpi,
         reportRateHz: action.reportRateHz,
         liftOffMm: action.liftOffMm,
         motionSync: action.motionSync,

@@ -343,11 +343,30 @@ describe("SettingsView", () => {
       expect(backend.actions).toEqual([
         {
           type: "setKeychronSettings",
-          activeStage: 1,
           dpi: 1600,
           reportRateHz: 1000,
           liftOffMm: 1,
           motionSync: false,
+          angleSnapping: false,
+        },
+      ]);
+    });
+
+    it("sets the Keychron's one DPI and offers no stages", async () => {
+      const { backend } = await renderSettings({ tab: "accessories", accessory: "keychronM3Mini" });
+      expect(screen.queryByText(/stage/i)).toBeNull();
+      const field = screen.getByLabelText("Custom DPI");
+      expect(field).toHaveValue("1600");
+      field.focus();
+      fireEvent.change(field, { target: { value: "2400" } });
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect(backend.actions).toEqual([
+        {
+          type: "setKeychronSettings",
+          dpi: 2400,
+          reportRateHz: 1000,
+          liftOffMm: 1,
+          motionSync: true,
           angleSnapping: false,
         },
       ]);
@@ -482,7 +501,6 @@ describe("SettingsView", () => {
 
       expect(backend.actions[1]).toEqual({
         type: "setKeychronSettings",
-        activeStage: 1,
         dpi: 1600,
         reportRateHz: 1000,
         liftOffMm: 1,
