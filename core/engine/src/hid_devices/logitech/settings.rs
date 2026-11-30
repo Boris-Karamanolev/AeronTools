@@ -123,6 +123,7 @@ impl HidManager {
                 self.update_live(path, move |live| {
                     if let Some(mouse) = live.g_mouse.as_mut() {
                         mouse.dpi = clamped;
+                        mouse.reapply_dpi = true;
                     }
                 });
                 self.enqueue(path, DeviceWrite::GDpi { dpi: clamped, lod });
@@ -146,6 +147,7 @@ impl HidManager {
                 self.update_live(path, move |live| {
                     if let Some(mouse) = live.g_mouse.as_mut() {
                         mouse.report_rate_hz = hz;
+                        mouse.reapply_rate = true;
                     }
                 });
                 self.enqueue(path, DeviceWrite::GReportRate(hz));
@@ -166,6 +168,7 @@ impl HidManager {
                 self.update_live(path, move |live| {
                     if let Some(mouse) = live.g_mouse.as_mut() {
                         mouse.triggers = triggers;
+                        mouse.reapply_triggers = true;
                     }
                 });
                 self.enqueue(path, DeviceWrite::GTriggers(triggers));
@@ -409,8 +412,11 @@ impl HidManager {
         if writes::set_g_host_mode(dev, Self::hidpp_request, dev_idx, true) {
             self.g_mouse_hosted = true;
         }
+        // Only what the user chose in this app. Anything else is the mouse's own, or G HUB's.
         let mouse = &self.state.logitech_g_mouse;
-        writes::write_g_triggers(dev, Self::hidpp_request, dev_idx, mouse.triggers.unwrap_or_default());
+        if let Some(triggers) = mouse.triggers.filter(|_| self.stored.g_triggers) {
+            writes::write_g_triggers(dev, Self::hidpp_request, dev_idx, triggers);
+        }
         if self.stored.g_dpi {
             writes::write_g_dpi(dev, Self::hidpp_request, dev_idx, mouse.dpi, mouse.lift_off_distance);
         }

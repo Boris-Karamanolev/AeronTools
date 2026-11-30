@@ -1,5 +1,7 @@
 # Logitech G502 X, device 1: saving the user's settings into the active onboard profile
-# (DPI 2400, 1000 Hz, default trigger values, side buttons back to plain buttons 4 and 5).
+# (DPI 2400 and 1000 Hz, both chosen by the user, side buttons back to plain buttons 4 and 5).
+# The user chose no trigger settings and the mouse has no analog triggers, so the profile's
+# trigger bytes (38..43) are written back as they were read.
 # OnboardProfiles 8100 at index 12, profile format 08, 255-byte sectors. The directory names
 # sector 1 as the enabled profile. Its back button was bound to a key in G HUB.
 # The sector is read in 16-byte pieces (the last one overlapping), patched with a new CRC-16,
@@ -58,7 +60,7 @@
 < 11 01 0C 7A 00*16
 > 11 01 0C 7A 80 0C 00 00 19 00 19 00 00 32 00 32 00*4
 < 11 01 0C 7A 00*16
-> 11 01 0C 7A 00*6 14 08 0C 14 08 0C 00*4
+> 11 01 0C 7A 00*16
 < 11 01 0C 7A 00*16
 > 11 01 0C 7A 80 01 00 01 80 01 00 02 80 01 00 04 80 01 00 08
 < 11 01 0C 7A 00*16
@@ -84,7 +86,7 @@
 < 11 01 0C 7A 00*16
 > 11 01 0C 7A FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF
 < 11 01 0C 7A 00*16
-> 11 01 0C 7A FF FF FF FF FF FF FF FF FF FF FF FF FF 87 70 00
+> 11 01 0C 7A FF FF FF FF FF FF FF FF FF FF FF FF FF 24 73 00
 < 11 01 0C 7A 00*16
 > 11 01 0C 8A 00*16
 < 11 01 0C 8A 00*16
@@ -95,7 +97,7 @@
 > 11 01 0C 5A 00 01 00 10 00*12
 < 11 01 0C 5A 80 0C 00 00 19 00 19 00 00 32 00 32 00*4
 > 11 01 0C 5A 00 01 00 20 00*12
-< 11 01 0C 5A 00*6 14 08 0C 14 08 0C 00*4
+< 11 01 0C 5A 00*16
 > 11 01 0C 5A 00 01 00 30 00*12
 < 11 01 0C 5A 80 01 00 01 80 01 00 02 80 01 00 04 80 01 00 08
 > 11 01 0C 5A 00 01 00 40 00*12
@@ -121,4 +123,4 @@
 > 11 01 0C 5A 00 01 00 E0 00*12
 < 11 01 0C 5A FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF
 > 11 01 0C 5A 00 01 00 EF 00*12
-< 11 01 0C 5A FF FF FF FF FF FF FF FF FF FF FF FF FF FF 87 70
+< 11 01 0C 5A FF FF FF FF FF FF FF FF FF FF FF FF FF FF 24 73

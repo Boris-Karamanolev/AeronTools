@@ -102,3 +102,37 @@ fn requests_match_replies_on_device_feature_and_function() {
     assert_eq!(HidManager::hidpp_short_request(&replay, &hidpp::receiver_register_read_packet(0x52, 0)), None);
     replay.assert_done();
 }
+
+/// The trigger writes for `triggers` on a mouse with Analog Triggers at index 14.
+fn trigger_writes(triggers: TriggerSettings) -> aeron_protocols::trace::Trace {
+    let hex = |params: [u8; 4]| aeron_protocols::trace::hex(&params);
+    aeron_protocols::trace::Trace::parse(&format!(
+        "> 11 01 00 0A 1B 0C 00*14\n< 11 01 00 0A 0E 00*15\n\
+         > 11 01 0E 1A {} 00*12\n< 11 01 0E 1A 00*16\n\
+         > 11 01 0E 1A {} 00*12\n< 11 01 0E 1A 00*16\n",
+        hex(logitech_g::set_trigger_params(0, triggers)),
+        hex(logitech_g::set_trigger_params(1, triggers)),
+    ))
+    .unwrap()
+}
+
+#[test]
+fn priming_a_g_mouse_writes_triggers_only_once_the_user_chose_them() {
+    // Nothing stored: host mode, and not one trigger byte. The replay fails on any other write.
+    let host_mode = "> 11 01 00 0A 81 00*15\n< 11 01 00 0A 0C 00*15\n> 11 01 0C 1A 02 00*15\n< 11 01 0C 1A 00*16\n";
+    let replay = Replay::new(aeron_protocols::trace::Trace::parse(host_mode).unwrap());
+    let mut manager = HidManager::for_tests();
+    manager.state.logitech_g_mouse.triggers = Some(TriggerSettings::default());
+    manager.prime_g_mouse(&replay, 1);
+    replay.assert_done();
+
+    // Chosen and stored: written after host mode.
+    let chosen = TriggerSettings { actuation: 3, rapid_trigger: 2, haptics: 1 };
+    let replay = Replay::new(aeron_protocols::trace::Trace::parse(host_mode).unwrap());
+    replay.then(trigger_writes(chosen));
+    let mut manager = HidManager::for_tests();
+    manager.state.logitech_g_mouse.triggers = Some(chosen);
+    manager.stored.g_triggers = true;
+    manager.prime_g_mouse(&replay, 1);
+    replay.assert_done();
+}

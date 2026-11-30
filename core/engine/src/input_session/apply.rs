@@ -149,6 +149,7 @@ pub(super) fn perform_write(dev: &dyn HidTransport, live: &mut DeviceRuntime, wr
                 return;
             };
             mouse.triggers = triggers;
+            mouse.reapply_triggers = true;
             mouse.profile_dirty = true;
             set_g_host_mode(dev, exchange, mouse.device_index, true);
             write_g_triggers(dev, exchange, mouse.device_index, triggers);
@@ -304,7 +305,10 @@ fn apply_g_mouse(dev: &dyn HidTransport, mouse: &mut GMouseLive, release_all: bo
         return;
     }
     set_g_host_mode(dev, exchange, mouse.device_index, true);
-    write_g_triggers(dev, exchange, mouse.device_index, mouse.triggers);
+    // Only the settings the user chose in this app; the rest stay as the mouse has them.
+    if mouse.reapply_triggers {
+        write_g_triggers(dev, exchange, mouse.device_index, mouse.triggers);
+    }
     if mouse.reapply_dpi {
         write_g_dpi(dev, exchange, mouse.device_index, mouse.dpi, mouse.lift_off);
     }

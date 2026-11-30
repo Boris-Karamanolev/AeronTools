@@ -575,8 +575,11 @@ pub struct GMouseLive {
     pub lift_off: u8,
     pub report_rate_hz: u16,
     pub triggers: TriggerSettings,
+    /// The user chose this setting in the app, so it is written to the mouse and into its onboard
+    /// profile. Until then the mouse keeps its own (or G HUB's) and the app only reads it.
     pub reapply_dpi: bool,
     pub reapply_rate: bool,
+    pub reapply_triggers: bool,
     pub saves_profile: bool,
     pub profile_dirty: bool,
     pub battery: BatteryLive,
@@ -599,6 +602,7 @@ impl GMouseLive {
             triggers: TriggerSettings::default(),
             reapply_dpi: false,
             reapply_rate: false,
+            reapply_triggers: false,
             saves_profile: false,
             profile_dirty: true,
             battery: BatteryLive::default(),

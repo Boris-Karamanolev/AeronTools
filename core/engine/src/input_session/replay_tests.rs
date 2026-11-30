@@ -1,6 +1,7 @@
 //! The session's request/reply logic against the recorded traffic in `core/protocols/fixtures`.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use aeron_protocols::hidpp::{self, MxWheelMode, CID_HAPTIC_PANEL_BUTTON, SOFTWARE_ID};
 use aeron_protocols::logitech_g::{self, TriggerSettings};
@@ -8,7 +9,7 @@ use aeron_protocols::logitech_keyboard::{BacklightConfig, BacklightEffect};
 use aeron_protocols::models::AccessoryButtonAction;
 use aeron_protocols::trace::{fixture, Exchange, Incoming, Trace};
 
-use super::apply::{perform_write, send_control};
+use super::apply::{apply, perform_write, send_control};
 use super::discovery::{discover, resolve};
 use super::exchange::exchange;
 use super::g_profile::save_g_profile;
@@ -17,6 +18,7 @@ use super::{DeviceRuntime, DeviceWrite};
 use crate::hid_devices::default_accessories_snapshot;
 use crate::hid_input::{GMouseLive, KeyboardLive, MxLive};
 use crate::hid_transport::replay::{Replay, Scripted};
+use crate::hid_transport::HidTransport;
 
 fn runtime() -> DeviceRuntime {
     DeviceRuntime {
@@ -203,9 +205,11 @@ fn backlight_write_waits_for_a_config_it_can_keep() {
 
 fn g502(index: u8) -> GMouseLive {
     let mut mouse = GMouseLive::new(index, AccessoryButtonAction::SystemDefault, AccessoryButtonAction::SystemDefault);
+    // The user chose the DPI and the report rate, and no trigger settings.
     mouse.dpi = 2400;
     mouse.report_rate_hz = 1000;
-    mouse.triggers = TriggerSettings::default();
+    mouse.reapply_dpi = true;
+    mouse.reapply_rate = true;
     mouse
 }
 
@@ -402,4 +406,191 @@ fn discovery_still_takes_an_index_the_device_reports() {
     let mx = live.mx.as_ref().unwrap();
     assert_eq!((mx.features.wheel, mx.features.smart, mx.features.smart_enhanced), (Some(0x0B), Some(0x0A), false));
     assert!(mx.dirty, "a feature was gained, so the settings are applied again");
+}
+
+const G_ONBOARD_PROFILES: u8 = 0x0C;
+const G_TRIGGERS: u8 = 0x0E;
+/// What G HUB left in the profile for the two triggers.
+const G_HUB_TRIGGER_BYTES: [u8; 6] = [0x0A, 0x04, 0x06, 0x0B, 0x05, 0x07];
+
+/// The recorded G502 profile sector, with G HUB's own trigger settings in it.
+fn g_hub_profile_sector() -> Vec<u8> {
+    let recorded = fixture("g502_x_onboard_profile_save");
+    let chunks: Vec<Vec<u8>> = logitech_g::sector_read_offsets(255)
+        .into_iter()
+        .map(|offset| {
+            let read = hidpp::make_long_packet(1, G_ONBOARD_PROFILES, 5, SOFTWARE_ID, &logitech_g::read_memory_params(1, offset));
+            recorded.reply_to(&read).unwrap()[4..20].to_vec()
+        })
+        .collect();
+    let mut sector = logitech_g::assemble_sector(&chunks, 255).unwrap();
+    sector[38..44].copy_from_slice(&G_HUB_TRIGGER_BYTES);
+    let crc = logitech_g::profile_crc(&sector[..253]);
+    sector[253..].copy_from_slice(&crc.to_be_bytes());
+    sector
+}
+
+/// A LIGHTSPEED mouse with onboard profiles in format 08, and analog triggers if `has_triggers`.
+/// It keeps its profile sector in `sector`, takes memory writes, and acknowledges everything else.
+fn g_mouse_device(sector: &Arc<Mutex<Vec<u8>>>, has_triggers: bool) -> impl HidTransport {
+    let sector = Arc::clone(sector);
+    let mut incoming: Vec<u8> = Vec::new();
+    Scripted::new(move |request: &[u8]| {
+        let mut reply = request[..4].to_vec();
+        match (request[2], request[3] >> 4) {
+            (0x00, 0) => reply.push(match u16::from_be_bytes([request[4], request[5]]) {
+                logitech_g::FEATURE_ONBOARD_PROFILES => G_ONBOARD_PROFILES,
+                logitech_g::FEATURE_ANALOG_TRIGGERS if has_triggers => G_TRIGGERS,
+                logitech_g::FEATURE_EXTENDED_DPI => 0x0A,
+                logitech_g::FEATURE_EXTENDED_REPORT_RATE => 0x0B,
+                _ => 0,
+            }),
+            // getOnboardProfilesInfo: format 08, 255-byte sectors.
+            (G_ONBOARD_PROFILES, 0) => reply.extend([0x01, 0x08, 0x04, 0x05, 0x00, 0x10, 0x10, 0x00, 0xFF]),
+            (G_ONBOARD_PROFILES, 5) => {
+                let offset = u16::from_be_bytes([request[6], request[7]]) as usize;
+                match (u16::from_be_bytes([request[4], request[5]]), offset) {
+                    // The directory: sector 1 is the enabled profile.
+                    (0, 0) => reply.extend([0x00, 0x01, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]),
+                    (0, _) => reply.extend([0xFF; 16]),
+                    _ => reply.extend_from_slice(&sector.lock().unwrap()[offset..offset + 16]),
+                }
+            }
+            (G_ONBOARD_PROFILES, 6) => incoming.clear(),
+            (G_ONBOARD_PROFILES, 7) => incoming.extend_from_slice(&request[4..20]),
+            (G_ONBOARD_PROFILES, 8) => *sector.lock().unwrap() = incoming[..255].to_vec(),
+            _ => {}
+        }
+        reply.resize(20, 0);
+        vec![reply]
+    })
+}
+
+/// A session's G mouse as a fresh start makes it: nothing chosen, side buttons to be saved.
+fn fresh_g_mouse() -> GMouseLive {
+    let mut mouse = GMouseLive::new(1, AccessoryButtonAction::SystemDefault, AccessoryButtonAction::SystemDefault);
+    mouse.saves_profile = true;
+    assert!(mouse.dirty && mouse.profile_dirty, "a new session applies and saves");
+    assert!(!mouse.reapply_dpi && !mouse.reapply_rate && !mouse.reapply_triggers, "nothing is chosen yet");
+    mouse
+}
+
+fn is_trigger_traffic(request: &[u8]) -> bool {
+    let lookup = request[2] == 0x00 && request[4..6] == logitech_g::FEATURE_ANALOG_TRIGGERS.to_be_bytes();
+    lookup || request[2] == G_TRIGGERS
+}
+
+#[test]
+fn a_fresh_start_writes_no_triggers_and_leaves_the_profiles_dpi_rate_and_triggers_alone() {
+    let original = g_hub_profile_sector();
+    let sector = Arc::new(Mutex::new(original.clone()));
+    let recording = Arc::new(Mutex::new(Vec::new()));
+    let device = Recorded(g_mouse_device(&sector, true), Arc::clone(&recording));
+    let mut live = runtime();
+    live.g_mouse = Some(fresh_g_mouse());
+    apply(&device, &mut live);
+
+    let writes = recording.lock().unwrap();
+    assert!(!writes.iter().any(|request| is_trigger_traffic(request)), "the triggers are G HUB's");
+    assert!(!writes.iter().any(|request| matches!(request[2], 0x0A | 0x0B)), "so are the DPI and the report rate");
+    assert!(writes.iter().any(|request| request[2] == G_ONBOARD_PROFILES && request[3] >> 4 == 7), "the bindings were saved");
+
+    let saved = sector.lock().unwrap();
+    assert!(logitech_g::has_valid_crc(&saved));
+    assert_eq!(saved[38..44], G_HUB_TRIGGER_BYTES, "trigger bytes untouched");
+    assert_eq!(saved[..38], original[..38], "report rate and DPI levels untouched");
+    assert_eq!(saved[60..64], logitech_g::mouse_button_binding(logitech_g::SIDE_BUTTON_BACK), "back is a plain button again");
+    assert!(!live.g_mouse.unwrap().profile_dirty);
+}
+
+#[test]
+fn chosen_triggers_are_written_to_the_mouse_and_into_its_profile() {
+    let sector = Arc::new(Mutex::new(g_hub_profile_sector()));
+    let recording = Arc::new(Mutex::new(Vec::new()));
+    let device = Recorded(g_mouse_device(&sector, true), Arc::clone(&recording));
+    let mut live = runtime();
+    let mut mouse = fresh_g_mouse();
+    mouse.dirty = false;
+    live.g_mouse = Some(mouse);
+    let chosen = TriggerSettings { actuation: 3, rapid_trigger: 2, haptics: 1 };
+    perform_write(&device, &mut live, DeviceWrite::GTriggers(chosen));
+    assert!(live.g_mouse.as_ref().unwrap().reapply_triggers, "from now on they are re-applied");
+
+    let params = [logitech_g::set_trigger_params(0, chosen), logitech_g::set_trigger_params(1, chosen)];
+    let sent: Vec<Vec<u8>> = recording.lock().unwrap().iter().filter(|request| request[2] == G_TRIGGERS).map(|request| request[4..8].to_vec()).collect();
+    assert_eq!(sent, params);
+
+    // The next apply (the mouse linking up again) sends them again and saves the profile.
+    recording.lock().unwrap().clear();
+    live.g_mouse.as_mut().unwrap().dirty = true;
+    apply(&device, &mut live);
+    assert_eq!(recording.lock().unwrap().iter().filter(|request| request[2] == G_TRIGGERS).count(), 2);
+    let saved = sector.lock().unwrap();
+    assert!(logitech_g::has_valid_crc(&saved));
+    assert_eq!(saved[38..41], params[0][1..4]);
+    assert_eq!(saved[41..44], params[1][1..4]);
+}
+
+#[test]
+fn chosen_triggers_stay_out_of_the_profile_of_a_mouse_without_triggers() {
+    // Profile format 08 is shared by mice with no analog triggers; there the bytes aren't triggers.
+    let sector = Arc::new(Mutex::new(g_hub_profile_sector()));
+    let recording = Arc::new(Mutex::new(Vec::new()));
+    let device = Recorded(g_mouse_device(&sector, false), Arc::clone(&recording));
+    let mut live = runtime();
+    let mut mouse = fresh_g_mouse();
+    mouse.triggers = TriggerSettings { actuation: 3, rapid_trigger: 2, haptics: 1 };
+    mouse.reapply_triggers = true;
+    live.g_mouse = Some(mouse);
+    apply(&device, &mut live);
+
+    assert!(!recording.lock().unwrap().iter().any(|request| request[2] == G_TRIGGERS));
+    let saved = sector.lock().unwrap();
+    assert!(logitech_g::has_valid_crc(&saved));
+    assert_eq!(saved[38..44], G_HUB_TRIGGER_BYTES);
+    assert_eq!(saved[60..64], logitech_g::mouse_button_binding(logitech_g::SIDE_BUTTON_BACK), "the rest was saved");
+}
+
+#[test]
+fn only_a_chosen_dpi_and_report_rate_go_into_the_profile() {
+    let original = g_hub_profile_sector();
+    let sector = Arc::new(Mutex::new(original.clone()));
+    let device = g_mouse_device(&sector, true);
+    let mut mouse = fresh_g_mouse();
+    mouse.dpi = 3200;
+    mouse.report_rate_hz = 500;
+    mouse.reapply_dpi = true;
+    assert!(save_g_profile(&device, &mouse));
+    let saved = sector.lock().unwrap().clone();
+    assert_eq!(saved[..2], original[..2], "the report rate wasn't chosen");
+    let level = 4 + saved[2] as usize * 5;
+    assert_eq!(u16::from_le_bytes([saved[level], saved[level + 1]]), 3200);
+
+    mouse.reapply_rate = true;
+    assert!(save_g_profile(&device, &mouse));
+    let saved = sector.lock().unwrap();
+    assert_eq!(saved[..2], [logitech_g::report_rate_index(500).unwrap(); 2]);
+    assert_eq!(saved[38..44], G_HUB_TRIGGER_BYTES);
+}
+
+/// Keeps every write to the device behind it, so a test can read them after handing it over.
+struct Recorded<T>(T, Arc<Mutex<Vec<Vec<u8>>>>);
+
+impl<T: HidTransport> HidTransport for Recorded<T> {
+    fn write(&self, data: &[u8]) -> hidapi::HidResult<usize> {
+        self.1.lock().unwrap().push(data.to_vec());
+        self.0.write(data)
+    }
+
+    fn read_timeout(&self, buf: &mut [u8], timeout_ms: i32) -> hidapi::HidResult<usize> {
+        self.0.read_timeout(buf, timeout_ms)
+    }
+
+    fn send_feature_report(&self, data: &[u8]) -> hidapi::HidResult<()> {
+        self.0.send_feature_report(data)
+    }
+
+    fn get_feature_report(&self, buf: &mut [u8]) -> hidapi::HidResult<usize> {
+        self.0.get_feature_report(buf)
+    }
 }
