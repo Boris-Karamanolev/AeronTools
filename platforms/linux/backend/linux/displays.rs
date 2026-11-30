@@ -9,6 +9,7 @@ use aeron_protocols::models::ExternalDisplayInfo;
 use tracing::debug;
 
 use super::ddc::{linux_get_vcp, native_i2c_get_vcp};
+use super::ddcutil_detect::parse_detect_terse;
 use super::LinuxBackend;
 use crate::display_list::common_input_sources;
 
@@ -28,49 +29,10 @@ impl LinuxBackend {
         {
             if out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
-                let mut current_bus: Option<String> = None;
-                let mut current_name: Option<String> = None;
-                let mut idx = 0usize;
-
-                for line in text.lines() {
-                    let trimmed = line.trim();
-                    if trimmed.starts_with("Display ") {
-                        if let Some(bus) = current_bus.take() {
-                            let name = current_name
-                                .take()
-                                .unwrap_or_else(|| format!("External Display {}", idx + 1));
-                            self.add_ddc_display(idx, &bus, name);
-                            idx += 1;
-                            found_ddc = true;
-                        }
-                    } else if let Some(rest) = trimmed.strip_prefix("I2C bus:") {
-                        if let Some(num) = rest.trim().rsplit('-').next() {
-                            current_bus = Some(num.to_string());
-                        }
-                    } else if let Some(rest) = trimmed.strip_prefix("Monitor:") {
-                        let parts: Vec<&str> = rest.trim().split(':').collect();
-                        let model = parts.get(1).copied().unwrap_or("").trim();
-                        let mfg = parts.first().copied().unwrap_or("").trim();
-                        let label = if !model.is_empty() {
-                            if !mfg.is_empty() {
-                                format!("{mfg} {model}")
-                            } else {
-                                model.to_string()
-                            }
-                        } else {
-                            rest.trim().to_string()
-                        };
-                        if !label.is_empty() {
-                            current_name = Some(label);
-                        }
-                    }
-                }
-
-                if let Some(bus) = current_bus.take() {
-                    let name = current_name
-                        .take()
-                        .unwrap_or_else(|| format!("External Display {}", idx + 1));
-                    self.add_ddc_display(idx, &bus, name);
+                for (idx, monitor) in parse_detect_terse(&text).into_iter().enumerate() {
+                    let name =
+                        monitor.name.unwrap_or_else(|| format!("External Display {}", idx + 1));
+                    self.add_ddc_display(idx, &monitor.bus, name);
                     found_ddc = true;
                 }
             }
