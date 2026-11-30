@@ -31,17 +31,13 @@ const RGB_EFFECTS: u8 = 0x09;
 const PER_KEY_LIGHTING: u8 = 0x0A;
 const GAME_MODE: u8 = 0x0C;
 const BRIGHTNESS: u8 = 0x0E;
-const PROFILE_MANAGEMENT: u8 = 0x0F;
 
 /// The effects the keyboard lists for its one zone, by slot.
 const EFFECT_IDS: [u16; 5] = [0x0000, 0x0001, 0x000A, 0x0015, 0x0016];
 
 /// A G515 as its command handle sees it. It answers as the real keyboard does, RGB Effects writes
 /// included. `game_mode` is what its Game Mode key was last switched to.
-fn g515(
-    profile_management: bool,
-    game_mode: Arc<AtomicBool>,
-) -> Scripted<impl FnMut(&[u8]) -> Vec<Vec<u8>> + Send> {
+fn g515(game_mode: Arc<AtomicBool>) -> Scripted<impl FnMut(&[u8]) -> Vec<Vec<u8>> + Send> {
     Scripted::new(move |request: &[u8]| {
         if request[0] != hidpp::LONG_REPORT_ID {
             // Receiver registers: this receiver keeps no pairing record the app reads.
@@ -59,7 +55,6 @@ fn g515(
                     logitech_keyboard::FEATURE_RGB_EFFECTS => RGB_EFFECTS,
                     logitech_keyboard::FEATURE_GAME_MODE => GAME_MODE,
                     logitech_keyboard::FEATURE_BRIGHTNESS_CONTROL => BRIGHTNESS,
-                    logitech_keyboard::FEATURE_PROFILE_MANAGEMENT if profile_management => PROFILE_MANAGEMENT,
                     _ => 0,
                 };
                 vec![index]
@@ -110,62 +105,38 @@ fn scan(keyboard: &dyn HidTransport) -> HidManager {
 }
 
 #[test]
-fn a_keyboard_with_profile_management_is_offered_and_sent_no_effect() {
-    let keyboard = g515(true, Arc::new(AtomicBool::new(true)));
+fn a_g515_is_offered_its_effects_and_sent_the_chosen_one() {
+    // Checked on a real G515 LIGHTSPEED: taking host control (0x8071 function 5) and sending a
+    // cluster effect (function 1) changes its lighting, Profile Management (0x8101) or not.
+    let keyboard = g515(Arc::new(AtomicBool::new(true)));
     let manager = scan(&keyboard);
 
     let state = &manager.state.logitech_g_keyboard;
     assert_eq!(state.name, "G515 LS TKL");
-    assert!(state.supported_effects.is_empty());
-    assert_eq!(state.max_brightness, 100);
-    assert!(state.game_mode_on);
-
-    let writes = keyboard.writes();
-    assert!(requests_to(&writes, RGB_EFFECTS).is_empty(), "no RGB Effects request at all");
-    assert!(requests_to(&writes, PER_KEY_LIGHTING).is_empty());
-    assert!(requests_to(&writes, PROFILE_MANAGEMENT).is_empty(), "Profile Management is never written");
-    assert_eq!(
-        requests_to(&writes, BRIGHTNESS).last().map(|(function, params)| (*function, params[..2].to_vec())),
-        Some((2, vec![0, 40])),
-        "the stored brightness is still sent"
-    );
-}
-
-#[test]
-fn a_keyboard_without_profile_management_keeps_its_effects() {
-    let keyboard = g515(false, Arc::new(AtomicBool::new(false)));
-    let manager = scan(&keyboard);
-
-    let state = &manager.state.logitech_g_keyboard;
     assert_eq!(
         state.supported_effects,
         [RgbEffect::Off, RgbEffect::Fixed, RgbEffect::Breathing, RgbEffect::ColorCycle, RgbEffect::ColorWave]
     );
-    assert!(!state.game_mode_on);
-    let effect_writes = requests_to(&keyboard.writes(), RGB_EFFECTS);
+    assert_eq!(state.max_brightness, 100);
+    assert!(state.game_mode_on);
+    let writes = keyboard.writes();
+    let effect_writes = requests_to(&writes, RGB_EFFECTS);
     assert!(effect_writes.iter().any(|(function, _)| *function == 5), "host lighting control is taken");
     assert!(
         effect_writes.iter().any(|(function, params)| *function == 1 && params[..2] == [0, 1]),
         "the Fixed effect, at slot 1 of zone 0, is sent"
     );
-}
-
-#[test]
-fn the_effects_come_back_for_a_keyboard_that_takes_them() {
-    let mut manager = scan(&g515(true, Arc::new(AtomicBool::new(false))));
-    assert!(manager.state.logitech_g_keyboard.supported_effects.is_empty());
-
-    // That keyboard is unplugged, which the scan notes; another one is found later.
-    manager.g_keyboard_onboard_lighting = false;
-    let mut seen = ScanSeen::default();
-    let other = g515(false, Arc::new(AtomicBool::new(false)));
-    manager.probe_logitech_on(&other, LIGHTSPEED_RECEIVER, BusType::Usb, PATH, "USB Receiver", None, &mut seen);
-    assert_eq!(manager.state.logitech_g_keyboard.supported_effects.len(), 5);
+    assert!(requests_to(&writes, PER_KEY_LIGHTING).is_empty());
+    assert_eq!(
+        requests_to(&writes, BRIGHTNESS).last().map(|(function, params)| (*function, params[..2].to_vec())),
+        Some((2, vec![0, 40])),
+        "the stored brightness is sent"
+    );
 }
 
 #[test]
 fn a_g_keyboard_gets_a_listening_session_and_shares_its_paths_one() {
-    let mut manager = scan(&g515(true, Arc::new(AtomicBool::new(false))));
+    let mut manager = scan(&g515(Arc::new(AtomicBool::new(false))));
     let listen = Interest { g_keyboard: Some(KEYBOARD), ..Interest::default() };
     assert!(!listen.owns_a_device());
     assert_eq!(manager.wanted_sessions(), [(PATH.to_string(), listen)]);
@@ -229,7 +200,7 @@ impl Listening {
         manager.sessions.push(PathSession::spawn(
             PATH.into(),
             Interest { g_keyboard: Some(KEYBOARD), ..Interest::default() },
-            g515(true, Arc::clone(game_mode)),
+            g515(Arc::clone(game_mode)),
             Reports(Mutex::new(inbox)),
             DeviceRuntime {
                 mx: None,

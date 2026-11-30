@@ -66,7 +66,7 @@ export function GKeyboardSection({ state, compose, sendImmediate, sendThrottled 
       {gKeyboardEffects.length === 0 ? (
         <PanelSectionRow>
           <div style={{ fontSize: "12px", opacity: 0.85, lineHeight: 1.4 }}>
-            Lighting effects on this keyboard are controlled by its onboard profile.
+            This keyboard offers no built-in lighting effects.
           </div>
         </PanelSectionRow>
       ) : (

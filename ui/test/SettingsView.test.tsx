@@ -246,7 +246,7 @@ describe("SettingsView", () => {
   });
 
   describe("G keyboard", () => {
-    const ONBOARD_NOTE = "Lighting effects on this keyboard are controlled by its onboard profile.";
+    const ONBOARD_NOTE = "This keyboard offers no built-in lighting effects.";
 
     function withEffects(supportedEffects: AppSnapshot["accessories"]["logitechGKeyboard"]["supportedEffects"]) {
       const snapshot = makeSnapshot();
