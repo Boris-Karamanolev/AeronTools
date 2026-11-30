@@ -46,7 +46,7 @@ if [[ ! -f "$DAEMON_SRC" ]]; then
   echo "From a git checkout, build it first: cargo build --release -p aeron-daemon" >&2
   exit 1
 fi
-if [[ ! -f "$DECKY_SRC/dist/index.js" || ! -f "$DECKY_SRC/main.py" || ! -f "$DECKY_SRC/plugin.json" ]]; then
+if [[ ! -f "$DECKY_SRC/dist/index.js" || ! -f "$DECKY_SRC/main.py" || ! -f "$DECKY_SRC/plugin.json" || ! -f "$DECKY_SRC/package.json" ]]; then
   echo "error: Decky plugin not found in $DECKY_SRC" >&2
   echo "From a git checkout, build it first: npm run build (in platforms/steamos/decky)" >&2
   exit 1
@@ -81,7 +81,9 @@ fi
 DECKY_DEST="$HOME/homebrew/plugins/aeron-tools"
 if [[ -d "$HOME/homebrew/plugins" ]]; then
   sudo mkdir -p "$DECKY_DEST/dist"
-  sudo cp "$DECKY_SRC/plugin.json" "$DECKY_SRC/main.py" "$DECKY_DEST/"
+  # package.json says "type": "module", which is how Decky Loader knows to import dist/index.js
+  # as an ES module; without it the loader evals the file as a script and the panel never loads.
+  sudo cp "$DECKY_SRC/plugin.json" "$DECKY_SRC/package.json" "$DECKY_SRC/main.py" "$DECKY_DEST/"
   sudo cp "$DECKY_SRC/dist/index.js" "$DECKY_DEST/dist/index.js"
   echo "Installed the Decky plugin to $DECKY_DEST"
   if sudo systemctl restart plugin_loader.service 2>/dev/null; then
