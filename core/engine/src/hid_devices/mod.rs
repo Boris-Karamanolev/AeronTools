@@ -53,6 +53,8 @@ pub struct HidManager {
     mx_keyboard_path: Option<(String, u8)>,
     logitech_g_mouse_path: Option<(String, u8)>,
     logitech_g_keyboard_path: Option<(String, u8)>,
+    /// The G keyboard's keyboard collection, which its session reads key presses from.
+    g_keyboard_keys: Option<KeysPath>,
     g_keyboard_effect_indices: HashMap<RgbEffect, u8>,
     keychron_path: Option<(String, bool)>,
     keychron_settings_block: Option<KeychronSettingsBlock>,
@@ -122,6 +124,45 @@ struct ScanSeen {
     razer_dock_hid: bool,
 }
 
+/// A keyboard collection (usage page 0x0001, usage 0x0006) a scan listed on a Logitech device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KeyboardCollection {
+    pub product_id: u16,
+    pub serial: String,
+    pub path: String,
+}
+
+/// Where a G keyboard's key presses can be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KeysPath {
+    pub path: String,
+    /// The keyboard collection is on the HID++ path itself, as on a keyboard connected by
+    /// Bluetooth; on a receiver it is a path of its own.
+    pub shares_hidpp: bool,
+}
+
+/// The keyboard collection that carries the key presses of the G keyboard on `hidpp_path`: on that
+/// same path, or else on the same device (product ID and serial number), like a receiver's
+/// keyboard interface beside its HID++ one.
+///
+/// A receiver's key reports don't say which of its keyboards they come from, so on a receiver
+/// with more than one keyboard, any of them typing counts. That only sends the lighting again,
+/// which is cheap and changes nothing on the keyboard.
+pub(crate) fn g_keyboard_keys(
+    hidpp_path: &str,
+    product_id: u16,
+    serial: &str,
+    keyboards: &[KeyboardCollection],
+) -> Option<KeysPath> {
+    if keyboards.iter().any(|keyboard| keyboard.path == hidpp_path) {
+        return Some(KeysPath { path: hidpp_path.to_string(), shares_hidpp: true });
+    }
+    keyboards
+        .iter()
+        .find(|keyboard| keyboard.product_id == product_id && keyboard.serial == serial)
+        .map(|keyboard| KeysPath { path: keyboard.path.clone(), shares_hidpp: false })
+}
+
 impl HidManager {
     pub fn new() -> Self {
         let mut state = default_accessories_snapshot();
@@ -144,6 +185,7 @@ impl HidManager {
             mx_keyboard_path: None,
             logitech_g_mouse_path: None,
             logitech_g_keyboard_path: None,
+            g_keyboard_keys: None,
             g_keyboard_effect_indices: HashMap::new(),
             keychron_path: None,
             keychron_settings_block: None,
@@ -370,6 +412,7 @@ impl HidManager {
                     d.bus_type(),
                     d.path().to_string_lossy().into_owned(),
                     d.product_string().unwrap_or_default().to_string(),
+                    d.serial_number().unwrap_or_default().to_string(),
                 )
             })
             .collect();
@@ -379,10 +422,23 @@ impl HidManager {
         let mut seen_keychron_paths = HashSet::new();
         let mut seen_razer_paths = HashSet::new();
         let mut keychron_ble_present = false;
+        // Each Logitech path's product ID and serial number, and the keyboard collections.
+        let mut logitech_ids: HashMap<String, (u16, String)> = HashMap::new();
+        let mut keyboards = Vec::new();
 
-        for (vid, pid, usage_page, usage, iface, bus_type, path, product_name) in infos {
+        for (vid, pid, usage_page, usage, iface, bus_type, path, product_name, serial) in infos {
             match vid {
                 hidpp::LOGITECH_VENDOR_ID => {
+                    logitech_ids
+                        .entry(path.clone())
+                        .or_insert_with(|| (pid, serial.clone()));
+                    if usage_page == 0x0001 && usage == 0x0006 {
+                        keyboards.push(KeyboardCollection {
+                            product_id: pid,
+                            serial: serial.clone(),
+                            path: path.clone(),
+                        });
+                    }
                     // On macOS/Windows, HID++ vendor collections report usage_page 0xFF00 or 0xFF43.
                     // On Linux hidraw, usage_page can be 0 unless parsed from report descriptors,
                     // so also allow usage_page == 0 (preferring interface 2 for receivers).
@@ -465,6 +521,10 @@ impl HidManager {
             self.g_mouse_primed = false;
             self.g_mouse_hosted = false;
         }
+        self.g_keyboard_keys = self.logitech_g_keyboard_path.as_ref().and_then(|(path, _)| {
+            let (product_id, serial) = logitech_ids.get(path)?;
+            g_keyboard_keys(path, *product_id, serial, &keyboards)
+        });
         if !seen.logitech_g_keyboard {
             self.g_keyboard_primed = false;
             self.state.logitech_g_keyboard.connected = false;
@@ -644,6 +704,24 @@ impl HidManager {
                 keyboard
             }),
         };
+        // The G keyboard's key presses, read beside its HID++ reports. Opened shared like every
+        // handle here, so the system keeps the keys. macOS lets an app read a keyboard only with
+        // Input Monitoring, and Windows not at all; without them the session keeps its other
+        // triggers for the lighting.
+        let keys = interest
+            .g_keyboard
+            .and_then(|_| self.g_keyboard_keys.clone())
+            .and_then(|keys| {
+                let api = self.api.as_ref()?;
+                let cpath = std::ffi::CString::new(keys.path.as_str()).ok()?;
+                match api.open_path(&cpath) {
+                    Ok(dev) => Some((dev, keys.shares_hidpp)),
+                    Err(err) => {
+                        debug!("G keyboard key reports unavailable on {}: {err}", keys.path);
+                        None
+                    }
+                }
+            });
         // A session this one replaces may still be handing the device back. Its last writes must
         // land before this one's first, so the new thread waits for it.
         let mut after = Vec::new();
@@ -655,7 +733,7 @@ impl HidManager {
                 index += 1;
             }
         }
-        self.sessions.push(PathSession::spawn(
+        let session = PathSession::spawn(
             path,
             interest,
             device,
@@ -663,7 +741,11 @@ impl HidManager {
             runtime,
             self.change_hook.clone(),
             after,
-        ));
+        );
+        if let Some((keys, shares_hidpp)) = keys {
+            session.watch_keys(keys, shares_hidpp);
+        }
+        self.sessions.push(session);
     }
 
     fn open_path(&self, path: &str) -> Option<HidDevice> {

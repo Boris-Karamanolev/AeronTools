@@ -3,7 +3,9 @@
 //! on every platform, for its Game Mode key and to keep the lighting the user chose on it. A pump
 //! thread blocks on the first until the device sends a report. The session thread owns the second, sends commands on it and reads their
 //! replies there. It sleeps until a report, a queued write, or a timed job is due, so an idle
-//! device costs no wakeups.
+//! device costs no wakeups. A G keyboard's session may also read the keyboard's key presses on a
+//! third, read-only handle with a pump of its own, to put the lighting back when it is typed on
+//! after a pause.
 //!
 //! `session` runs the two threads, `shared` is the state they share with the device manager and
 //! the lock around it, `device_write` holds the queued writes, `discovery` resolves features,
