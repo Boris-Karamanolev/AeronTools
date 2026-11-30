@@ -578,6 +578,14 @@ pub const G_KEY_PAUSE: Duration = Duration::from_secs(2);
 /// send again what another trigger has only just sent.
 pub const G_KEY_RESEND_GAP: Duration = Duration::from_millis(300);
 
+/// At most this many answers to the keyboard's own lighting requests within
+/// `G_LIGHTING_ANSWER_WINDOW`. A G515 whose onboard profile keeps the lighting can go on asking
+/// after every answer; answering each time kept the app and the keyboard busy, drained the
+/// keyboard's battery and restarted animated effects. Game Mode and link-up still put the
+/// lighting back.
+pub const G_LIGHTING_ANSWERS_PER_WINDOW: usize = 3;
+pub const G_LIGHTING_ANSWER_WINDOW: Duration = Duration::from_secs(60);
+
 /// The lighting the user chose in the app for a G keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GLighting {
@@ -618,6 +626,8 @@ pub struct GKeyboardLive {
     last_answer: Option<Instant>,
     /// When the keyboard was last typed on, as far as the session can see.
     last_key: Option<Instant>,
+    /// When the keyboard's own lighting requests were answered, within the last window.
+    request_answers: Vec<Instant>,
 }
 
 impl GKeyboardLive {
@@ -633,6 +643,7 @@ impl GKeyboardLive {
             relinked: false,
             last_answer: None,
             last_key: None,
+            request_answers: Vec::new(),
         }
     }
 
@@ -705,6 +716,15 @@ impl GKeyboardLive {
             .is_some_and(|at| now.saturating_duration_since(at) < G_LIGHTING_ANSWER_QUIET);
         if debounce && answered_just_now {
             return false;
+        }
+        // `debounce` marks the keyboard's own requests: answer only a few of those per window.
+        if debounce {
+            self.request_answers
+                .retain(|at| now.saturating_duration_since(*at) < G_LIGHTING_ANSWER_WINDOW);
+            if self.request_answers.len() >= G_LIGHTING_ANSWERS_PER_WINDOW {
+                return false;
+            }
+            self.request_answers.push(now);
         }
         self.last_answer = Some(now);
         true
