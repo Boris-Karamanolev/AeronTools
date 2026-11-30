@@ -8,13 +8,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use aeron_protocols::hidpp;
+use aeron_protocols::logitech_keyboard::{self, BacklightEffect};
 use aeron_protocols::models::AccessoryButtonAction;
 use aeron_protocols::trace::{fixture, hex, Trace};
 use hidapi::HidResult;
 
 use super::{default_accessories_snapshot, ChangeHook, HidManager};
-use crate::hid_input::{GMouseLive, MxLive};
-use crate::hid_transport::replay::Replay;
+use crate::hid_input::{GMouseLive, KeyboardLive, MxLive};
+use crate::hid_transport::replay::{Replay, Scripted};
 use crate::hid_transport::HidTransport;
 use crate::input_session::{DeviceRuntime, DeviceWrite, Interest, PathSession};
 
@@ -337,4 +338,125 @@ fn retiring_a_session_returns_at_once_and_its_successor_waits_for_it() {
     let last_old = log.iter().rposition(|(name, _)| *name == "old").expect("the old session wrote");
     let first_new = log.iter().position(|(name, _)| *name == "new").expect("the new session wrote");
     assert!(last_old < first_new, "the old session's hand-back ran into the new session's start");
+}
+
+const KEYBOARD_BACKLIGHT: u8 = 0x0E;
+const KEYBOARD_CHANGE_HOST: u8 = 0x0F;
+const KEYBOARD_FN_INVERSION: u8 = 0x10;
+
+/// An MX keyboard as device 2. Its backlight is on, level 2, effect Contrast, and it is on host 2
+/// with Fn inversion off. It takes every write without changing, and logs it.
+fn mx_keyboard_device(log: &Arc<Mutex<Vec<Vec<u8>>>>) -> impl HidTransport + Send + 'static {
+    let log = Arc::clone(log);
+    Scripted::new(move |request: &[u8]| {
+        log.lock().unwrap().push(request.to_vec());
+        let mut reply = request[..4].to_vec();
+        match (request[2], request[3] >> 4) {
+            (0x00, 0) => reply.push(match u16::from_be_bytes([request[4], request[5]]) {
+                logitech_keyboard::FEATURE_BACKLIGHT => KEYBOARD_BACKLIGHT,
+                logitech_keyboard::FEATURE_CHANGE_HOST => KEYBOARD_CHANGE_HOST,
+                logitech_keyboard::FEATURE_FN_INVERSION => KEYBOARD_FN_INVERSION,
+                _ => 0,
+            }),
+            // Enabled, automatic brightness on, level 2, and its three timeouts.
+            (KEYBOARD_BACKLIGHT, 0) => reply.extend([0x01, 0x08, 0x1C, 0x7D, 0x00, 0x02, 0x3C, 0x00, 0x06, 0x00, 0x3C, 0x00]),
+            (KEYBOARD_BACKLIGHT, 2) => reply.extend([0x00, 0x00, 0x00, BacklightEffect::Contrast as u8]),
+            // Three hosts, the third one current.
+            (KEYBOARD_CHANGE_HOST, 0) => reply.extend([0x03, 0x02]),
+            (KEYBOARD_FN_INVERSION, 0) => reply.extend([request[4], 0x00]),
+            _ => {}
+        }
+        reply.resize(20, 0);
+        vec![reply]
+    })
+}
+
+/// A manager whose session on an MX keyboard has finished reading it.
+fn manager_with_a_keyboard_session(log: &Arc<Mutex<Vec<Vec<u8>>>>) -> HidManager {
+    let (hook, changes) = counting_hook();
+    let mut manager = HidManager::for_tests();
+    manager.mx_keyboard_path = Some((PATH.into(), 2));
+    manager.sessions.push(PathSession::spawn(
+        PATH.into(),
+        Interest { keyboard: Some(2), ..Interest::default() },
+        mx_keyboard_device(log),
+        QuietReports,
+        DeviceRuntime {
+            mx: None,
+            keyboard: Some(KeyboardLive::new(2, Default::default())),
+            g_mouse: None,
+        },
+        Some(hook),
+        Vec::new(),
+    ));
+    wait_until("the session has read the keyboard", || changes.load(Ordering::SeqCst) >= 1);
+    log.lock().unwrap().clear();
+    manager
+}
+
+/// The parameters of the first logged request to `feature`, function `function`.
+fn logged(log: &Arc<Mutex<Vec<Vec<u8>>>>, feature: u8, function: u8) -> Option<Vec<u8>> {
+    let log = log.lock().unwrap();
+    log.iter().find(|request| request[2] == feature && request[3] >> 4 == function).map(|request| request[4..].to_vec())
+}
+
+#[test]
+fn a_backlight_change_is_judged_against_the_sessions_reading_not_the_last_scans() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut manager = manager_with_a_keyboard_session(&log);
+    // What the last scan read, before the session took the path: level 4, breathing. Since then
+    // the level was turned down to 2 on the keyboard itself and the effect changed to contrast.
+    manager.state.mx_keyboard.backlight_enabled = true;
+    manager.state.mx_keyboard.automatic_brightness = true;
+    manager.state.mx_keyboard.battery_saving = false;
+    manager.state.mx_keyboard.backlight_level = 4;
+    manager.state.mx_keyboard.duration_seconds = 300;
+    manager.state.mx_keyboard.backlight_effect = BacklightEffect::Breathing;
+    let shown = manager.snapshot().mx_keyboard;
+    assert_eq!((shown.backlight_level, shown.backlight_effect), (2, BacklightEffect::Contrast), "the UI shows the live values");
+
+    // The user puts both back. That equals the stale scan state, and is a change all the same.
+    manager.set_mx_keyboard_backlight(true, true, false, 4, shown.duration_seconds, BacklightEffect::Breathing);
+    wait_until("the config and the effect are written", || {
+        logged(&log, KEYBOARD_BACKLIGHT, 1).is_some() && logged(&log, KEYBOARD_BACKLIGHT, 3).is_some()
+    });
+    let config = logged(&log, KEYBOARD_BACKLIGHT, 1).unwrap();
+    assert_eq!(config[3], 4, "the level asked for");
+    assert_eq!(config[4..10], [0x3C, 0x00, 0x06, 0x00, 0x3C, 0x00], "the timeouts weren't touched");
+    assert_eq!(logged(&log, KEYBOARD_BACKLIGHT, 3).unwrap()[0], BacklightEffect::Breathing as u8);
+    manager.shutdown();
+}
+
+#[test]
+fn an_unchanged_backlight_is_not_written_again() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut manager = manager_with_a_keyboard_session(&log);
+    // The same values the keyboard has; the scan state (the defaults) says otherwise.
+    let timeout = manager.snapshot().mx_keyboard.duration_seconds;
+    manager.set_mx_keyboard_backlight(true, true, false, 2, timeout, BacklightEffect::Contrast);
+    // Something to wait for that a backlight write wouldn't be merged into: it is queued behind.
+    manager.set_mx_keyboard_fn_inversion(true);
+    wait_until("Fn inversion is written", || logged(&log, KEYBOARD_FN_INVERSION, 1).is_some());
+    assert_eq!(logged(&log, KEYBOARD_BACKLIGHT, 1), None, "the config is as the keyboard has it");
+    assert_eq!(logged(&log, KEYBOARD_BACKLIGHT, 3), None, "re-sending an effect restarts it");
+
+    // A change of the level alone sends the config and still not the effect.
+    manager.set_mx_keyboard_backlight(true, true, false, 5, timeout, BacklightEffect::Contrast);
+    wait_until("the level change is written", || logged(&log, KEYBOARD_BACKLIGHT, 1).is_some());
+    assert_eq!(logged(&log, KEYBOARD_BACKLIGHT, 1).unwrap()[3], 5);
+    assert_eq!(logged(&log, KEYBOARD_BACKLIGHT, 3), None);
+    manager.shutdown();
+}
+
+#[test]
+fn fn_inversion_is_set_for_the_host_the_session_read() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut manager = manager_with_a_keyboard_session(&log);
+    // The last scan saw the keyboard on its first host; it has been switched to the third since.
+    manager.state.mx_keyboard.current_host = Some(0);
+    assert_eq!(manager.snapshot().mx_keyboard.current_host, Some(2));
+    manager.set_mx_keyboard_fn_inversion(true);
+    wait_until("Fn inversion is written", || logged(&log, KEYBOARD_FN_INVERSION, 1).is_some());
+    assert_eq!(logged(&log, KEYBOARD_FN_INVERSION, 1).unwrap()[..2], [2, 1], "host 2, standard function keys");
+    manager.shutdown();
 }
