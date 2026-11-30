@@ -568,6 +568,16 @@ impl KeyboardLive {
 /// answer is enough for those that come close together. One that comes later is answered again.
 pub const G_LIGHTING_ANSWER_QUIET: Duration = Duration::from_millis(500);
 
+/// A G keyboard typed on after this long without a key reloads its onboard profile's lighting,
+/// mostly without saying so, so the session sends the chosen lighting again on that first key.
+/// G HUB keeps the lighting the same way: it resends it as the user types after a pause. Keys
+/// closer together than this are one stretch of typing and send nothing.
+pub const G_KEY_PAUSE: Duration = Duration::from_secs(2);
+
+/// The least time between two lighting sends that keys set off, so a key after a pause doesn't
+/// send again what another trigger has only just sent.
+pub const G_KEY_RESEND_GAP: Duration = Duration::from_millis(300);
+
 /// At most this many answers to the keyboard's own lighting requests within
 /// `G_LIGHTING_ANSWER_WINDOW`. A G515 whose onboard profile keeps the lighting can go on asking
 /// after every answer; answering each time kept the app and the keyboard busy, drained the
@@ -619,6 +629,8 @@ pub struct GKeyboardLive {
     last_answer: Option<Instant>,
     /// The keyboard's last reported activity, as answered: `Some(true)` active, `Some(false)` idle.
     last_activity: Option<bool>,
+    /// When the keyboard was last typed on, as far as the session can see.
+    last_key: Option<Instant>,
     /// When the keyboard's own lighting requests were answered, within the last window.
     request_answers: Vec<Instant>,
 }
@@ -636,6 +648,7 @@ impl GKeyboardLive {
             relinked: false,
             last_answer: None,
             last_activity: None,
+            last_key: None,
             request_answers: Vec::new(),
         }
     }
@@ -681,6 +694,29 @@ impl GKeyboardLive {
             tracing::debug!(?outcome, "G keyboard: lighting request answered or Game Mode changed");
         }
         outcome
+    }
+
+    /// Takes a key report from the keyboard. True if it is the first key after a pause and the
+    /// chosen lighting is to be sent again now: the keyboard has just reloaded its onboard
+    /// lighting. Its key codes are never looked at.
+    pub fn key_activity(&mut self, now: Instant) -> bool {
+        let after_pause = self
+            .last_key
+            .is_none_or(|at| now.saturating_duration_since(at) >= G_KEY_PAUSE);
+        self.last_key = Some(now);
+        if !after_pause || self.chosen.is_none() {
+            return false;
+        }
+        let sent_just_now = self
+            .last_answer
+            .is_some_and(|at| now.saturating_duration_since(at) < G_KEY_RESEND_GAP);
+        if sent_just_now {
+            return false;
+        }
+        // Typing means the keyboard is active again.
+        self.last_activity = Some(true);
+        self.last_answer = Some(now);
+        true
     }
 
     /// True once after the keyboard linked up again, if there is chosen lighting to put back.

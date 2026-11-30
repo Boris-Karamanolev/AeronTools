@@ -1,6 +1,8 @@
 //! A G keyboard, against a scripted G515 on a LIGHTSPEED receiver: the effects it is offered and
-//! sent, its Game Mode key reaching the snapshot through a real session thread, and the session
-//! putting the chosen lighting back whenever the keyboard falls back to its onboard lighting.
+//! sent, its Game Mode key reaching the snapshot through a real session thread, the session
+//! putting the chosen lighting back whenever the keyboard falls back to its onboard lighting or is
+//! typed on after a pause, and the one path the keyboard is kept on when it is also connected by
+//! Bluetooth.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -12,9 +14,12 @@ use aeron_protocols::hidpp;
 use aeron_protocols::logitech_keyboard::{self, RgbColor, RgbEffect, RgbLighting};
 use hidapi::{BusType, HidResult};
 
-use super::{default_accessories_snapshot, ChangeHook, HidManager, ScanSeen};
+use super::{
+    default_accessories_snapshot, g_keyboard_keys, ChangeHook, HidManager, KeyboardCollection, KeysPath, ScanSeen,
+};
 use crate::hid_input::{
-    GKeyboardLive, GLighting, G_LIGHTING_ANSWERS_PER_WINDOW, G_LIGHTING_ANSWER_QUIET, G_LIGHTING_ANSWER_WINDOW,
+    GKeyboardLive, GLighting, G_KEY_PAUSE, G_KEY_RESEND_GAP, G_LIGHTING_ANSWERS_PER_WINDOW, G_LIGHTING_ANSWER_QUIET,
+    G_LIGHTING_ANSWER_WINDOW,
 };
 use crate::hid_transport::replay::Scripted;
 use crate::hid_transport::HidTransport;
@@ -24,6 +29,10 @@ const PATH: &str = "lightspeed";
 const LIGHTSPEED_RECEIVER: u16 = 0xC547;
 /// The keyboard's slot on its receiver.
 const KEYBOARD: u8 = 1;
+/// The same keyboard connected by Bluetooth, where it answers as device 0xFF.
+const BLUETOOTH: &str = "bluetooth";
+const G515_BLUETOOTH: u16 = 0xB389;
+const DIRECT: u8 = 0xFF;
 const NAME: &[u8] = b"G515 LS TKL";
 
 // Where the G515 keeps its features.
@@ -274,6 +283,8 @@ impl<T: HidTransport> HidTransport for Shared<T> {
 struct Listening {
     manager: HidManager,
     reports: Sender<Vec<u8>>,
+    /// The keyboard collection's reports: key presses.
+    keys: Sender<Vec<u8>>,
     /// How often the session asked for the snapshot to be published again.
     changes: Arc<AtomicUsize>,
     /// Every report the session wrote to the keyboard.
@@ -287,26 +298,38 @@ impl Listening {
 
     /// With `chosen`, the user chose that lighting in the app before the session started.
     fn start_with(game_mode: &Arc<AtomicBool>, chosen: Option<GLighting>) -> Self {
+        Self::start_on(PATH, KEYBOARD, game_mode, chosen, false)
+    }
+
+    /// On `path`, following the keyboard at `index`. `shares_hidpp` as for `watch_keys`.
+    fn start_on(
+        path: &str,
+        index: u8,
+        game_mode: &Arc<AtomicBool>,
+        chosen: Option<GLighting>,
+        shares_hidpp: bool,
+    ) -> Self {
         let changes = Arc::new(AtomicUsize::new(0));
         let hook_changes = Arc::clone(&changes);
         let hook: ChangeHook = Arc::new(move || {
             hook_changes.fetch_add(1, Ordering::SeqCst);
         });
         let (reports, inbox) = mpsc::channel();
+        let (keys, key_inbox) = mpsc::channel();
         let device = Arc::new(g515(Arc::clone(game_mode)));
         let read_device = Arc::clone(&device);
-        let mut keyboard = GKeyboardLive::new(KEYBOARD);
+        let mut keyboard = GKeyboardLive::new(index);
         keyboard.chosen = chosen;
         let mut manager = HidManager::for_tests();
-        manager.logitech_g_keyboard_path = Some((PATH.into(), KEYBOARD));
+        manager.logitech_g_keyboard_path = Some((path.into(), index));
         if let Some(chosen) = chosen {
             manager.stored.g_lighting = true;
             manager.state.logitech_g_keyboard.brightness = chosen.brightness;
             manager.state.logitech_g_keyboard.lighting = chosen.lighting;
         }
-        manager.sessions.push(PathSession::spawn(
-            PATH.into(),
-            Interest { g_keyboard: Some(KEYBOARD), ..Interest::default() },
+        let session = PathSession::spawn(
+            path.into(),
+            Interest { g_keyboard: Some(index), ..Interest::default() },
             Shared(device),
             Reports(Mutex::new(inbox)),
             DeviceRuntime {
@@ -317,9 +340,11 @@ impl Listening {
             },
             Some(hook),
             Vec::new(),
-        ));
+        );
+        session.watch_keys(Reports(Mutex::new(key_inbox)), shares_hidpp);
+        manager.sessions.push(session);
         let writes = Box::new(move || read_device.writes());
-        let listening = Self { manager, reports, changes, writes };
+        let listening = Self { manager, reports, keys, changes, writes };
         listening.wait_for_changes(1);
         listening
     }
@@ -343,6 +368,12 @@ impl Listening {
         let mut report = vec![0u8; 20];
         report[..5].copy_from_slice(&head);
         self.reports.send(report).unwrap();
+    }
+
+    /// A key report from the keyboard collection, as a receiver's boot keyboard sends one: the
+    /// session never looks at what it says.
+    fn type_key(&self) {
+        self.keys.send(vec![0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00]).unwrap();
     }
 
     fn wait_for_changes(&self, count: usize) {
@@ -595,4 +626,204 @@ fn a_recorded_burst_is_answered_at_its_start_and_while_it_keeps_on() {
         .collect();
     // Answered at the start (a change of state) and while it keeps on, up to the cap on repeats.
     assert_eq!(answered, [0, 970, 1970, 3967]);
+}
+
+#[test]
+fn a_key_after_a_pause_puts_the_chosen_lighting_back_once() {
+    let wave = chosen(RgbEffect::ColorWave);
+    let listening = Listening::start_with(&Arc::new(AtomicBool::new(false)), Some(wave));
+    let once = answer(COLOR_WAVE_SLOT, &wave.lighting);
+
+    // The first key the session sees: the keyboard was idle until then.
+    listening.type_key();
+    listening.wait_for_changes(2);
+    assert_eq!(listening.lighting_writes(), once);
+    assert!(brightness_writes(&(listening.writes)()).is_empty(), "the brightness is the keyboard's to keep");
+
+    // Idle again, then typed on: one more, at the first key.
+    thread::sleep(G_KEY_PAUSE + Duration::from_millis(100));
+    for _ in 0..5 {
+        listening.type_key();
+    }
+    listening.wait_for_changes(3);
+    assert_eq!(listening.lighting_writes(), [once.clone(), once].concat());
+    assert_eq!(listening.changes(), 3, "the start and the two sends");
+}
+
+#[test]
+fn typing_on_sends_the_lighting_only_once() {
+    let breathing = chosen(RgbEffect::Breathing);
+    let listening = Listening::start_with(&Arc::new(AtomicBool::new(false)), Some(breathing));
+    for _ in 0..40 {
+        listening.type_key();
+        thread::sleep(Duration::from_millis(5));
+    }
+    listening.wait_for_changes(2);
+    assert_eq!(listening.lighting_writes(), answer(BREATHING_SLOT, &breathing.lighting));
+    assert_eq!(listening.changes(), 2, "the start and one send");
+}
+
+#[test]
+fn keys_send_nothing_while_the_user_has_chosen_no_lighting() {
+    let listening = Listening::start(&Arc::new(AtomicBool::new(false)));
+    for _ in 0..5 {
+        listening.type_key();
+    }
+    assert!(listening.lighting_writes().is_empty());
+    assert_eq!(listening.changes(), 1, "only the session's start");
+}
+
+#[test]
+fn on_a_shared_bluetooth_path_only_key_reports_count_as_typing() {
+    let wave = chosen(RgbEffect::ColorWave);
+    let listening = Listening::start_on(BLUETOOTH, DIRECT, &Arc::new(AtomicBool::new(false)), Some(wave), true);
+    // A HID++ event and a register reply, which the keyboard collection's handle also gets there.
+    let mut battery = vec![0u8; 20];
+    battery[..4].copy_from_slice(&[0x11, DIRECT, UNIFIED_BATTERY, 0x00]);
+    listening.keys.send(battery).unwrap();
+    listening.keys.send(vec![0x10, DIRECT, 0x81, 0x00, 0x00, 0x00, 0x00]).unwrap();
+    assert!(listening.lighting_writes().is_empty());
+
+    // A key report, under the keyboard's own report ID.
+    listening.keys.send(vec![0x01, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00]).unwrap();
+    listening.wait_for_changes(2);
+    assert_eq!(listening.lighting_writes(), answer(COLOR_WAVE_SLOT, &wave.lighting));
+}
+
+#[test]
+fn keys_send_the_lighting_at_the_first_key_after_a_pause_only() {
+    let mut keyboard = GKeyboardLive::new(KEYBOARD);
+    keyboard.game_mode_feature = Some(GAME_MODE);
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    assert!(!keyboard.key_activity(at(0)), "nothing chosen, nothing sent");
+
+    keyboard.chosen = Some(chosen(RgbEffect::Fixed));
+    let pause = G_KEY_PAUSE.as_millis() as u64;
+    // Typing on since the key above, each key less than a pause after the last.
+    let typing = [pause - 1, 2 * pause - 2, 2 * pause + 100];
+    assert!(typing.iter().all(|ms| !keyboard.key_activity(at(*ms))));
+    // A pause, then a key: sent, and not for the keys right after it.
+    let back = 3 * pause + 200;
+    assert!(keyboard.key_activity(at(back)));
+    assert!(!keyboard.key_activity(at(back + 50)));
+
+    // A Game Mode switch has just sent it: a key after a pause right after that doesn't again.
+    let switched = back + 2 * pause;
+    let mut report = vec![0u8; 20];
+    report[..5].copy_from_slice(&[0x11, KEYBOARD, GAME_MODE, 0x00, 0x01]);
+    assert!(keyboard.handle_report(&report, at(switched)).reapply_effect);
+    let gap = G_KEY_RESEND_GAP.as_millis() as u64;
+    assert!(!keyboard.key_activity(at(switched + gap - 1)));
+    // Past the gap, a key after a pause sends it again.
+    assert!(keyboard.key_activity(at(switched + gap + pause)));
+}
+
+#[test]
+fn the_keyboard_collection_is_found_beside_the_hidpp_one() {
+    let collection = |product_id, serial: &str, path: &str| KeyboardCollection {
+        product_id,
+        serial: serial.into(),
+        path: path.into(),
+    };
+    // A receiver's keyboard interface: its own path, on the same receiver.
+    let keyboards = [collection(0xC548, "", "bolt-keys"), collection(LIGHTSPEED_RECEIVER, "", "lightspeed-keys")];
+    assert_eq!(
+        g_keyboard_keys(PATH, LIGHTSPEED_RECEIVER, "", &keyboards),
+        Some(KeysPath { path: "lightspeed-keys".into(), shares_hidpp: false })
+    );
+    // By Bluetooth, on the HID++ path itself.
+    let keyboards = [collection(LIGHTSPEED_RECEIVER, "", "lightspeed-keys"), collection(G515_BLUETOOTH, "AB", BLUETOOTH)];
+    assert_eq!(
+        g_keyboard_keys(BLUETOOTH, G515_BLUETOOTH, "AB", &keyboards),
+        Some(KeysPath { path: BLUETOOTH.into(), shares_hidpp: true })
+    );
+    // Another receiver of the same kind, or none at all.
+    let other = [collection(LIGHTSPEED_RECEIVER, "2", "other-keys")];
+    assert_eq!(g_keyboard_keys(PATH, LIGHTSPEED_RECEIVER, "1", &other), None);
+    assert_eq!(g_keyboard_keys(PATH, LIGHTSPEED_RECEIVER, "", &[]), None);
+}
+
+/// A G515 that doesn't answer on this path: asleep, or switched to its other connection. Its
+/// receiver keeps no pairing record the app reads.
+fn silent() -> Scripted<impl FnMut(&[u8]) -> Vec<Vec<u8>> + Send> {
+    Scripted::new(|request: &[u8]| {
+        if request[0] != hidpp::LONG_REPORT_ID {
+            return vec![vec![0x10, 0xFF, 0x8F, 0x83, request[3], 0x02, 0x00]];
+        }
+        Vec::new()
+    })
+}
+
+/// Scans the receiver and the Bluetooth path as one device scan, in either order, and returns
+/// where the keyboard is kept.
+fn scan_both(
+    manager: &mut HidManager,
+    receiver: &dyn HidTransport,
+    bluetooth: &dyn HidTransport,
+    bluetooth_first: bool,
+) -> Option<(String, u8)> {
+    let mut paths = [
+        (receiver, LIGHTSPEED_RECEIVER, BusType::Usb, PATH),
+        (bluetooth, G515_BLUETOOTH, BusType::Bluetooth, BLUETOOTH),
+    ];
+    if bluetooth_first {
+        paths.reverse();
+    }
+    manager.logitech_g_keyboard_path = None;
+    let mut seen = ScanSeen::default();
+    for (dev, pid, bus, path) in paths {
+        manager.probe_logitech_on(dev, pid, bus, path, "", None, &mut seen);
+    }
+    assert!(seen.logitech_g_keyboard);
+    manager.logitech_g_keyboard_path.clone()
+}
+
+#[test]
+fn a_keyboard_on_its_receiver_and_bluetooth_is_kept_on_the_receiver_whatever_the_order() {
+    for bluetooth_first in [false, true] {
+        let mut manager = HidManager::for_tests();
+        let receiver = g515(Arc::new(AtomicBool::new(false)));
+        let bluetooth = g515(Arc::new(AtomicBool::new(false)));
+        let kept = scan_both(&mut manager, &receiver, &bluetooth, bluetooth_first);
+        assert_eq!(kept, Some((PATH.to_string(), KEYBOARD)), "Bluetooth scanned first: {bluetooth_first}");
+        let connection = manager.state.logitech_g_keyboard.connection;
+        assert_eq!(connection, Some(aeron_protocols::models::AccessoryConnection::Lightspeed));
+        // The path it is kept on is read, after any it was seen on first; a worse one seen after
+        // it isn't.
+        assert!(!requests_to(&receiver.writes(), RGB_EFFECTS).is_empty());
+        assert_eq!(requests_to(&bluetooth.writes(), RGB_EFFECTS).is_empty(), !bluetooth_first);
+    }
+}
+
+#[test]
+fn a_keyboard_followed_on_bluetooth_stays_there_while_both_answer() {
+    let listening = Listening::start_on(BLUETOOTH, DIRECT, &Arc::new(AtomicBool::new(false)), None, true);
+    let mut manager = listening.manager;
+    let followed = [(BLUETOOTH.to_string(), Interest { g_keyboard: Some(DIRECT), ..Interest::default() })];
+    for bluetooth_first in [false, true, false, true] {
+        let receiver = g515(Arc::new(AtomicBool::new(false)));
+        let bluetooth = g515(Arc::new(AtomicBool::new(false)));
+        let kept = scan_both(&mut manager, &receiver, &bluetooth, bluetooth_first);
+        assert_eq!(kept, Some((BLUETOOTH.to_string(), DIRECT)));
+        assert_eq!(manager.wanted_sessions(), followed, "the session isn't moved");
+    }
+}
+
+#[test]
+fn a_followed_keyboard_moves_only_to_a_path_it_answers_on() {
+    // Followed on the receiver, which it has stopped answering on.
+    let listening = Listening::start(&Arc::new(AtomicBool::new(false)));
+    let mut manager = listening.manager;
+    // Not seen anywhere else: it stays where it is followed.
+    let mut seen = ScanSeen::default();
+    manager.probe_logitech_on(&silent(), LIGHTSPEED_RECEIVER, BusType::Usb, PATH, "", None, &mut seen);
+    assert!(seen.logitech_g_keyboard);
+    assert_eq!(manager.logitech_g_keyboard_path, Some((PATH.to_string(), KEYBOARD)));
+    // Answering by Bluetooth: it is followed there instead, in either order.
+    for bluetooth_first in [false, true] {
+        let bluetooth = g515(Arc::new(AtomicBool::new(false)));
+        let kept = scan_both(&mut manager, &silent(), &bluetooth, bluetooth_first);
+        assert_eq!(kept, Some((BLUETOOTH.to_string(), DIRECT)));
+    }
 }

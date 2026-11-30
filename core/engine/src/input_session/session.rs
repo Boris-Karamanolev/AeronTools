@@ -39,6 +39,8 @@ const SMOOTH_FRAME: Duration = Duration::from_millis(8);
 
 enum Event {
     Report(Vec<u8>),
+    /// The G keyboard was typed on. Only that a key report came; what it says is never kept.
+    KeyActivity,
     /// A write was queued, live state changed, or the session is stopping.
     Wake,
 }
@@ -100,6 +102,23 @@ impl PathSession {
         }
     }
 
+    /// Watches the G keyboard's own key reports on `keys`, a read-only handle on its keyboard
+    /// collection, so the session can put the chosen lighting back when the keyboard is typed on
+    /// after a pause (see `GKeyboardLive::key_activity`). The handle belongs to this session: its
+    /// pump ends once the session has stopped.
+    ///
+    /// `shares_hidpp` is set when the keyboard collection is on the session's own path (a
+    /// keyboard connected by Bluetooth): HID++ reports arrive on it too and aren't key presses.
+    pub fn watch_keys(&self, keys: impl HidTransport + Send + 'static, shares_hidpp: bool) {
+        let events = self.events.clone();
+        let stop = Arc::clone(&self.stop);
+        let label = interest_label(&self.interest);
+        // Not joined, like the report pump: it may be blocked until the next key press.
+        let _ = thread::Builder::new()
+            .name(format!("aeron-hid-keys-{label}"))
+            .spawn(move || key_pump(keys, events, stop, shares_hidpp));
+    }
+
     /// Lets the session act on a queued write or changed live state now.
     pub fn wake(&self) {
         let _ = self.events.send(Event::Wake);
@@ -139,6 +158,38 @@ fn pump(dev: impl HidTransport, events: Sender<Event>, stop: Arc<AtomicBool>) {
             Err(_) => {
                 thread::sleep(backoff);
                 backoff = (backoff * 2).min(Duration::from_secs(2));
+            }
+        }
+    }
+}
+
+/// Blocks on the keyboard collection and tells the session each time a report arrives. Nothing
+/// of the report is passed on or logged: it holds what the user typed.
+fn key_pump(keys: impl HidTransport, events: Sender<Event>, stop: Arc<AtomicBool>, shares_hidpp: bool) {
+    let mut buf = [0u8; 64];
+    let mut seen_key = false;
+    debug!(shares_hidpp, "G keyboard key reports: listening");
+    while !stop.load(Ordering::Relaxed) {
+        match keys.read_timeout(&mut buf, -1) {
+            Ok(0) => {}
+            Ok(n) => {
+                if shares_hidpp && hidpp::normalize_report(&buf[..n]).is_some() {
+                    continue;
+                }
+                if !seen_key {
+                    seen_key = true;
+                    debug!("G keyboard key reports: first one received");
+                }
+                if stop.load(Ordering::Relaxed) || events.send(Event::KeyActivity).is_err() {
+                    break;
+                }
+            }
+            // Unplugged, or a handle the system won't let this app read (Windows keeps keyboards
+            // to itself). The other lighting triggers still work, and a new session opens the
+            // collection again.
+            Err(err) => {
+                debug!("G keyboard key reports stopped: {err}");
+                break;
             }
         }
     }
@@ -233,8 +284,13 @@ fn reader(
             }
             due.saturating_duration_since(Instant::now())
         };
+        let mut key_activity = false;
         let report = match inbox.recv_timeout(timeout) {
             Ok(Event::Report(report)) => Some(report),
+            Ok(Event::KeyActivity) => {
+                key_activity = true;
+                None
+            }
             Ok(Event::Wake) | Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => break,
         };
@@ -294,6 +350,11 @@ fn reader(
                         });
                     }
                 }
+            }
+            // Typed on after a pause, the keyboard has reloaded its onboard lighting.
+            if key_activity && live.g_keyboard.as_mut().is_some_and(|keyboard| keyboard.key_activity(Instant::now())) {
+                debug!("G keyboard: typed on after a pause, putting the lighting back");
+                g_lighting = Some(DeviceWrite::GKeyboardLighting { brightness: false, effect: true, idle: false });
             }
             // Back from sleep or out of range, the keyboard shows its onboard lighting.
             if live.g_keyboard.as_mut().is_some_and(|keyboard| keyboard.take_relinked(Instant::now())) {
