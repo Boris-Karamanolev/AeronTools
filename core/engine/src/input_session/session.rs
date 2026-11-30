@@ -303,6 +303,9 @@ fn reader(
                 }
             }
         }
+        // First, before any device I/O: a queued write or setting a device up again can take a
+        // second, and the button press or scroll in this report must not wait for it.
+        dispatch(&effects);
         let mut state_changed = false;
         if !writes.is_empty() {
             state.with_device(|live| {
@@ -320,7 +323,6 @@ fn reader(
             });
             state_changed = true;
         }
-        dispatch(&effects);
         if last_telemetry.elapsed() >= TELEMETRY_REFRESH {
             last_telemetry = Instant::now();
             state.with_device(|live| absorb_telemetry(&dev, live));
