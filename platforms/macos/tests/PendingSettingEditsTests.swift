@@ -64,11 +64,4 @@ struct PendingSettingEditsTests {
         edits.finish("absent")
         #expect(edits.value(key, engine: Group())?.first == 9)
     }
-
-    @Test("A Keychron stage the mouse does not list falls back to 1600 DPI")
-    func keychronStageDpi() {
-        #expect(AccessorySettings.keychronStageDpi([800, 1600, 3200], stage: 2) == 3200)
-        #expect(AccessorySettings.keychronStageDpi([800], stage: 4) == 1600)
-        #expect(AccessorySettings.keychronStageDpi([], stage: 0) == 1600)
-    }
 }

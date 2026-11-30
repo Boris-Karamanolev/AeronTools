@@ -721,7 +721,7 @@ nonisolated public protocol AeronEngineProtocol: AnyObject, Sendable {
     
     func setGKeyboardLighting(brightness: UInt16, lighting: CoreRgbLighting)  -> CoreAccessoriesSnapshot
     
-    func setKeychronSettings(activeStage: UInt8, dpi: UInt16, reportRateHz: UInt16, liftOffMm: UInt8, motionSync: Bool, angleSnapping: Bool)  -> CoreAccessoriesSnapshot
+    func setKeychronSettings(dpi: UInt16, reportRateHz: UInt16, liftOffMm: UInt8, motionSync: Bool, angleSnapping: Bool)  -> CoreAccessoriesSnapshot
     
     func setKeychronSideButtons(backButton: CoreButtonAction, forwardButton: CoreButtonAction)  -> CoreAccessoriesSnapshot
     
@@ -1056,12 +1056,11 @@ open func setGKeyboardLighting(brightness: UInt16, lighting: CoreRgbLighting) ->
 })
 }
     
-open func setKeychronSettings(activeStage: UInt8, dpi: UInt16, reportRateHz: UInt16, liftOffMm: UInt8, motionSync: Bool, angleSnapping: Bool) -> CoreAccessoriesSnapshot  {
+open func setKeychronSettings(dpi: UInt16, reportRateHz: UInt16, liftOffMm: UInt8, motionSync: Bool, angleSnapping: Bool) -> CoreAccessoriesSnapshot  {
     return try!  FfiConverterTypeCoreAccessoriesSnapshot_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_aeron_ffi_fn_method_aeronengine_set_keychron_settings(
             self.uniffiCloneHandle(),
-        FfiConverterUInt8.lower(activeStage),
         FfiConverterUInt16.lower(dpi),
         FfiConverterUInt16.lower(reportRateHz),
         FfiConverterUInt8.lower(liftOffMm),
@@ -1962,7 +1961,7 @@ nonisolated private let initializationResult: InitializationResult = {
     if (uniffi_aeron_ffi_checksum_method_aeronengine_set_g_keyboard_lighting() != 28273) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_keychron_settings() != 33131) {
+    if (uniffi_aeron_ffi_checksum_method_aeronengine_set_keychron_settings() != 24643) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aeron_ffi_checksum_method_aeronengine_set_keychron_side_buttons() != 831) {

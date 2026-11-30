@@ -1488,8 +1488,10 @@ nonisolated public struct CoreKeychronM3MiniState: Equatable, Hashable {
     public var connection: CoreAccessoryConnection?
     public var batteryPercent: UInt8?
     public var isCharging: Bool
-    public var activeStage: UInt8
-    public var stageDpis: [UInt16]
+    /**
+     * The one DPI the mouse uses: setting it writes it to every stage.
+     */
+    public var dpi: UInt16
     public var reportRateHz: UInt16
     public var maxReportRateHz: UInt16
     public var liftOffMm: UInt8
@@ -1500,14 +1502,16 @@ nonisolated public struct CoreKeychronM3MiniState: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(connected: Bool, name: String, connection: CoreAccessoryConnection?, batteryPercent: UInt8?, isCharging: Bool, activeStage: UInt8, stageDpis: [UInt16], reportRateHz: UInt16, maxReportRateHz: UInt16, liftOffMm: UInt8, motionSync: Bool, angleSnapping: Bool, backButtonAction: CoreButtonAction, forwardButtonAction: CoreButtonAction) {
+    public init(connected: Bool, name: String, connection: CoreAccessoryConnection?, batteryPercent: UInt8?, isCharging: Bool, 
+        /**
+         * The one DPI the mouse uses: setting it writes it to every stage.
+         */dpi: UInt16, reportRateHz: UInt16, maxReportRateHz: UInt16, liftOffMm: UInt8, motionSync: Bool, angleSnapping: Bool, backButtonAction: CoreButtonAction, forwardButtonAction: CoreButtonAction) {
         self.connected = connected
         self.name = name
         self.connection = connection
         self.batteryPercent = batteryPercent
         self.isCharging = isCharging
-        self.activeStage = activeStage
-        self.stageDpis = stageDpis
+        self.dpi = dpi
         self.reportRateHz = reportRateHz
         self.maxReportRateHz = maxReportRateHz
         self.liftOffMm = liftOffMm
@@ -1538,8 +1542,7 @@ nonisolated public struct FfiConverterTypeCoreKeychronM3MiniState: FfiConverterR
                 connection: FfiConverterOptionTypeCoreAccessoryConnection.read(from: &buf), 
                 batteryPercent: FfiConverterOptionUInt8.read(from: &buf), 
                 isCharging: FfiConverterBool.read(from: &buf), 
-                activeStage: FfiConverterUInt8.read(from: &buf), 
-                stageDpis: FfiConverterSequenceUInt16.read(from: &buf), 
+                dpi: FfiConverterUInt16.read(from: &buf), 
                 reportRateHz: FfiConverterUInt16.read(from: &buf), 
                 maxReportRateHz: FfiConverterUInt16.read(from: &buf), 
                 liftOffMm: FfiConverterUInt8.read(from: &buf), 
@@ -1556,8 +1559,7 @@ nonisolated public struct FfiConverterTypeCoreKeychronM3MiniState: FfiConverterR
         FfiConverterOptionTypeCoreAccessoryConnection.write(value.connection, into: &buf)
         FfiConverterOptionUInt8.write(value.batteryPercent, into: &buf)
         FfiConverterBool.write(value.isCharging, into: &buf)
-        FfiConverterUInt8.write(value.activeStage, into: &buf)
-        FfiConverterSequenceUInt16.write(value.stageDpis, into: &buf)
+        FfiConverterUInt16.write(value.dpi, into: &buf)
         FfiConverterUInt16.write(value.reportRateHz, into: &buf)
         FfiConverterUInt16.write(value.maxReportRateHz, into: &buf)
         FfiConverterUInt8.write(value.liftOffMm, into: &buf)

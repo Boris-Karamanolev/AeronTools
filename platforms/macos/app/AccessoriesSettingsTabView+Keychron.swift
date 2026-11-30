@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Keychron M3 Mini 4K: DPI stages, report rate, sensor and side buttons.
+// Keychron M3 Mini 4K: DPI, report rate, sensor and side buttons.
 
 extension AccessoriesSettingsTabView {
     var keychronSettings: some View {
@@ -14,21 +14,7 @@ extension AccessoriesSettingsTabView {
                         LabeledContent("Controls", value: "Unavailable")
                     }
                 }
-                SettingsSection(title: "Performance", footer: "DPI applies to the active stage. Changes are saved to onboard memory.") {
-                    if !mouse.stageDpis.isEmpty {
-                        Picker("Active DPI Stage", selection: engineBinding(
-                            AccessorySettings.keychron,
-                            get: \.activeStage,
-                            default: settings.activeStage
-                        ) { settings, stage in
-                            settings.activeStage = stage
-                            settings.dpi = AccessorySettings.keychronStageDpi(mouse.stageDpis, stage: stage)
-                        }) {
-                            ForEach(Array(mouse.stageDpis.enumerated()), id: \.offset) { index, dpi in
-                                Text("S\(index + 1) · \(dpi)").tag(UInt8(index))
-                            }
-                        }
-                    }
+                SettingsSection(title: "Performance", footer: "Changes are saved to onboard memory.") {
                     DPIControl(dpi: Int(settings.dpi), presets: [800, 1600, 3200, 6400], range: 100...26000) { dpi in
                         edit(AccessorySettings.keychron) { $0.dpi = UInt16(dpi) }
                     }
