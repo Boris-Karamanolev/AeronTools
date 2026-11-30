@@ -626,6 +626,15 @@ impl GKeyboardLive {
     /// Takes the keyboard's Game Mode notification and its requests for the lighting.
     pub fn handle_report(&mut self, report: &[u8], now: Instant) -> GKeyboardReport {
         let mut outcome = GKeyboardReport::default();
+        if report.get(1) == Some(&self.device_index) {
+            tracing::debug!(
+                report = ?&report[..report.len().min(8)],
+                rgb = ?self.rgb_feature,
+                game_mode = ?self.game_mode_feature,
+                chosen = self.chosen.is_some(),
+                "G keyboard report"
+            );
+        }
         let game_mode = self
             .game_mode_feature
             .and_then(|feature| logitech_keyboard::parse_game_mode_event(report, self.device_index, feature));
@@ -639,6 +648,9 @@ impl GKeyboardLive {
             .is_some_and(|feature| logitech_keyboard::is_lighting_request(report, self.device_index, feature))
         {
             outcome.reapply_effect = self.take_lighting_back(now, true);
+        }
+        if outcome.reapply_effect || outcome.game_mode_changed {
+            tracing::debug!(?outcome, "G keyboard: lighting request answered or Game Mode changed");
         }
         outcome
     }

@@ -241,6 +241,9 @@ fn reader(
         if stop.load(Ordering::Relaxed) {
             break;
         }
+        if let Some(report) = report.as_deref() {
+            tracing::trace!(report = ?&report[..report.len().min(8)], own = is_own_reply(report), "session report");
+        }
         let report = report.filter(|report| !is_own_reply(report));
         let now_ms = now_ms();
         let mut effects = Vec::new();

@@ -30,6 +30,8 @@ version = "1.1.21"
 dependencies = [
  "aeron-platform",
  "aeron-protocols",
+ "tracing",
+ "tracing-subscriber",
  "uniffi",
 ]
 
