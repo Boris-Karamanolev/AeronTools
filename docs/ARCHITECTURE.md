@@ -52,9 +52,24 @@ Mac has no engine-driven display policy: there the SwiftUI app watches the scree
 
 ## Known duplication
 
-None. Built-in screen switching was the last: the Mac app had its own copy, and now uses the
-engine's. The engine saves the panel's ID and brightness in the app's macOS preferences, so after a
-crash or relaunch it still knows which panel to turn back on and at what brightness.
+No behaviour is written twice between the apps any more. Built-in screen switching was the last:
+the Mac app had its own copy, and now uses the engine's. The engine saves the panel's ID and
+brightness in the app's macOS preferences, so after a crash or relaunch it still knows which panel
+to turn back on and at what brightness.
+
+The three hardware backends still repeat one another in small ways:
+
+- **Display assembly.** Each backend builds its `ExternalDisplayInfo` by hand, field by field:
+  `platforms/macos/backend/macos/backend.rs`, `platforms/windows/backend/windows/displays.rs` and
+  `platforms/linux/backend/linux/displays.rs`. They share the input-source list and the display
+  list itself (`core/engine/src/display_list.rs`), but not the construction or its defaults.
+- **Empty wattage values.** "No power data" is a `WattageSnapshot` spelled out with every field
+  empty in the macOS and Windows backends and again in `core/engine/src/lib.rs`.
+- **Thermal thresholds.** Linux and Windows each turn a temperature into a pressure level with
+  their own ladder, and the numbers differ: 70/82/92 °C on Linux, 72/85/95 °C on Windows. macOS
+  reads the system's thermal state instead.
+
+None of these has caused a bug yet. A change to one of them has to be made in each backend.
 
 ## Checks
 
@@ -64,4 +79,10 @@ crash or relaunch it still knows which panel to turn back on and at what brightn
 - **UI tests:** the Windows/Linux settings window and the Steam Deck panel's logic.
 - **Parity check:** every user-facing field is accounted for in each app.
 
-All of these run on every pull request. Releases wait for them.
+A pull request runs them only when it touches code or the build: `core/`, `platforms/`, `ui/`,
+`scripts/`, the Xcode project, `Cargo.toml`, `Cargo.lock` or the workflow itself. One that changes
+only documentation runs none of them. A release tag always runs all of them, and nothing is built,
+signed or published unless the tag is on `main` and names the version in the tree.
+
+The Linux backend's unit tests run only on the Linux build, and the Windows backend's only on the
+Windows build: each backend compiles for its own system alone.
