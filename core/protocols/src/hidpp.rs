@@ -18,7 +18,10 @@ pub const LONG_REPORT_LENGTH: usize = 20;
 /// HID++ 1.0 sub-ID for reading a long (16-byte) receiver register.
 pub const READ_LONG_REGISTER: u8 = 0x83;
 
-/// Software identifier nibble (1..=15) used by Aeron Tools to tag requests and match replies.
+/// The software identifier nibble packets are built with. The request/reply exchange replaces it
+/// with a different one for every request it sends (see `with_software_id`), so this value only
+/// appears in packets that haven't been sent yet, in recorded traces, and in the replies the
+/// exchange hands back.
 pub const SOFTWARE_ID: u8 = 0x0A;
 
 // HID++ 2.0 Feature IDs
@@ -495,7 +498,8 @@ pub enum Reply {
 
 /// Matches `report` against `request` on device index and the two bytes after it: feature index
 /// and function | software ID for HID++ 2.0, sub-ID and register for 1.0. A long-register read
-/// must also come back for the same sub-address.
+/// must also come back for the same sub-address. Two requests for the same feature and function
+/// differ only in their software ID, so the caller must give each one its own.
 pub fn classify_reply(request: &[u8], report: &[u8]) -> Reply {
     let Some(norm) = normalize_report(report) else {
         return Reply::Unrelated;
@@ -511,6 +515,57 @@ pub fn classify_reply(request: &[u8], report: &[u8]) -> Reply {
         return Reply::Answer(norm);
     }
     Reply::Unrelated
+}
+
+/// True for a HID++ 2.0 feature request, whose fourth byte is function | software ID. HID++ 1.0
+/// register requests have a sub-ID (`0x80`..) where the feature index would be, and no software ID.
+pub fn carries_software_id(packet: &[u8]) -> bool {
+    packet.len() >= 4 && matches!(packet[0], SHORT_REPORT_ID | LONG_REPORT_ID) && packet[2] < 0x80
+}
+
+/// `packet` tagged with `software_id` (1..=15), if it is a feature request; unchanged otherwise.
+/// A device echoes the tag in its answer, which is how the answer to this request is told from a
+/// late answer to an earlier one for the same feature and function.
+pub fn with_software_id(packet: &[u8], software_id: u8) -> Vec<u8> {
+    let mut tagged = packet.to_vec();
+    if carries_software_id(packet) {
+        tagged[3] = (tagged[3] & 0xF0) | (software_id & 0x0F);
+    }
+    tagged
+}
+
+/// The software ID a feature request or its answer carries.
+pub fn software_id_of(packet: &[u8]) -> u8 {
+    packet[3] & 0x0F
+}
+
+/// True if `written` is the recorded `request`, whatever software ID either carries.
+pub fn same_request(recorded: &[u8], written: &[u8]) -> bool {
+    if recorded == written {
+        return true;
+    }
+    carries_software_id(recorded)
+        && carries_software_id(written)
+        && recorded.len() == written.len()
+        && with_software_id(recorded, 0) == with_software_id(written, 0)
+}
+
+/// A recorded `report` as a device would send it had `request` carried `software_id`: the answer
+/// or error for `request` echoes the new ID, and any other report is unchanged.
+pub fn echo_software_id(request: &[u8], report: &[u8], software_id: u8) -> Vec<u8> {
+    let mut echoed = report.to_vec();
+    if !carries_software_id(request) {
+        return echoed;
+    }
+    let at = match classify_reply(request, report) {
+        Reply::Answer(_) => 3,
+        Reply::Error => 4,
+        Reply::Unrelated => return echoed,
+    };
+    // A report without its report ID (Bluetooth) is one byte shorter.
+    let at = if matches!(report[0], SHORT_REPORT_ID | LONG_REPORT_ID) { at } else { at - 1 };
+    echoed[at] = (echoed[at] & 0xF0) | (software_id & 0x0F);
+    echoed
 }
 
 /// Looks up a feature's index through `request`, the caller's request/reply exchange.
@@ -744,6 +799,52 @@ mod tests {
         assert_eq!(classify_reply(&register, &slot_1), Reply::Answer(slot_1.to_vec()));
         let refused = [SHORT_REPORT_ID, 0xFF, 0x8F, READ_LONG_REGISTER, 0xB5, 0x02, 0x00];
         assert_eq!(classify_reply(&register, &refused), Reply::Error);
+    }
+
+    #[test]
+    fn a_software_id_tells_two_requests_for_the_same_function_apart() {
+        // Two feature lookups: feature 0, function 0, and only the parameters differ.
+        let first = with_software_id(&get_feature_index_packet(1, FEATURE_HI_RES_WHEEL), 3);
+        let second = with_software_id(&get_feature_index_packet(1, FEATURE_THUMBWHEEL), 4);
+        assert_eq!((software_id_of(&first), software_id_of(&second)), (3, 4));
+        let mut late = [0u8; LONG_REPORT_LENGTH];
+        late[..5].copy_from_slice(&[LONG_REPORT_ID, 1, 0, first[3], 0x0B]);
+        assert_eq!(classify_reply(&first, &late), Reply::Answer(late.to_vec()));
+        assert_eq!(classify_reply(&second, &late), Reply::Unrelated);
+        let mut late_error = [0u8; LONG_REPORT_LENGTH];
+        late_error[..6].copy_from_slice(&[LONG_REPORT_ID, 1, 0xFF, 0, first[3], 0x05]);
+        assert_eq!(classify_reply(&second, &late_error), Reply::Unrelated);
+
+        // Register requests carry no software ID and are left as they are.
+        let register = receiver_register_read_packet(0x52, 0);
+        assert!(!carries_software_id(&register));
+        assert_eq!(with_software_id(&register, 7), register);
+        assert_eq!(with_software_id(&ENABLE_RECEIVER_NOTIFICATIONS, 7), ENABLE_RECEIVER_NOTIFICATIONS);
+    }
+
+    #[test]
+    fn a_recorded_exchange_matches_and_answers_whatever_the_software_id() {
+        let recorded = get_unified_battery_status_packet(1, 6);
+        let written = with_software_id(&recorded, 2);
+        assert!(same_request(&recorded, &written));
+        assert!(!same_request(&recorded, &with_software_id(&get_unified_battery_status_packet(1, 7), 2)));
+        assert!(!same_request(&receiver_register_read_packet(0x52, 0), &receiver_register_read_packet(0x53, 0)));
+
+        let mut answer = [0u8; LONG_REPORT_LENGTH];
+        answer[..5].copy_from_slice(&[LONG_REPORT_ID, 1, 6, recorded[3], 0x55]);
+        let echoed = echo_software_id(&recorded, &answer, 2);
+        assert_eq!(classify_reply(&written, &echoed), Reply::Answer(echoed.clone()));
+        assert_eq!(echo_software_id(&recorded, &answer[1..], 2), echoed[1..]);
+        let mut error = [0u8; LONG_REPORT_LENGTH];
+        error[..6].copy_from_slice(&[LONG_REPORT_ID, 1, 0xFF, 6, recorded[3], 0x05]);
+        assert_eq!(classify_reply(&written, &echo_software_id(&recorded, &error, 2)), Reply::Error);
+        // An event, and a late answer to another function, are not this request's to re-tag.
+        let mut event = [0u8; LONG_REPORT_LENGTH];
+        event[..4].copy_from_slice(&[LONG_REPORT_ID, 1, 8, 0x00]);
+        assert_eq!(echo_software_id(&recorded, &event, 2), event);
+        let mut other = answer;
+        other[3] = 0x0A;
+        assert_eq!(echo_software_id(&recorded, &other, 2), other);
     }
 
     #[test]

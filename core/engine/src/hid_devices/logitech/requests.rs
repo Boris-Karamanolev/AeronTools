@@ -2,34 +2,17 @@
 //! lookup, and the receiver pairing-record and device identity queries.
 
 use crate::hid_devices::*;
+use crate::input_session::{exchange_within, REGISTER_REPLY_WAIT, REPLY_WAIT};
 
 impl HidManager {
     /// Sends a 7-byte HID++ 1.0 receiver register packet and waits for the matching reply.
     pub(super) fn hidpp_short_request(dev: &dyn HidTransport, packet: &[u8; 7]) -> Option<Vec<u8>> {
-        Self::hidpp_exchange(dev, packet, 120)
+        exchange_within(dev, packet, REGISTER_REPLY_WAIT)
     }
 
-    /// Sends a 20-byte HID++ 2.0 long packet and matches the reply strictly on index, feature, and function|swID.
+    /// Sends a 20-byte HID++ 2.0 long packet and waits for the reply to this very request.
     pub(in crate::hid_devices) fn hidpp_request(dev: &dyn HidTransport, packet: &[u8; 20]) -> Option<Vec<u8>> {
-        Self::hidpp_exchange(dev, packet, 180)
-    }
-
-    /// Writes `packet` and reads until its answer, an error, silence, or eight unrelated reports.
-    fn hidpp_exchange(dev: &dyn HidTransport, packet: &[u8], timeout_ms: i32) -> Option<Vec<u8>> {
-        dev.write(packet).ok()?;
-        let mut buf = [0u8; 64];
-        for _ in 0..8 {
-            let n = dev.read_timeout(&mut buf, timeout_ms).ok()?;
-            if n == 0 {
-                return None;
-            }
-            match hidpp::classify_reply(packet, &buf[..n]) {
-                Reply::Answer(reply) => return Some(reply),
-                Reply::Error => return None,
-                Reply::Unrelated => {}
-            }
-        }
-        None
+        exchange_within(dev, packet, REPLY_WAIT)
     }
 
     /// Reads the receiver's HID++ 1.0 pairing record for `slot`. Works even while the device sleeps!

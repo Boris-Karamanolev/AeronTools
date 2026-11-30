@@ -6,7 +6,8 @@
 //! `session` runs the two threads, `shared` is the state they share with the device manager and
 //! the lock around it, `device_write` holds the queued writes, `discovery` resolves features,
 //! `apply` sends settings and writes, `g_profile` saves a G mouse's onboard profile, `telemetry`
-//! reads battery and backlight state back, and `exchange` is the HID++ request/reply.
+//! reads battery and backlight state back, and `exchange` is the HID++ request/reply, which the
+//! device manager's own requests go through too.
 
 mod apply;
 mod device_write;
@@ -22,6 +23,7 @@ mod telemetry;
 mod tests;
 
 pub(crate) use device_write::DeviceWrite;
+pub(crate) use exchange::{exchange_within, REGISTER_REPLY_WAIT, REPLY_WAIT};
 pub(crate) use session::PathSession;
 pub(crate) use shared::SessionState;
 
