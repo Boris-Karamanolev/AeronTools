@@ -76,6 +76,13 @@ final class LastWindowQuitController {
 
         isRunning = true
 
+        // Every Accessibility read below is synchronous and runs on the main thread; the default
+        // timeout is several seconds, long enough for one hung app to freeze the menu bar. The timeout
+        // is otherwise kept per element, and a window is its own element, so it is set on the
+        // system-wide element, which makes it this process's default for all of them. A call that
+        // times out reads as "unknown", which never quits an app.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Self.axMessagingTimeout)
+
         let center = NSWorkspace.shared.notificationCenter
         workspaceObservers = [
             center.addObserver(
@@ -178,10 +185,6 @@ final class LastWindowQuitController {
         }
 
         let appElement = AXUIElementCreateApplication(pid)
-        // These calls are synchronous and run on the main thread; the default timeout is several seconds,
-        // long enough for one hung app to freeze the menu bar. A call that times out reads as "unknown",
-        // which never quits an app.
-        AXUIElementSetMessagingTimeout(appElement, Self.axMessagingTimeout)
         let refcon = UnsafeMutableRawPointer(bitPattern: Int(pid))
 
         AXObserverAddNotification(observer, appElement, kAXWindowCreatedNotification as CFString, refcon)
