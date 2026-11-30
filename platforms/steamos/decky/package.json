@@ -5,13 +5,15 @@
   "scripts": {
     "build": "rollup -c rollup.config.mjs",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check-bundle": "node scripts/check-bundle.mjs"
   },
   "dependencies": {
     "@decky/api": "^1.0.0",
     "@decky/ui": "^4.0.0"
   },
   "devDependencies": {
+    "@decky/rollup": "^1.0.2",
     "@rollup/plugin-typescript": "^12.1.2",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
@@ -24,5 +26,6 @@
     "tslib": "^2.8.1",
     "typescript": "^5.7.2",
     "vitest": "^4.1.12"
-  }
+  },
+  "type": "module"
 }
