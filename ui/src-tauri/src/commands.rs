@@ -74,8 +74,9 @@ pub fn resize_popover(app: AppHandle, height: f64) {
     }
 }
 
+/// A command that isn't `async` runs on the UI thread, and letting go of the engine takes its
+/// lock, so the quit itself happens on another thread.
 #[tauri::command]
 pub fn quit_app(app: AppHandle, core: State<'_, AeronCore>) {
-    core.prepare_for_termination();
-    app.exit(0);
+    crate::background::quit(app, core.inner().clone());
 }

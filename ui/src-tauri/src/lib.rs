@@ -1,3 +1,4 @@
+mod background;
 mod commands;
 mod desktop_integration;
 
@@ -70,12 +71,14 @@ fn shortcut_plugin(core: AeronCore) -> TauriPlugin<Wry> {
                 return;
             }
             info!("Global shortcut pressed: {shortcut}");
+            // The handler runs on the UI thread, and each of these takes the engine's lock.
+            let core = core.clone();
             match shortcut.key {
-                Code::KeyC => {
+                Code::KeyC => background::run_engine_call(move || {
                     let _ = core.toggle_keep_awake();
-                }
-                Code::F2 => core.step_brightness(0.1),
-                Code::F1 => core.step_brightness(-0.1),
+                }),
+                Code::F2 => background::run_engine_call(move || core.step_brightness(0.1)),
+                Code::F1 => background::run_engine_call(move || core.step_brightness(-0.1)),
                 _ => {}
             }
         })
@@ -173,17 +176,17 @@ fn handle_tray_menu(app: &AppHandle, item: &str) {
         "show" => toggle_main_window(app, true, None),
         "settings" => commands::open_settings(app.clone(), Some("general".into()), None),
         "caffeine" => {
-            let _ = app.state::<AeronCore>().toggle_keep_awake();
+            let core = app.state::<AeronCore>().inner().clone();
+            background::run_engine_call(move || {
+                let _ = core.toggle_keep_awake();
+            });
         }
         "refresh" => {
             // Blocks until the watcher's scan finishes; keep it off the event loop.
             let core = app.state::<AeronCore>().inner().clone();
             std::thread::spawn(move || core.refresh_all());
         }
-        "quit" => {
-            app.state::<AeronCore>().prepare_for_termination();
-            app.exit(0);
-        }
+        "quit" => background::quit(app.clone(), app.state::<AeronCore>().inner().clone()),
         _ => {}
     }
 }

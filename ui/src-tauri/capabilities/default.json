@@ -3,9 +3,5 @@
   "identifier": "default",
   "description": "Default capability for Aeron Tools popover and settings windows",
   "windows": ["main", "settings"],
-  "permissions": [
-    "core:default",
-    "global-shortcut:allow-register",
-    "global-shortcut:allow-unregister"
-  ]
+  "permissions": ["core:default"]
 }
