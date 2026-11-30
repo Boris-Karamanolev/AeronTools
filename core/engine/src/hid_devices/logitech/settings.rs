@@ -420,7 +420,7 @@ impl HidManager {
     }
 
     /// A session follows the G keyboard at `dev_idx` on `path`, and keeps its lighting.
-    fn follows_g_keyboard(&self, path: &str, dev_idx: u8) -> bool {
+    pub(super) fn follows_g_keyboard(&self, path: &str, dev_idx: u8) -> bool {
         self.session_interest(path)
             .is_some_and(|interest| interest.g_keyboard == Some(dev_idx))
     }
