@@ -19,7 +19,7 @@ func isDisplayActive(_ displayID: CGDirectDisplayID) -> Bool {
 
 // MARK: - DisplayHardwareManager
 
-public final class DisplayHardwareManager: @unchecked Sendable {
+public final class DisplayHardwareManager {
     public static let shared = DisplayHardwareManager()
 
     private let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
