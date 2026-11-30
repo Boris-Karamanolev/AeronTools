@@ -40,6 +40,11 @@ platforms/
 └── steamos/
     ├── decky/     # Gaming Mode Quick Access UI
     └── install/   # udev rules, user systemd unit, install script
+scripts/
+└── parity/        # Checks that every app handles every field, and that a tag names the version
+docs/
+├── ARCHITECTURE.md    # What lives in the engine, what each app adds, and the checks
+└── SIGNPATH_SETUP.md  # Setting up Windows code signing
 ```
 
 ## Included Features (Shared Engine)
@@ -100,6 +105,32 @@ cd ui
 npm install
 npm run tauri dev
 npm run tauri build
+```
+
+UI tests and type checks, for the desktop UI and the Steam Deck panel:
+
+```bash
+cd ui
+npm ci
+npx tsc --noEmit
+npm test
+
+cd ../platforms/steamos/decky
+npm ci
+npm run typecheck
+npm test
+npm run build
+npm run check-bundle   # the built panel has no import Steam cannot resolve
+```
+
+Parity checks, from the repo root (they need only Node):
+
+```bash
+# Every field of the Rust models is handled, or deliberately left out, on each frontend
+node scripts/parity/check.mjs --report
+
+# ui/src/types.ts, the Action union and the Steam Deck routes match the Rust
+node scripts/parity/check-types.mjs
 ```
 
 ## Installing on SteamOS (Steam Deck)
