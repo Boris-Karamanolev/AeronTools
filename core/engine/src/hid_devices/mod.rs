@@ -120,8 +120,21 @@ struct ScanSeen {
     mx_keyboard: bool,
     logitech_g_mouse: bool,
     logitech_g_keyboard: bool,
+    /// How good the path the G keyboard was taken on is, when it was seen on more than one.
+    g_keyboard_rank: Option<GKeyboardRank>,
     keychron: bool,
     razer_dock_hid: bool,
+}
+
+/// What makes one path to a G keyboard better than another, best first: the keyboard answers
+/// there; a session already follows it there; it is a receiver's. A keyboard reachable over its
+/// receiver and Bluetooth at once is then kept on one path whatever order the system lists the
+/// two in, and its session isn't restarted on the other one scan after scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct GKeyboardRank {
+    pub awake: bool,
+    pub followed: bool,
+    pub receiver: bool,
 }
 
 /// A keyboard collection (usage page 0x0001, usage 0x0006) a scan listed on a Logitech device.
@@ -520,6 +533,15 @@ impl HidManager {
             self.state.logitech_g_mouse.is_charging = false;
             self.g_mouse_primed = false;
             self.g_mouse_hosted = false;
+        }
+        // Found only asleep, on a path no session follows it on: it comes back on its onboard
+        // lighting, so prime it again then. Decided once the scan has seen every path, since the
+        // keyboard may answer on another one.
+        if seen
+            .g_keyboard_rank
+            .is_some_and(|rank| !rank.awake && !rank.followed)
+        {
+            self.g_keyboard_primed = false;
         }
         self.g_keyboard_keys = self.logitech_g_keyboard_path.as_ref().and_then(|(path, _)| {
             let (product_id, serial) = logitech_ids.get(path)?;

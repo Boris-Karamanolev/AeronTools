@@ -21,6 +21,8 @@ struct Found<'a> {
     name: Option<String>,
     /// `None` keeps the last reading: the device is asleep or reports no battery.
     battery: Option<hidpp::BatteryReading>,
+    /// The device answered. Otherwise it is known only from its receiver's pairing record.
+    awake: bool,
 }
 
 impl HidManager {
@@ -142,8 +144,14 @@ impl HidManager {
                         connection,
                         name: Some(paired.name.clone()),
                         battery: None,
+                        awake: false,
                     };
                     self.mark_asleep(&paired, is_lightspeed, &found, seen);
+                } else if self.follows_g_keyboard(path, dev_idx) {
+                    // The G keyboard its session follows here, not answering just now: it stays
+                    // on this path while the path is listed, unless it answers on another one.
+                    let found = Found { path, dev_idx, connection, name: None, battery: None, awake: false };
+                    self.mark_found(LogitechKind::GKeyboard, &found, seen);
                 }
                 continue;
             };
@@ -167,6 +175,7 @@ impl HidManager {
                 connection,
                 name,
                 battery: Self::read_battery(dev, dev_idx),
+                awake: true,
             };
 
             let is_keyboard_kind = live_kind.is_keyboard()
@@ -205,8 +214,10 @@ impl HidManager {
                 || pid == hidpp::G515_WIRED_PRODUCT_ID
                 || (is_lightspeed && (is_keyboard_kind || lower_name.contains("g515")))
             {
-                self.mark_found(LogitechKind::GKeyboard, &found, seen);
-                self.read_g_keyboard(dev, dev_idx, rgb_idx);
+                // Seen on a better path already this scan: that one is read and kept.
+                if self.mark_found(LogitechKind::GKeyboard, &found, seen) {
+                    self.read_g_keyboard(dev, dev_idx, rgb_idx);
+                }
                 continue;
             }
 
@@ -233,8 +244,24 @@ impl HidManager {
     }
 
     /// Records a device as present: the scan's seen flag, its path, and its connection, name and
-    /// battery in the snapshot.
-    fn mark_found(&mut self, kind: LogitechKind, found: &Found, seen: &mut ScanSeen) {
+    /// battery in the snapshot. False if it wasn't taken: a G keyboard already seen this scan on
+    /// a path at least as good (see `GKeyboardRank`).
+    fn mark_found(&mut self, kind: LogitechKind, found: &Found, seen: &mut ScanSeen) -> bool {
+        if matches!(kind, LogitechKind::GKeyboard) {
+            let rank = GKeyboardRank {
+                awake: found.awake,
+                followed: self.follows_g_keyboard(found.path, found.dev_idx),
+                receiver: matches!(
+                    found.connection,
+                    AccessoryConnection::Lightspeed | AccessoryConnection::LogiBolt | AccessoryConnection::Unifying
+                ),
+            };
+            if seen.g_keyboard_rank.is_some_and(|taken| taken >= rank) {
+                debug!(path = found.path, ?rank, "G keyboard also seen on a path it isn't kept on");
+                return false;
+            }
+            seen.g_keyboard_rank = Some(rank);
+        }
         let slot = Some((found.path.to_string(), found.dev_idx));
         let state = &mut self.state;
         let (connected, name, connection, battery_percent, is_charging) = match kind {
@@ -272,6 +299,7 @@ impl HidManager {
             *battery_percent = Some(battery.percentage);
             *is_charging = battery.is_charging;
         }
+        true
     }
 
     /// A paired device that doesn't answer: it stays connected under its pairing name, keeping
@@ -285,14 +313,9 @@ impl HidManager {
                 || lower.contains("tkl")
                 || lower.contains("keyboard")
             {
-                // It comes back on its onboard lighting, so prime it again then. A session
-                // following it on this path does that itself as soon as it links up.
-                let followed = self
-                    .session_interest(found.path)
-                    .is_some_and(|interest| interest.g_keyboard == Some(found.dev_idx));
-                if !followed {
-                    self.g_keyboard_primed = false;
-                }
+                // It comes back on its onboard lighting. The scan primes it again then, unless a
+                // session follows it here and does that as soon as it links up; `refresh` decides
+                // once it has seen whether the keyboard answers on another path.
                 LogitechKind::GKeyboard
             } else if paired.kind.is_pointing_device() {
                 self.g_mouse_primed = false;
