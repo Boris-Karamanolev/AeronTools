@@ -188,12 +188,65 @@ nonisolated extension CoreWirelessDisplaySettings {
 
 // MARK: - Touch / Input Event Payload
 
-nonisolated struct TouchEventPayload: Codable, Sendable {
+nonisolated struct TouchEventPayload: Codable, Sendable, Equatable {
     let type: String // "down", "move", "up", "click", "rightClick", "doubleClick", "scroll"
     let x: Double    // Normalized 0.0 ... 1.0
     let y: Double    // Normalized 0.0 ... 1.0
     let deltaX: Double?
     let deltaY: Double?
+
+    /// The largest scroll step, in pixels, one request can ask for.
+    static let maxScrollDelta: Double = 10_000
+
+    /// The payload as it may be injected, or nil when any number in it is not finite. The position is
+    /// held to the canvas and the scroll deltas to `maxScrollDelta`. Everything a viewer sends goes
+    /// through here: the numbers come straight off the network.
+    func sanitized() -> TouchEventPayload? {
+        guard x.isFinite, y.isFinite, deltaX?.isFinite ?? true, deltaY?.isFinite ?? true else { return nil }
+        return TouchEventPayload(
+            type: type,
+            x: min(1, max(0, x)),
+            y: min(1, max(0, y)),
+            deltaX: deltaX.map(Self.clampedDelta),
+            deltaY: deltaY.map(Self.clampedDelta)
+        )
+    }
+
+    /// A scroll delta as the whole number of pixels a scroll event takes. Never traps: a value that
+    /// is not finite scrolls nothing, and anything else is held to `maxScrollDelta` first.
+    static func scrollPixels(_ delta: Double?) -> Int32 {
+        guard let delta, delta.isFinite else { return 0 }
+        return Int32(exactly: clampedDelta(delta).rounded()) ?? 0
+    }
+
+    private static func clampedDelta(_ delta: Double) -> Double {
+        min(maxScrollDelta, max(-maxScrollDelta, delta))
+    }
+
+    /// Reads a touch request: the query form the viewer page sends (`t`, `x`, `y`, `dx`, `dy`), or
+    /// else a JSON body. Nil when it is incomplete or carries a number that is not finite.
+    static func parse(_ request: ParsedHTTPRequest) -> TouchEventPayload? {
+        if let type = request.queryItems["t"],
+           let x = Double(request.queryItems["x"] ?? ""),
+           let y = Double(request.queryItems["y"] ?? "") {
+            var deltas: [Double?] = []
+            for key in ["dx", "dy"] {
+                guard let raw = request.queryItems[key] else {
+                    deltas.append(nil)
+                    continue
+                }
+                // A delta that is there but isn't a number is a bad request, not a missing delta.
+                guard let value = Double(raw) else { return nil }
+                deltas.append(value)
+            }
+            return TouchEventPayload(type: type, x: x, y: y, deltaX: deltas[0], deltaY: deltas[1]).sanitized()
+        }
+        guard !request.body.isEmpty,
+              let payload = try? JSONDecoder().decode(TouchEventPayload.self, from: request.body) else {
+            return nil
+        }
+        return payload.sanitized()
+    }
 }
 
 // MARK: - Diagnostic Log Entry

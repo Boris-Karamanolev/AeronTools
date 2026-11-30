@@ -36,16 +36,25 @@ nonisolated final class ScreenCapturePipeline: NSObject, SCStreamOutput, SCStrea
     private var framesInWindow: Int = 0
     private var measuredFPS: Double = 0
 
-    /// Invoked immediately on `sampleQueue` whenever a new JPEG frame is encoded.
-    var onEncodedFrame: (@Sendable (Data, UInt64) -> Void)?
-    /// Returns `true` while a browser is watching. With no viewers, frames are kept raw and only encoded
-    /// when one is requested, so an idle session costs almost nothing.
-    var hasActiveViewers: (@Sendable () -> Bool)?
-    /// Returns `true` when the local macOS Settings window preview is visible and needs a `CGImage`.
-    var shouldGeneratePreview: (@Sendable () -> Bool)?
-    /// Invoked periodically (~0.75s) with telemetry and an optional downscaled preview `CGImage`.
-    var onPreviewFrame: (@Sendable (CGImage?, Double, Int) -> Void)?
-    var onError: (@Sendable (String) -> Void)?
+    /// What the pipeline reports and asks while it runs. Fixed when it is created, so the capture queue
+    /// can call them without a lock.
+    struct Callbacks: Sendable {
+        /// Invoked immediately on `sampleQueue` whenever a new JPEG frame is encoded.
+        var onEncodedFrame: (@Sendable (Data, UInt64) -> Void)?
+        /// Returns `true` while a browser is watching. With no viewers, frames are kept raw and only encoded
+        /// when one is requested, so an idle session costs almost nothing.
+        var hasActiveViewers: (@Sendable () -> Bool)?
+        /// Returns `true` when the local macOS Settings window preview is visible and needs a `CGImage`.
+        var shouldGeneratePreview: (@Sendable () -> Bool)?
+        /// Invoked periodically (~0.75s) with telemetry and an optional downscaled preview `CGImage`.
+        var onPreviewFrame: (@Sendable (CGImage?, Double, Int) -> Void)?
+        /// The system ended the capture on its own: the display went away, the user stopped the
+        /// recording from the menu bar, or the capture failed. Not called for `stop()`. The pipeline
+        /// keeps serving its last frame but will never produce another.
+        var onCaptureStopped: (@Sendable (ScreenCapturePipeline, String) -> Void)?
+    }
+
+    private let callbacks: Callbacks
 
     var jpegQuality: Double {
         get {
@@ -65,8 +74,10 @@ nonisolated final class ScreenCapturePipeline: NSObject, SCStreamOutput, SCStrea
         width: Int,
         height: Int,
         fps: Int,
-        jpegQuality: Double
+        jpegQuality: Double,
+        callbacks: Callbacks = Callbacks()
     ) {
+        self.callbacks = callbacks
         self.targetDisplayID = targetDisplayID
         self.width = width
         self.height = height
@@ -154,9 +165,14 @@ nonisolated final class ScreenCapturePipeline: NSObject, SCStreamOutput, SCStrea
 
         let newStream = SCStream(filter: filter, configuration: config, delegate: self)
         try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
-        try await newStream.startCapture()
-
+        // Known before it starts, so a capture that dies right after starting is still recognised as ours.
         setStream(newStream)
+        do {
+            try await newStream.startCapture()
+        } catch {
+            _ = forgetStream(newStream)
+            throw error
+        }
     }
 
     func stop() async {
@@ -183,6 +199,16 @@ nonisolated final class ScreenCapturePipeline: NSObject, SCStreamOutput, SCStrea
         }
     }
 
+    /// Forgets `candidate` if it is the running stream. False when it was already stopped or replaced.
+    private func forgetStream(_ candidate: SCStream) -> Bool {
+        frameLock.withLock {
+            guard stream === candidate else { return false }
+            stream = nil
+            pendingPixelBuffer = nil
+            return true
+        }
+    }
+
     // MARK: - SCStreamOutput
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {
@@ -204,7 +230,7 @@ nonisolated final class ScreenCapturePipeline: NSObject, SCStreamOutput, SCStrea
 
         // JPEG encoding is the expensive part, so skip it entirely while no browser is watching.
         var jpegData: Data?
-        if hasActiveViewers?() ?? true {
+        if callbacks.hasActiveViewers?() ?? true {
             guard let encoded = encodeJPEG(ciImage, quality: self.jpegQuality) else { return }
             jpegData = encoded
         }
@@ -241,12 +267,12 @@ nonisolated final class ScreenCapturePipeline: NSObject, SCStreamOutput, SCStrea
 
         // Wake any long-polling or MJPEG clients immediately without waiting for a poll timer.
         if let jpegData {
-            onEncodedFrame?(jpegData, newIndex)
+            callbacks.onEncodedFrame?(jpegData, newIndex)
         }
 
         if shouldUpdateTelemetry {
             var previewCG: CGImage?
-            if shouldGeneratePreview?() ?? false {
+            if callbacks.shouldGeneratePreview?() ?? false {
                 let extent = ciImage.extent
                 let maxPreviewWidth: CGFloat = 224.0
                 let scaleFactor = extent.width > maxPreviewWidth ? (maxPreviewWidth / extent.width) : 1.0
@@ -255,12 +281,14 @@ nonisolated final class ScreenCapturePipeline: NSObject, SCStreamOutput, SCStrea
                     : ciImage
                 previewCG = ciContext.createCGImage(thumbCI, from: thumbCI.extent)
             }
-            onPreviewFrame?(previewCG, currentFPS, byteCount)
+            callbacks.onPreviewFrame?(previewCG, currentFPS, byteCount)
         }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        onError?(error.localizedDescription)
+        // A stream that `stop()` took, or that failed to start, is not news to anyone.
+        guard forgetStream(stream) else { return }
+        callbacks.onCaptureStopped?(self, error.localizedDescription)
     }
 
     // MARK: - Standby / Diagnostic Frame Generator
