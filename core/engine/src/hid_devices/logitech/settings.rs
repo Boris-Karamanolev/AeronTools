@@ -203,6 +203,13 @@ impl HidManager {
         accessory_store::save(&self.state, &self.stored);
     }
 
+    /// Reads the keyboard's live state from the session on `path`, if there is one.
+    fn live_keyboard<R>(&self, path: &str, read: impl FnOnce(&crate::hid_input::KeyboardLive) -> R) -> Option<R> {
+        let session = self.sessions.iter().find(|session| session.path == path)?;
+        let live = session.state.live();
+        live.keyboard.as_ref().map(read)
+    }
+
     pub fn set_mx_keyboard_backlight(
         &mut self,
         enabled: bool,
@@ -214,14 +221,26 @@ impl HidManager {
     ) {
         let level = level.clamp(1, 7);
         let duration_seconds = duration_seconds.clamp(5, 600);
-        let kb = &self.state.mx_keyboard;
+        // A change is one from what the snapshot shows: with a session, its live reading of the
+        // keyboard. `self.state` is only refreshed by a scan, and a scan leaves a path alone once
+        // a session owns it, so it misses what the keyboard changed itself and everything about a
+        // keyboard that was asleep at the first scan.
+        let kb = self.snapshot().mx_keyboard;
+        // What the session hasn't read from the keyboard yet can't be called unchanged.
+        let (config_known, effect_known) = match &self.mx_keyboard_path {
+            Some((path, _)) if self.session_interest(path).is_some() => self
+                .live_keyboard(path, |keyboard| (keyboard.backlight.is_some(), keyboard.backlight_effect.is_some()))
+                .unwrap_or((false, false)),
+            _ => (true, true),
+        };
         let duration_changed = kb.duration_seconds != duration_seconds;
-        let config_changed = kb.backlight_enabled != enabled
+        let config_changed = !config_known
+            || kb.backlight_enabled != enabled
             || kb.automatic_brightness != auto_brightness
             || kb.battery_saving != battery_saving
             || kb.backlight_level != level
             || duration_changed;
-        let effect_changed = kb.backlight_effect != effect;
+        let effect_changed = !effect_known || kb.backlight_effect != effect;
         self.state.mx_keyboard.backlight_enabled = enabled;
         self.state.mx_keyboard.automatic_brightness = auto_brightness;
         self.state.mx_keyboard.battery_saving = battery_saving;
@@ -305,7 +324,13 @@ impl HidManager {
         accessory_store::save(&self.state, &self.stored);
         if let Some((ref path, dev_idx)) = self.mx_keyboard_path.clone() {
             if self.session_interest(path).is_some() {
-                let host = self.state.mx_keyboard.current_host.unwrap_or(0);
+                // The host the session last read: the keyboard may have been switched to another
+                // since the scan that filled `self.state`.
+                let host = self
+                    .live_keyboard(path, |keyboard| keyboard.current_host)
+                    .flatten()
+                    .or(self.state.mx_keyboard.current_host)
+                    .unwrap_or(0);
                 self.update_live(path, move |live| {
                     if let Some(keyboard) = live.keyboard.as_mut() {
                         keyboard.fn_standard = Some(standard_fn);
