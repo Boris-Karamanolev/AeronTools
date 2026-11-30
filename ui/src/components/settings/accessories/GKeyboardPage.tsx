@@ -21,26 +21,36 @@ export function GKeyboardPage({ acc }: SettingsPageProps) {
       return aeronApi.setGKeyboardLighting(brightness, lighting);
     });
 
+  // No effects: the keyboard's onboard profile keeps the lighting, and only brightness is the
+  // app's to set.
+  const offersEffects = acc.logitechGKeyboard.supportedEffects.length > 0;
+
   return (
     <>
       <SettingsSection
         title="Lighting"
-        footer="Quit G HUB so it doesn't overwrite onboard effects."
+        footer={
+          offersEffects
+            ? "Quit G HUB so it doesn't overwrite onboard effects."
+            : "Lighting effects on this keyboard are controlled by its onboard profile."
+        }
       >
-        <LabeledRow title="Effect">
-          <MacSelect<RgbEffect>
-            value={acc.logitechGKeyboard.lighting.effect}
-            options={acc.logitechGKeyboard.supportedEffects.map((e) => ({
-              value: e,
-              label: RGB_EFFECT_LABELS[e] ?? e,
-            }))}
-            onChange={(effect) =>
-              setLighting({ effect })
-            }
-          />
-        </LabeledRow>
+        {offersEffects && (
+          <LabeledRow title="Effect">
+            <MacSelect<RgbEffect>
+              value={acc.logitechGKeyboard.lighting.effect}
+              options={acc.logitechGKeyboard.supportedEffects.map((e) => ({
+                value: e,
+                label: RGB_EFFECT_LABELS[e] ?? e,
+              }))}
+              onChange={(effect) =>
+                setLighting({ effect })
+              }
+            />
+          </LabeledRow>
+        )}
 
-        {rgbEffectUsesColor(acc.logitechGKeyboard.lighting.effect) && (
+        {offersEffects && rgbEffectUsesColor(acc.logitechGKeyboard.lighting.effect) && (
           <ColorPickerRow
             title="Color"
             hex={rgbToHex(
@@ -54,7 +64,7 @@ export function GKeyboardPage({ acc }: SettingsPageProps) {
           />
         )}
 
-        {rgbEffectUsesSpeed(acc.logitechGKeyboard.lighting.effect) && (
+        {offersEffects && rgbEffectUsesSpeed(acc.logitechGKeyboard.lighting.effect) && (
           <LevelSliderRow
             title="Speed"
             value={acc.logitechGKeyboard.lighting.speed}

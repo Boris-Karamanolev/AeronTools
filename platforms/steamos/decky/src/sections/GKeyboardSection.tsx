@@ -17,10 +17,9 @@ export function GKeyboardSection({ state, compose, sendImmediate, sendThrottled 
   // with the changes still on their way.
   const lightingBody = (patch: Partial<GKeyboardLighting>) =>
     gKeyboardLightingFields(compose(LIGHTING_PATH, readGKeyboardLighting, patch));
-  const gKeyboardEffects: RgbEffect[] =
-    acc.logitechGKeyboard.supportedEffects.length > 0
-      ? acc.logitechGKeyboard.supportedEffects
-      : ["off", "fixed", "breathing", "colorCycle", "colorWave"];
+  // No effects: the keyboard's onboard profile keeps the lighting, and only brightness is the
+  // panel's to set.
+  const gKeyboardEffects: RgbEffect[] = acc.logitechGKeyboard.supportedEffects;
 
   return (
     <PanelSection title={acc.logitechGKeyboard.name}>
@@ -64,33 +63,41 @@ export function GKeyboardSection({ state, compose, sendImmediate, sendThrottled 
           }
         />
       </PanelSectionRow>
-      <PanelSectionRow>
-        <DropdownItem
-          label="RGB Effect"
-          rgOptions={gKeyboardEffects.map((effect) => ({
-            data: effect,
-            label: RGB_EFFECT_LABELS[effect] ?? effect,
-          }))}
-          selectedOption={acc.logitechGKeyboard.lighting.effect}
-          onChange={(opt) => {
-            const lighting = { ...acc.logitechGKeyboard.lighting, effect: opt.data };
-            sendImmediate(
-              LIGHTING_PATH,
-              lightingBody({ effect: opt.data }),
-              (prev) => ({
-                ...prev,
-                accessories: {
-                  ...prev.accessories,
-                  logitechGKeyboard: {
-                    ...prev.accessories.logitechGKeyboard,
-                    lighting,
+      {gKeyboardEffects.length === 0 ? (
+        <PanelSectionRow>
+          <div style={{ fontSize: "12px", opacity: 0.85, lineHeight: 1.4 }}>
+            Lighting effects on this keyboard are controlled by its onboard profile.
+          </div>
+        </PanelSectionRow>
+      ) : (
+        <PanelSectionRow>
+          <DropdownItem
+            label="RGB Effect"
+            rgOptions={gKeyboardEffects.map((effect) => ({
+              data: effect,
+              label: RGB_EFFECT_LABELS[effect] ?? effect,
+            }))}
+            selectedOption={acc.logitechGKeyboard.lighting.effect}
+            onChange={(opt) => {
+              const lighting = { ...acc.logitechGKeyboard.lighting, effect: opt.data };
+              sendImmediate(
+                LIGHTING_PATH,
+                lightingBody({ effect: opt.data }),
+                (prev) => ({
+                  ...prev,
+                  accessories: {
+                    ...prev.accessories,
+                    logitechGKeyboard: {
+                      ...prev.accessories.logitechGKeyboard,
+                      lighting,
+                    },
                   },
-                },
-              })
-            );
-          }}
-        />
-      </PanelSectionRow>
+                })
+              );
+            }}
+          />
+        </PanelSectionRow>
+      )}
     </PanelSection>
   );
 }

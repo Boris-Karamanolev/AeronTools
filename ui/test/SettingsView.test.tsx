@@ -245,6 +245,42 @@ describe("SettingsView", () => {
     });
   });
 
+  describe("G keyboard", () => {
+    const ONBOARD_NOTE = "Lighting effects on this keyboard are controlled by its onboard profile.";
+
+    function withEffects(supportedEffects: AppSnapshot["accessories"]["logitechGKeyboard"]["supportedEffects"]) {
+      const snapshot = makeSnapshot();
+      return {
+        ...snapshot,
+        accessories: {
+          ...snapshot.accessories,
+          logitechGKeyboard: { ...snapshot.accessories.logitechGKeyboard, supportedEffects },
+        },
+      };
+    }
+
+    it("offers the effect, its color and the brightness", async () => {
+      await renderSettings({ tab: "accessories", accessory: "logitechGKeyboard" });
+      expect(screen.getByText("Effect")).toBeInTheDocument();
+      expect(screen.getByText("Color")).toBeInTheDocument();
+      expect(screen.getByText("Brightness")).toBeInTheDocument();
+      expect(screen.queryByText(ONBOARD_NOTE)).not.toBeInTheDocument();
+    });
+
+    it("keeps only the brightness when the onboard profile controls the effects", async () => {
+      await renderSettings({
+        snapshot: withEffects([]),
+        tab: "accessories",
+        accessory: "logitechGKeyboard",
+      });
+      expect(screen.queryByText("Effect")).not.toBeInTheDocument();
+      expect(screen.queryByText("Color")).not.toBeInTheDocument();
+      expect(screen.queryByText("Speed")).not.toBeInTheDocument();
+      expect(screen.getByText("Brightness")).toBeInTheDocument();
+      expect(screen.getByText(ONBOARD_NOTE)).toBeInTheDocument();
+    });
+  });
+
   describe("a control sends its change to the backend", () => {
     it("updates a preference, and shows the state the backend answers with", async () => {
       const { backend, snapshot } = await renderSettings({ tab: "general" });
