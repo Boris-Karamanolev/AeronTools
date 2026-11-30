@@ -4,6 +4,9 @@
 // from each other.
 import type { ActionFields, AppSnapshot, RgbColor, RgbEffect, TriggerSettings } from "./types";
 
+/** The Razer dock's brightness and effect. A null half is left as the dock has it. */
+export type RazerDockLighting = ActionFields<"setRazerDockLighting">;
+
 export type KeychronSettings = ActionFields<"setKeychronSettings">;
 export type MxBacklight = Required<ActionFields<"setMxKeyboardBacklight">>;
 export type SmartShift = ActionFields<"setMxMasterSmartShift">;
@@ -71,4 +74,13 @@ export function gKeyboardLightingFields({
   ...lighting
 }: GKeyboardLighting): ActionFields<"setGKeyboardLighting"> {
   return { brightness, lighting };
+}
+
+/**
+ * A Razer dock write that changes nothing, for a change to be patched onto. It doesn't read the
+ * snapshot: the half the user didn't touch is sent as null and not as the value on screen, which
+ * for a dock that hasn't reported its lighting is only a default.
+ */
+export function razerLightingUnchanged(): RazerDockLighting {
+  return { brightness: null, lighting: null };
 }

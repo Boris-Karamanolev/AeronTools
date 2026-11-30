@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readKeychron, readMxBacklight } from "../../../../ui/src/compositeSettings";
-import type { AppSnapshot, KeychronM3MiniState } from "../../../../ui/src/types";
+import { razerLightingUnchanged, readKeychron, readMxBacklight } from "../../../../ui/src/compositeSettings";
+import type { AppSnapshot, KeychronM3MiniState, RazerLighting } from "../../../../ui/src/types";
 import { makeSnapshot } from "../../../../ui/test/fixtures";
 import { getState, postAction } from "../src/api";
 import { displayPath } from "../src/routes";
@@ -20,6 +20,7 @@ const BRIGHTNESS = displayPath(DELL, "brightness");
 const VOLUME = displayPath(DELL, "volume");
 const KEYCHRON = "/api/accessories/keychron";
 const BACKLIGHT = "/api/accessories/mx-keyboard/backlight";
+const RAZER = "/api/accessories/razer-dock";
 
 const brightnessOf = (s: AppSnapshot | null) => s?.displays.find((d) => d.id === DELL)?.brightness;
 const withBrightness = (level: number): Patch => (prev) => ({
@@ -376,6 +377,82 @@ describe("useDaemonState", () => {
         );
       });
       expect(mockPostAction).toHaveBeenLastCalledWith(BACKLIGHT, { ...backlight, level: 6, batterySaving: false });
+    });
+  });
+
+  // The dock's brightness and effect share one route, as RazerDockSection sends them.
+  describe("the Razer dock's brightness and effect", () => {
+    type Hook = { current: ReturnType<typeof useDaemonState> };
+    const wave: RazerLighting = { ...makeSnapshot().accessories.razerDock.lighting!, mode: "wave" };
+    const setEffect = (result: Hook, lighting: RazerLighting) =>
+      result.current.sendImmediate(RAZER, result.current.compose(RAZER, razerLightingUnchanged, { lighting }));
+    const dragBrightness = (result: Hook, brightness: number) =>
+      result.current.sendThrottled(
+        "razer-dock-br",
+        RAZER,
+        result.current.compose(RAZER, razerLightingUnchanged, { brightness }),
+        (s) => s
+      );
+
+    it("sends only the half that changed", async () => {
+      const { result } = await mountWithState();
+      mockPostAction.mockResolvedValue(makeSnapshot());
+
+      act(() => setEffect(result, wave));
+      expect(mockPostAction).toHaveBeenLastCalledWith(RAZER, { brightness: null, lighting: wave });
+      await advance(0);
+
+      act(() => dragBrightness(result, 128));
+      await advance(50);
+      expect(mockPostAction).toHaveBeenLastCalledWith(RAZER, { brightness: 128, lighting: null });
+    });
+
+    it("keeps a brightness that an effect change replaced in the queue", async () => {
+      const { result } = await mountWithState();
+      const held = holdPosts();
+
+      // A first brightness is on its way to the dock.
+      act(() => dragBrightness(result, 64));
+      await advance(50);
+      expect(mockPostAction).toHaveBeenCalledExactlyOnceWith(RAZER, { brightness: 64, lighting: null });
+
+      // The drag ends on 128, which waits behind it, and then the effect is changed.
+      act(() => dragBrightness(result, 128));
+      await advance(50);
+      act(() => setEffect(result, wave));
+      expect(mockPostAction).toHaveBeenCalledTimes(1);
+
+      held[0].resolve(makeSnapshot());
+      await advance(0);
+      expect(mockPostAction).toHaveBeenCalledTimes(2);
+      expect(mockPostAction).toHaveBeenLastCalledWith(RAZER, { brightness: 128, lighting: wave });
+    });
+
+    it("keeps an effect that a brightness drag replaced in the queue", async () => {
+      const { result } = await mountWithState();
+      const held = holdPosts();
+
+      act(() => setEffect(result, { ...wave, mode: "spectrum" }));
+      act(() => setEffect(result, wave));
+      act(() => dragBrightness(result, 200));
+      await advance(50);
+      expect(mockPostAction).toHaveBeenCalledTimes(1);
+
+      held[0].resolve(makeSnapshot());
+      await advance(0);
+      expect(mockPostAction).toHaveBeenCalledTimes(2);
+      expect(mockPostAction).toHaveBeenLastCalledWith(RAZER, { brightness: 200, lighting: wave });
+    });
+
+    it("keeps an effect changed while a brightness is still held back by the throttle", async () => {
+      const { result } = await mountWithState();
+      mockPostAction.mockResolvedValue(makeSnapshot());
+
+      act(() => {
+        dragBrightness(result, 128);
+        setEffect(result, wave);
+      });
+      expect(mockPostAction).toHaveBeenCalledExactlyOnceWith(RAZER, { brightness: 128, lighting: wave });
     });
   });
 
