@@ -13,7 +13,9 @@ use aeron_protocols::logitech_keyboard::{self, RgbColor, RgbEffect, RgbLighting}
 use hidapi::{BusType, HidResult};
 
 use super::{default_accessories_snapshot, ChangeHook, HidManager, ScanSeen};
-use crate::hid_input::{GKeyboardLive, GLighting, G_LIGHTING_ANSWER_QUIET};
+use crate::hid_input::{
+    GKeyboardLive, GLighting, G_LIGHTING_ANSWERS_PER_WINDOW, G_LIGHTING_ANSWER_QUIET, G_LIGHTING_ANSWER_WINDOW,
+};
 use crate::hid_transport::replay::Scripted;
 use crate::hid_transport::HidTransport;
 use crate::input_session::{DeviceRuntime, Interest, PathSession};
@@ -421,6 +423,34 @@ fn a_burst_of_lighting_requests_is_answered_once_with_the_chosen_effect() {
 }
 
 #[test]
+fn a_keyboard_that_keeps_asking_is_answered_a_few_times_then_left() {
+    // A G515 whose onboard profile keeps the lighting can ask after every answer. Answering each
+    // time kept the app and the keyboard busy; a few answers a minute is the most it gets.
+    let mut keyboard = GKeyboardLive::new(KEYBOARD);
+    keyboard.rgb_feature = Some(RGB_EFFECTS);
+    keyboard.game_mode_feature = Some(GAME_MODE);
+    keyboard.chosen = Some(chosen(RgbEffect::Fixed));
+    let start = std::time::Instant::now();
+    let step = G_LIGHTING_ANSWER_QUIET + Duration::from_millis(100);
+    let mut request = vec![0u8; 20];
+    request[..5].copy_from_slice(&LIGHTING_REQUEST);
+    let answered: Vec<bool> = (0..6u32)
+        .map(|n| keyboard.handle_report(&request, start + step * n).reapply_effect)
+        .collect();
+    let expected: Vec<bool> = (0..6).map(|n| n < G_LIGHTING_ANSWERS_PER_WINDOW).collect();
+    assert_eq!(answered, expected);
+
+    // The Game Mode key still puts the lighting back.
+    let mut game_mode_on = vec![0u8; 20];
+    game_mode_on[..5].copy_from_slice(&[0x11, KEYBOARD, GAME_MODE, 0x00, 0x01]);
+    assert!(keyboard.handle_report(&game_mode_on, start + step * 6).reapply_effect);
+
+    // A minute on, the keyboard's requests are answered again.
+    let later = start + step * 6 + G_LIGHTING_ANSWER_WINDOW;
+    assert!(keyboard.handle_report(&request, later).reapply_effect);
+}
+
+#[test]
 fn lighting_requests_go_unanswered_while_the_user_has_chosen_no_lighting() {
     let listening = Listening::start(&Arc::new(AtomicBool::new(false)));
     for _ in 0..3 {
@@ -528,5 +558,6 @@ fn a_recorded_burst_is_answered_at_its_start_and_while_it_keeps_on() {
         .into_iter()
         .filter(|ms| keyboard.handle_report(&report, start + Duration::from_millis(*ms)).reapply_effect)
         .collect();
-    assert_eq!(answered, [0, 970, 1970, 3967]);
+    // Answered at the start and while it keeps on, up to the cap on answers per minute.
+    assert_eq!(answered, [0, 970, 1970]);
 }
