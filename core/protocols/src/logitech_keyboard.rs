@@ -171,6 +171,12 @@ pub enum RgbEffect {
 }
 
 impl RgbEffect {
+    /// Whether the app offers this effect on a G keyboard. Off isn't: brightness turns the
+    /// lighting off.
+    pub fn is_offered(self) -> bool {
+        self != Self::Off
+    }
+
     pub fn from_u16(val: u16) -> Option<Self> {
         match val {
             0x0000 => Some(Self::Off),
@@ -210,6 +216,13 @@ pub struct RgbLighting {
 }
 
 impl RgbLighting {
+    /// This lighting with an effect the app offers: an Off saved by an older version, which
+    /// offered it, is shown and sent as Fixed.
+    pub fn offered(self) -> Self {
+        let effect = if self.effect.is_offered() { self.effect } else { RgbEffect::Fixed };
+        Self { effect, ..self }
+    }
+
     pub fn period_milliseconds(&self) -> u16 {
         let clamped = self.speed.clamp(1, 10) as u16;
         let base = 11_000 - clamped * 1_000;
@@ -344,6 +357,15 @@ mod game_mode_tests {
         // Another device's, and another feature's.
         assert!(!is_lighting_request(&long([0x11, 0x02, RGB_EFFECTS, 0x10, 0x00]), 1, RGB_EFFECTS));
         assert!(!is_lighting_request(&long([0x11, 0x01, GAME_MODE, 0x10, 0x00]), 1, RGB_EFFECTS));
+    }
+
+    #[test]
+    fn off_is_not_offered_and_a_saved_off_becomes_fixed() {
+        assert!(!RgbEffect::Off.is_offered());
+        let saved = RgbLighting { effect: RgbEffect::Off, color: RgbColor::WHITE, speed: 3 };
+        assert_eq!(saved.offered(), RgbLighting { effect: RgbEffect::Fixed, ..saved });
+        let wave = RgbLighting { effect: RgbEffect::ColorWave, ..saved };
+        assert_eq!(wave.offered(), wave);
     }
 }
 

@@ -379,6 +379,7 @@ impl HidManager {
     }
 
     pub fn set_g_keyboard_lighting(&mut self, brightness: u16, lighting: RgbLighting) {
+        let lighting = lighting.offered();
         // Re-send the effect when it changed, or when it was picked again (brightness unchanged):
         // that's how the user takes lighting back after the keyboard fell back to onboard. Not on
         // brightness drags, which would restart animated effects every tick.

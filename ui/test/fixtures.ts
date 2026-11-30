@@ -175,7 +175,7 @@ export function makeSnapshot(overrides: Partial<AppSnapshot> = {}): AppSnapshot 
         brightness: 80,
         maxBrightness: 100,
         lighting: { effect: "fixed", color: { red: 0, green: 180, blue: 255 }, speed: 50 },
-        supportedEffects: ["off", "fixed", "breathing", "colorCycle", "colorWave"],
+        supportedEffects: ["fixed", "breathing", "colorCycle", "colorWave"],
         gameModeOn: false,
       },
       keychronM3Mini: {
