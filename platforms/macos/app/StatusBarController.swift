@@ -186,10 +186,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         let popover = NSPopover()
         popover.behavior = .transient
         popover.delegate = self
-        let hostingController = NSHostingController(rootView: ContentView())
-        // Size the popover to the SwiftUI content so it grows with the number of monitors.
-        hostingController.sizingOptions = .preferredContentSize
-        popover.contentViewController = hostingController
+        // The content is built when the popover opens and released when it closes (popoverDidClose).
         self.popover = popover
     }
 
@@ -262,6 +259,12 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             WirelessDisplayManager.shared.refreshPermissions()
             WirelessDisplayManager.shared.refreshNetworkInterfaces()
             Task { await GameModeManager.shared.refreshStatus() }
+            if popover.contentViewController == nil {
+                let hostingController = NSHostingController(rootView: ContentView())
+                // Size the popover to the SwiftUI content so it grows with the number of monitors.
+                hostingController.sizingOptions = .preferredContentSize
+                popover.contentViewController = hostingController
+            }
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
@@ -290,5 +293,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
     public func popoverDidClose(_ notification: Notification) {
         updateTelemetry()
+        // A closed popover's SwiftUI content would still re-lay itself out on every model change.
+        popover?.contentViewController = nil
     }
 }
