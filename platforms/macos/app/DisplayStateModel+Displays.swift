@@ -59,12 +59,11 @@ extension DisplayStateModel {
                 isBuiltinTurnedOff = turnedOff
             }
         }
-        // The monitors the built-in screen was turned off for. Refreshed whenever a monitor is active, so one that
-        // comes back under a new display ID (after sleep or a reconnect) still counts as present. Also seeded when
-        // empty: the panel may already be off at launch (e.g. left off by a killed previous run).
-        let activeIDs = Set(detected.map(\.id).filter { isDisplayActive($0) })
-        if !isBuiltinTurnedOff || realExternalIDs.isEmpty || !activeIDs.isEmpty {
-            realExternalIDs = isBuiltinTurnedOff && !activeIDs.isEmpty ? activeIDs : Set(detected.map(\.id))
+        // The monitors the built-in screen is off for: recorded while it is on, so the placeholder display macOS
+        // adds once the panel is off and the last monitor is unplugged is never one of them. Also seeded when empty:
+        // the panel may already be off at launch (e.g. left off by a killed previous run).
+        if !isBuiltinTurnedOff || knownMonitors.isEmpty {
+            knownMonitors = Set(detected.map { MonitorIdentity(displayID: $0.id) })
         }
 
         // Also covers launch with a monitor already attached, where no "display added" event arrives.
@@ -198,14 +197,25 @@ extension DisplayStateModel {
             externalCount: UInt32(externalDisplays.count),
             previousExternalCount: UInt32(previousExternalCount),
             externalAdded: externalAdded,
-            knownExternalsRecorded: !realExternalIDs.isEmpty,
-            anyKnownExternalActive: realExternalIDs.contains { isDisplayActive($0) },
+            knownExternalsRecorded: !knownMonitors.isEmpty,
+            anyKnownExternalActive: externalDisplays.contains {
+                isDisplayActive($0.id) && knownMonitors.contains(MonitorIdentity(displayID: $0.id))
+            },
             virtualDisplayActive: WirelessDisplayManager.shared.hasActiveVirtualDisplay,
             transitioning: isTransitioning
         )
-        switch displayBuiltinAction(observation: observation, autoTurnOff: autoTurnOffBuiltin) {
+        let action = displayBuiltinAction(observation: observation, autoTurnOff: autoTurnOffBuiltin)
+        // One line per decision that differs from the last, so a plug or unplug can be read back afterwards.
+        let summary = "Built-in screen: \(action) (off \(observation.builtinOff), externals \(observation.externalCount) "
+            + "was \(observation.previousExternalCount), added \(observation.externalAdded), "
+            + "known \(observation.knownExternalsRecorded) active \(observation.anyKnownExternalActive), "
+            + "transitioning \(observation.transitioning), auto \(autoTurnOffBuiltin))"
+        if summary != lastBuiltinDecision {
+            lastBuiltinDecision = summary
+            dlog(summary)
+        }
+        switch action {
         case .turnOn:
-            dlog("All external displays disconnected; turning built-in display back on")
             turnOnBuiltin()
         case .turnOff:
             turnOffBuiltinDisplay()
@@ -224,7 +234,10 @@ extension DisplayStateModel {
 
     /// The engine refuses unless an external monitor is active, so this can't leave the Mac without a screen.
     func turnOffBuiltinDisplay() {
-        guard canTurnOffBuiltin, !isTransitioning else { return }
+        guard canTurnOffBuiltin, !isTransitioning else {
+            dlog("Built-in screen: not turned off (can \(canTurnOffBuiltin), transitioning \(isTransitioning))")
+            return
+        }
         isTransitioning = true
 
         if SharedCoreEngine.shared.switchBuiltinDisplay(false) {
