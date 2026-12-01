@@ -55,7 +55,7 @@ impl HidManager {
                 None => return,
             }
         }
-        let Some(dev) = self.open_path(path) else {
+        let Some(dev) = self.take_probe_handle(path) else {
             return;
         };
         // No session reads this device's link changes or battery, so ask again later.
@@ -73,6 +73,7 @@ impl HidManager {
             let _ = dev.write(&hidpp::ENABLE_RECEIVER_NOTIFICATIONS);
         }
         self.probe_logitech_on(&dev, pid, bus_type, path, product_name, only, seen);
+        self.keep_probe_handle(path, dev);
     }
 
     /// Reads every device on an open Logitech handle: each receiver slot, or the device itself.

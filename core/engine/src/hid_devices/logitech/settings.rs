@@ -383,8 +383,10 @@ impl HidManager {
         // Re-send the effect when it changed, or when it was picked again (brightness unchanged):
         // that's how the user takes lighting back after the keyboard fell back to onboard. Not on
         // brightness drags, which would restart animated effects every tick.
-        let resend_effect = self.state.logitech_g_keyboard.lighting != lighting
-            || self.state.logitech_g_keyboard.brightness == brightness;
+        let lighting_changed = self.state.logitech_g_keyboard.lighting != lighting;
+        let brightness_changed = self.state.logitech_g_keyboard.brightness != brightness;
+        let picked_again = !lighting_changed && !brightness_changed;
+        let resend_effect = lighting_changed || !brightness_changed;
         self.state.logitech_g_keyboard.brightness = brightness;
         self.state.logitech_g_keyboard.lighting = lighting;
         self.stored.g_lighting = true;
@@ -398,9 +400,18 @@ impl HidManager {
             self.update_live(path, move |live| {
                 if let Some(keyboard) = live.g_keyboard.as_mut() {
                     keyboard.chosen = Some(chosen);
+                    // Picking the same lighting again also takes it back if the keyboard dropped
+                    // it (the take-over only reads the keyboard if it didn't). A colour drag
+                    // sends just the effect, as G HUB does.
+                    keyboard.lighting_held &= !picked_again;
                 }
             });
-            self.enqueue(path, DeviceWrite::GKeyboardLighting { brightness: true, effect: resend_effect });
+            let write = DeviceWrite::GKeyboardLighting {
+                brightness: brightness_changed || picked_again,
+                effect: resend_effect,
+                activity: None,
+            };
+            self.enqueue(path, write);
             return;
         }
         if let Some(dev) = self.open_path(path) {
@@ -414,8 +425,9 @@ impl HidManager {
             .is_some_and(|interest| interest.g_keyboard == Some(dev_idx))
     }
 
-    /// Writes the brightness and, with `send_effect`, takes host lighting control and sends the
-    /// effect. Only while no session follows the keyboard.
+    /// Writes the brightness and, with `send_effect`, takes host lighting control (if the
+    /// keyboard doesn't report it held already) and sends the effect. Only while no session
+    /// follows the keyboard, so nothing answers its activity events.
     fn write_g_keyboard_lighting(
         &self,
         dev: &dyn HidTransport,
@@ -434,6 +446,7 @@ impl HidManager {
         }
         if let Some(feature) = Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_RGB_EFFECTS) {
             let indices = &self.g_keyboard_effect_indices;
+            writes::take_g_lighting_control(dev, Self::hidpp_request, dev_idx, feature);
             writes::write_g_keyboard_effect(dev, Self::hidpp_request, dev_idx, feature, indices, lighting);
         }
     }
@@ -472,7 +485,7 @@ impl HidManager {
             .clone()
             .filter(|(path, index)| *index == dev_idx && self.follows_g_keyboard(path, dev_idx))
         {
-            self.enqueue(&path, DeviceWrite::GKeyboardLighting { brightness: true, effect: true });
+            self.enqueue(&path, DeviceWrite::GKeyboardLighting { brightness: true, effect: true, activity: None });
             return;
         }
         let keyboard = &self.state.logitech_g_keyboard;

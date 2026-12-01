@@ -93,22 +93,32 @@ fn g_mouse_slider_bursts_keep_only_the_newest_dpi_rate_and_triggers() {
 
 #[test]
 fn g_keyboard_lighting_writes_merge_into_one_that_sends_what_any_of_them_would() {
-    let lighting = |brightness, effect| DeviceWrite::GKeyboardLighting { brightness, effect };
+    let lighting = |brightness, effect, activity| DeviceWrite::GKeyboardLighting { brightness, effect, activity };
     let mut pending = Vec::new();
-    // A brightness drag, the keyboard asking for its effect, then more of the drag.
-    lighting(true, false).queue_into(&mut pending);
+    // A brightness drag, the keyboard reporting itself idle, then more of the drag.
+    lighting(true, false, None).queue_into(&mut pending);
     DeviceWrite::GReportRate(500).queue_into(&mut pending);
-    lighting(false, true).queue_into(&mut pending);
-    lighting(true, false).queue_into(&mut pending);
+    lighting(false, true, Some(false)).queue_into(&mut pending);
+    lighting(true, false, None).queue_into(&mut pending);
     assert_eq!(pending.len(), 2);
     assert!(matches!(pending[0], DeviceWrite::GReportRate(500)));
-    assert!(matches!(pending[1], DeviceWrite::GKeyboardLighting { brightness: true, effect: true }));
+    assert!(matches!(
+        pending[1],
+        DeviceWrite::GKeyboardLighting { brightness: true, effect: true, activity: Some(false) }
+    ));
+
+    // Typed on again before it went out: the answer is to the newest event.
+    lighting(false, true, Some(true)).queue_into(&mut pending);
+    assert!(matches!(pending[1], DeviceWrite::GKeyboardLighting { activity: Some(true), .. }));
 
     // Drag ticks alone never restart the effect.
     let mut pending = Vec::new();
-    lighting(true, false).queue_into(&mut pending);
-    lighting(true, false).queue_into(&mut pending);
-    assert!(matches!(pending[..], [DeviceWrite::GKeyboardLighting { brightness: true, effect: false }]));
+    lighting(true, false, None).queue_into(&mut pending);
+    lighting(true, false, None).queue_into(&mut pending);
+    assert!(matches!(
+        pending[..],
+        [DeviceWrite::GKeyboardLighting { brightness: true, effect: false, activity: None }]
+    ));
 }
 
 fn mx_state() -> SessionState {

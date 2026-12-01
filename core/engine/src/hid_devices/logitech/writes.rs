@@ -98,9 +98,9 @@ pub(crate) fn write_g_keyboard_brightness(
     let _ = request(dev, &hidpp::make_long_packet(index, brightness_feature, 2, SOFTWARE_ID, &params));
 }
 
-/// Takes lighting control from the keyboard's onboard profile (function 5, as G HUB does) and
-/// sends the effect (function 1). Nothing, if the keyboard doesn't list the effect: control isn't
-/// taken without an effect to show.
+/// Sends the effect (RGB Effects function 1) and nothing else, as G HUB does on a colour change.
+/// Nothing, if the keyboard doesn't list the effect. Host control is taken separately, once
+/// (`take_g_lighting_control`).
 pub(crate) fn write_g_keyboard_effect(
     dev: &dyn HidTransport,
     request: Request,
@@ -113,8 +113,22 @@ pub(crate) fn write_g_keyboard_effect(
     let Some(&effect_index) = effect_indices.get(&lighting.effect) else {
         return;
     };
-    let host = hidpp::make_long_packet(index, rgb_feature, 5, SOFTWARE_ID, &logitech_keyboard::HOST_LIGHTING_CONTROL);
-    let _ = request(dev, &host);
     let params = logitech_keyboard::set_rgb_effect_params(G_LIGHTING_ZONE, effect_index, &lighting);
     let _ = request(dev, &hidpp::make_long_packet(index, rgb_feature, 1, SOFTWARE_ID, &params));
+}
+
+/// Takes the lighting from the keyboard's onboard profile, as G HUB does at start-up: reads the
+/// software-control flags and sets them only if the host doesn't hold the lighting already.
+pub(crate) fn take_g_lighting_control(dev: &dyn HidTransport, request: Request, index: u8, rgb_feature: u8) {
+    let read = hidpp::make_long_packet(index, rgb_feature, 5, SOFTWARE_ID, &logitech_keyboard::LIGHTING_CONTROL_READ);
+    let held = request(dev, &read).is_some_and(|reply| logitech_keyboard::is_host_lighting_control(&reply));
+    tracing::debug!(held, "G keyboard: taking lighting control");
+    if !held {
+        write_g_lighting_control(dev, request, index, rgb_feature, logitech_keyboard::LIGHTING_TAKE_OVER);
+    }
+}
+
+/// RGB Effects function 5 with `params`: taking the lighting, or answering an activity event.
+pub(crate) fn write_g_lighting_control(dev: &dyn HidTransport, request: Request, index: u8, rgb_feature: u8, params: [u8; 3]) {
+    let _ = request(dev, &hidpp::make_long_packet(index, rgb_feature, 5, SOFTWARE_ID, &params));
 }

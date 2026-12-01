@@ -37,9 +37,11 @@ pub enum DeviceWrite {
     GReportRate(u16),
     GTriggers(TriggerSettings),
     /// The G keyboard's chosen lighting, as the session holds it when the write runs: the
-    /// brightness, and with `effect`, host lighting control and the effect. The effect is left
-    /// out of brightness drags, since re-sending it restarts animated effects.
-    GKeyboardLighting { brightness: bool, effect: bool },
+    /// brightness, and with `effect`, the effect (taking host lighting control first if the
+    /// session doesn't hold it). The effect is left out of brightness drags, since re-sending it
+    /// restarts animated effects. `activity` is the keyboard's active (`true`) or inactive event
+    /// to answer before the effect.
+    GKeyboardLighting { brightness: bool, effect: bool, activity: Option<bool> },
 }
 
 impl DeviceWrite {
@@ -106,19 +108,22 @@ impl DeviceWrite {
                 pending.retain(|write| !matches!(write, DeviceWrite::GTriggers(_)));
                 pending.push(self);
             }
-            DeviceWrite::GKeyboardLighting { mut brightness, mut effect } => {
+            DeviceWrite::GKeyboardLighting { mut brightness, mut effect, mut activity } => {
                 pending.retain(|write| match write {
                     DeviceWrite::GKeyboardLighting {
                         brightness: older_brightness,
                         effect: older_effect,
+                        activity: older_activity,
                     } => {
                         brightness |= *older_brightness;
                         effect |= *older_effect;
+                        // The newest event is the keyboard's state now.
+                        activity = activity.or(*older_activity);
                         false
                     }
                     _ => true,
                 });
-                pending.push(DeviceWrite::GKeyboardLighting { brightness, effect });
+                pending.push(DeviceWrite::GKeyboardLighting { brightness, effect, activity });
             }
             DeviceWrite::Reapply => pending.push(self),
         }

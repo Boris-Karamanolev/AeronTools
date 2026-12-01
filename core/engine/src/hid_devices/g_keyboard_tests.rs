@@ -1,6 +1,7 @@
 //! A G keyboard, against a scripted G515 on a LIGHTSPEED receiver: the effects it is offered and
 //! sent, its Game Mode key reaching the snapshot through a real session thread, and the session
-//! putting the chosen lighting back whenever the keyboard falls back to its onboard lighting.
+//! holding the chosen lighting as G HUB does (docs/G515_LIGHTING_PROTOCOL.md): taking it once,
+//! and answering every activity event the keyboard sends.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -13,9 +14,7 @@ use aeron_protocols::logitech_keyboard::{self, RgbColor, RgbEffect, RgbLighting}
 use hidapi::{BusType, HidResult};
 
 use super::{default_accessories_snapshot, ChangeHook, HidManager, ScanSeen};
-use crate::hid_input::{
-    GKeyboardLive, GLighting, G_LIGHTING_ANSWERS_PER_WINDOW, G_LIGHTING_ANSWER_QUIET, G_LIGHTING_ANSWER_WINDOW,
-};
+use crate::hid_input::{GKeyboardLive, GLighting};
 use crate::hid_transport::replay::Scripted;
 use crate::hid_transport::HidTransport;
 use crate::input_session::{DeviceRuntime, Interest, PathSession};
@@ -38,8 +37,10 @@ const BRIGHTNESS: u8 = 0x0E;
 const EFFECT_IDS: [u16; 5] = [0x0000, 0x0001, 0x000A, 0x0015, 0x0016];
 
 /// A G515 as its command handle sees it. It answers as the real keyboard does, RGB Effects writes
-/// included. `game_mode` is what its Game Mode key was last switched to.
+/// included, and keeps the lighting's software-control flags it was last sent. `game_mode` is
+/// what its Game Mode key was last switched to.
 fn g515(game_mode: Arc<AtomicBool>) -> Scripted<impl FnMut(&[u8]) -> Vec<Vec<u8>> + Send> {
+    let mut control = [0u8; 3];
     Scripted::new(move |request: &[u8]| {
         if request[0] != hidpp::LONG_REPORT_ID {
             // Receiver registers: this receiver keeps no pairing record the app reads.
@@ -70,6 +71,12 @@ fn g515(game_mode: Arc<AtomicBool>) -> Scripted<impl FnMut(&[u8]) -> Vec<Vec<u8>
                 let id = EFFECT_IDS[request[5] as usize].to_be_bytes();
                 vec![0, request[5], id[0], id[1]]
             }
+            // Software control of the lighting: read back, or set.
+            (RGB_EFFECTS, 5) if request[4] == 0 => vec![0, control[1], control[2]],
+            (RGB_EFFECTS, 5) => {
+                control.copy_from_slice(&request[4..7]);
+                request[4..].to_vec()
+            }
             (BRIGHTNESS, 0) => vec![0, 100],
             (BRIGHTNESS, 1) => vec![0, 60],
             (GAME_MODE, 2) => vec![game_mode.load(Ordering::SeqCst) as u8],
@@ -98,9 +105,10 @@ const FIXED_SLOT: u8 = 1;
 const BREATHING_SLOT: u8 = 2;
 const COLOR_WAVE_SLOT: u8 = 4;
 
-/// What the keyboard sends when it has gone back to its onboard lighting, as recorded: function 1
-/// of RGB Effects, software ID 0.
-const LIGHTING_REQUEST: [u8; 5] = [0x11, KEYBOARD, RGB_EFFECTS, 0x10, 0x00];
+/// The activity events a G515 sends while the host holds its lighting, as recorded under G HUB:
+/// function 1 of RGB Effects, software ID 0, then 0 once left alone and 1 when typed on again.
+const INACTIVE: [u8; 5] = [0x11, KEYBOARD, RGB_EFFECTS, 0x10, 0x00];
+const ACTIVE: [u8; 5] = [0x11, KEYBOARD, RGB_EFFECTS, 0x10, 0x01];
 
 fn chosen(effect: RgbEffect) -> GLighting {
     GLighting {
@@ -109,8 +117,8 @@ fn chosen(effect: RgbEffect) -> GLighting {
     }
 }
 
-/// The lighting writes among `writes`: host control taken (function 5) and effects sent
-/// (function 1), as `(function, parameters)` cut to their length.
+/// The lighting writes among `writes`: software control read or set (function 5) and effects
+/// sent (function 1), as `(function, parameters)` cut to their length.
 fn lighting_writes(writes: &[Vec<u8>]) -> Vec<(u8, Vec<u8>)> {
     requests_to(writes, RGB_EFFECTS)
         .into_iter()
@@ -122,12 +130,30 @@ fn lighting_writes(writes: &[Vec<u8>]) -> Vec<(u8, Vec<u8>)> {
         .collect()
 }
 
-/// Taking host control, then `lighting` at the keyboard's `slot` for it: one answer.
-fn answer(slot: u8, lighting: &RgbLighting) -> [(u8, Vec<u8>); 2] {
-    [
-        (5, logitech_keyboard::HOST_LIGHTING_CONTROL.to_vec()),
-        (1, logitech_keyboard::set_rgb_effect_params(0, slot, lighting)),
+/// `lighting` at the keyboard's `slot` for it, and nothing else: how G HUB sends a change.
+fn effect(slot: u8, lighting: &RgbLighting) -> (u8, Vec<u8>) {
+    (1, logitech_keyboard::set_rgb_effect_params(0, slot, lighting))
+}
+
+/// Taking the lighting from the onboard profile, as G HUB does at start-up (reading the control
+/// flags, then setting them), then the effect.
+fn take_over(slot: u8, lighting: &RgbLighting) -> Vec<(u8, Vec<u8>)> {
+    vec![
+        (5, logitech_keyboard::LIGHTING_CONTROL_READ.to_vec()),
+        (5, logitech_keyboard::LIGHTING_TAKE_OVER.to_vec()),
+        effect(slot, lighting),
     ]
+}
+
+/// Checking the lighting is still held (it is), then the effect.
+fn still_held(slot: u8, lighting: &RgbLighting) -> Vec<(u8, Vec<u8>)> {
+    vec![(5, logitech_keyboard::LIGHTING_CONTROL_READ.to_vec()), effect(slot, lighting)]
+}
+
+/// G HUB's answer to an activity event: its acknowledgement, then the effect again.
+fn answer(active: bool, slot: u8, lighting: &RgbLighting) -> Vec<(u8, Vec<u8>)> {
+    let ack = if active { logitech_keyboard::LIGHTING_ACTIVE } else { logitech_keyboard::LIGHTING_INACTIVE };
+    vec![(5, ack.to_vec()), effect(slot, lighting)]
 }
 
 /// The brightness levels written, in order.
@@ -159,7 +185,8 @@ fn scan(keyboard: &dyn HidTransport) -> HidManager {
 #[test]
 fn a_g515_is_offered_its_effects_and_sent_the_chosen_one() {
     // Checked on a real G515 LIGHTSPEED: taking host control (0x8071 function 5) and sending a
-    // cluster effect (function 1) changes its lighting, Profile Management (0x8101) or not.
+    // cluster effect (function 1) changes its lighting, Profile Management (0x8101) or not. Never
+    // control with the effect: that made the keyboard report itself idle and drop the colour.
     let keyboard = g515(Arc::new(AtomicBool::new(true)));
     let manager = scan(&keyboard);
 
@@ -173,7 +200,7 @@ fn a_g515_is_offered_its_effects_and_sent_the_chosen_one() {
     assert!(state.game_mode_on);
     let writes = keyboard.writes();
     let lighting = manager.state.logitech_g_keyboard.lighting;
-    assert_eq!(lighting_writes(&writes), answer(FIXED_SLOT, &lighting), "host control, then Fixed at slot 1");
+    assert_eq!(lighting_writes(&writes), take_over(FIXED_SLOT, &lighting), "host control, then Fixed at slot 1");
     assert!(requests_to(&writes, PER_KEY_LIGHTING).is_empty());
     assert_eq!(brightness_writes(&writes), [40], "the stored brightness is sent");
 }
@@ -186,7 +213,7 @@ fn off_is_never_offered_and_an_old_stored_off_is_sent_as_fixed() {
     let mut manager = scan_with(&keyboard, RgbEffect::Off);
     assert!(!manager.state.logitech_g_keyboard.supported_effects.contains(&RgbEffect::Off));
     let fixed = RgbLighting { effect: RgbEffect::Fixed, ..manager.state.logitech_g_keyboard.lighting };
-    assert_eq!(lighting_writes(&keyboard.writes()), answer(FIXED_SLOT, &fixed));
+    assert_eq!(lighting_writes(&keyboard.writes()), take_over(FIXED_SLOT, &fixed));
 
     // Chosen by a client that still offers it, it is kept and shown as Fixed.
     manager.logitech_g_keyboard_path = None;
@@ -400,62 +427,43 @@ fn only_the_keyboards_own_notification_switches_game_mode() {
 }
 
 #[test]
-fn a_burst_of_lighting_requests_is_answered_once_with_the_chosen_effect() {
+fn the_recorded_idle_and_typing_are_answered_as_g_hub_answered_them() {
+    // Recorded under G HUB, which held the colour: typing, left alone for about 20 s, typing.
     let wave = chosen(RgbEffect::ColorWave);
     let listening = Listening::start_with(&Arc::new(AtomicBool::new(false)), Some(wave));
     assert!(listening.lighting_writes().is_empty(), "the scan sends the lighting, not the session's start");
 
-    // The keyboard fell back to its onboard lighting and asks, again and again.
-    for _ in 0..5 {
-        listening.send(LIGHTING_REQUEST);
+    let mut expected = Vec::new();
+    for (n, (event, active)) in [(ACTIVE, true), (INACTIVE, false), (ACTIVE, true)].into_iter().enumerate() {
+        listening.send(event);
+        listening.wait_for_changes(2 + n);
+        expected.extend(answer(active, COLOR_WAVE_SLOT, &wave.lighting));
+        assert_eq!(listening.lighting_writes(), expected);
     }
-    listening.wait_for_changes(2);
-    let once = answer(COLOR_WAVE_SLOT, &wave.lighting);
-    assert_eq!(listening.lighting_writes(), once);
     assert!(brightness_writes(&(listening.writes)()).is_empty(), "the brightness is the keyboard's to keep");
-
-    // Still asking a while later: answered again, once.
-    thread::sleep(G_LIGHTING_ANSWER_QUIET);
-    listening.send(LIGHTING_REQUEST);
-    listening.send(LIGHTING_REQUEST);
-    listening.wait_for_changes(3);
-    assert_eq!(listening.lighting_writes(), [once.clone(), once].concat());
 }
 
 #[test]
-fn a_keyboard_that_keeps_asking_is_answered_a_few_times_then_left() {
-    // A G515 whose onboard profile keeps the lighting can ask after every answer. Answering each
-    // time kept the app and the keyboard busy; a few answers a minute is the most it gets.
+fn every_activity_event_is_answered_however_often_it_comes() {
+    // G HUB answers each one at once, repeats included; one left unanswered is when the keyboard
+    // falls back to its onboard lighting.
     let mut keyboard = GKeyboardLive::new(KEYBOARD);
     keyboard.rgb_feature = Some(RGB_EFFECTS);
-    keyboard.game_mode_feature = Some(GAME_MODE);
     keyboard.chosen = Some(chosen(RgbEffect::Fixed));
-    let start = std::time::Instant::now();
-    let step = G_LIGHTING_ANSWER_QUIET + Duration::from_millis(100);
-    let mut request = vec![0u8; 20];
-    request[..5].copy_from_slice(&LIGHTING_REQUEST);
-    let answered: Vec<bool> = (0..6u32)
-        .map(|n| keyboard.handle_report(&request, start + step * n).reapply_effect)
-        .collect();
-    let expected: Vec<bool> = (0..6).map(|n| n < G_LIGHTING_ANSWERS_PER_WINDOW).collect();
-    assert_eq!(answered, expected);
-
-    // The Game Mode key still puts the lighting back.
-    let mut game_mode_on = vec![0u8; 20];
-    game_mode_on[..5].copy_from_slice(&[0x11, KEYBOARD, GAME_MODE, 0x00, 0x01]);
-    assert!(keyboard.handle_report(&game_mode_on, start + step * 6).reapply_effect);
-
-    // A minute on, the keyboard's requests are answered again.
-    let later = start + step * 6 + G_LIGHTING_ANSWER_WINDOW;
-    assert!(keyboard.handle_report(&request, later).reapply_effect);
+    let mut report = vec![0u8; 20];
+    for head in [INACTIVE, INACTIVE, INACTIVE, ACTIVE, ACTIVE, INACTIVE] {
+        report[..5].copy_from_slice(&head);
+        let outcome = keyboard.handle_report(&report);
+        assert!(outcome.reapply_effect);
+        assert_eq!(outcome.activity, Some(head[4] != 0));
+    }
 }
 
 #[test]
-fn lighting_requests_go_unanswered_while_the_user_has_chosen_no_lighting() {
+fn activity_goes_unanswered_while_the_user_has_chosen_no_lighting() {
     let listening = Listening::start(&Arc::new(AtomicBool::new(false)));
-    for _ in 0..3 {
-        listening.send(LIGHTING_REQUEST);
-    }
+    listening.send(INACTIVE);
+    listening.send(ACTIVE);
     // The Game Mode key, after them: the session has handled them once it has handled this.
     listening.send([0x11, KEYBOARD, GAME_MODE, 0x00, 0x01]);
     listening.wait_for_changes(2);
@@ -463,47 +471,51 @@ fn lighting_requests_go_unanswered_while_the_user_has_chosen_no_lighting() {
 }
 
 #[test]
-fn timing_events_and_replies_are_not_lighting_requests() {
+fn sync_events_and_replies_are_not_activity() {
     let wave = chosen(RgbEffect::ColorWave);
     let listening = Listening::start_with(&Arc::new(AtomicBool::new(false)), Some(wave));
-    // The function-0 timing event, as recorded.
-    let mut timing = vec![0u8; 20];
-    timing[..7].copy_from_slice(&[0x11, KEYBOARD, RGB_EFFECTS, 0x00, 0x00, 0x0B, 0xA0]);
-    listening.reports.send(timing).unwrap();
+    // The function-0 animation sync event, as recorded.
+    let mut sync = vec![0u8; 20];
+    sync[..7].copy_from_slice(&[0x11, KEYBOARD, RGB_EFFECTS, 0x00, 0x00, 0x0B, 0xA0]);
+    listening.reports.send(sync).unwrap();
     // The report handle's copies of the replies to this app's function 1 and function 5.
     listening.send([0x11, KEYBOARD, RGB_EFFECTS, 0x1B, 0x00]);
     listening.send([0x11, KEYBOARD, RGB_EFFECTS, 0x5B, 0x01]);
-    // Another device's request.
+    // Another device's event.
     listening.send([0x11, KEYBOARD + 1, RGB_EFFECTS, 0x10, 0x00]);
     assert!(listening.lighting_writes().is_empty());
     assert_eq!(listening.changes(), 1, "only the session's start");
 
-    // The keyboard's own request is still answered: none of those counted as one.
-    listening.send(LIGHTING_REQUEST);
+    // The keyboard's own event is still answered: none of those counted as one.
+    listening.send(ACTIVE);
     listening.wait_for_changes(2);
-    assert_eq!(listening.lighting_writes(), answer(COLOR_WAVE_SLOT, &wave.lighting));
+    assert_eq!(listening.lighting_writes(), answer(true, COLOR_WAVE_SLOT, &wave.lighting));
 }
 
 #[test]
-fn a_game_mode_switch_puts_the_chosen_lighting_back() {
+fn a_game_mode_switch_takes_the_chosen_lighting_back() {
     let breathing = chosen(RgbEffect::Breathing);
     let listening = Listening::start_with(&Arc::new(AtomicBool::new(false)), Some(breathing));
-    let once = answer(BREATHING_SLOT, &breathing.lighting);
+    let lighting = &breathing.lighting;
 
     listening.send([0x11, KEYBOARD, GAME_MODE, 0x00, 0x01]);
     listening.wait_for_changes(2);
     assert!(listening.game_mode_on());
-    assert_eq!(listening.lighting_writes(), once);
+    let mut expected = take_over(BREATHING_SLOT, lighting);
+    assert_eq!(listening.lighting_writes(), expected);
 
-    // The keyboard asking right after is answered already.
-    listening.send(LIGHTING_REQUEST);
-    assert_eq!(listening.lighting_writes(), once);
-
-    // Every switch loads that mode's onboard lighting, however soon after the last.
-    listening.send([0x11, KEYBOARD, GAME_MODE, 0x00, 0x00]);
+    listening.send(INACTIVE);
     listening.wait_for_changes(3);
+    expected.extend(answer(false, BREATHING_SLOT, lighting));
+    assert_eq!(listening.lighting_writes(), expected);
+
+    // Every switch loads that mode's onboard lighting: the control is checked again, and here the
+    // keyboard still reports it held.
+    listening.send([0x11, KEYBOARD, GAME_MODE, 0x00, 0x00]);
+    listening.wait_for_changes(4);
     assert!(!listening.game_mode_on());
-    assert_eq!(listening.lighting_writes(), [once.clone(), once].concat());
+    expected.extend(still_held(BREATHING_SLOT, lighting));
+    assert_eq!(listening.lighting_writes(), expected);
 }
 
 #[test]
@@ -512,7 +524,7 @@ fn a_keyboard_linking_up_again_gets_its_lighting_back() {
     let listening = Listening::start_with(&Arc::new(AtomicBool::new(false)), Some(wave));
     listening.reports.send(vec![0x10, KEYBOARD, 0x41, 0x04, 0x21, 0x47, 0xC3]).unwrap();
     listening.wait_for_changes(2);
-    assert_eq!(listening.lighting_writes(), answer(COLOR_WAVE_SLOT, &wave.lighting));
+    assert_eq!(listening.lighting_writes(), take_over(COLOR_WAVE_SLOT, &wave.lighting));
     assert_eq!(brightness_writes(&(listening.writes)()), [wave.brightness]);
 }
 
@@ -523,41 +535,41 @@ fn the_setter_sends_through_the_session_which_keeps_the_newest_lighting() {
     listening.manager.set_g_keyboard_lighting(30, red);
     assert!(listening.manager.stored.g_lighting, "kept for the next launch");
     listening.wait_for_changes(2);
-    let red_once = answer(FIXED_SLOT, &red);
-    assert_eq!(listening.lighting_writes(), red_once);
+    let mut expected = take_over(FIXED_SLOT, &red);
+    assert_eq!(listening.lighting_writes(), expected);
     assert_eq!(brightness_writes(&(listening.writes)()), [30]);
 
     // A brightness drag doesn't restart the effect.
     listening.manager.set_g_keyboard_lighting(35, red);
     listening.wait_for_changes(3);
-    assert_eq!(listening.lighting_writes(), red_once);
+    assert_eq!(listening.lighting_writes(), expected);
     assert_eq!(brightness_writes(&(listening.writes)()), [30, 35]);
 
-    // A new effect is sent, and it is what the keyboard gets when it asks.
-    let wave = RgbLighting { effect: RgbEffect::ColorWave, ..red };
-    listening.manager.set_g_keyboard_lighting(35, wave);
-    listening.wait_for_changes(4);
-    listening.send(LIGHTING_REQUEST);
-    listening.wait_for_changes(5);
-    let wave_once = answer(COLOR_WAVE_SLOT, &wave);
-    assert_eq!(listening.lighting_writes(), [red_once, wave_once.clone(), wave_once].concat());
-}
+    // A colour drag sends each colour alone, as G HUB does: no control, no brightness.
+    let mut colour = red;
+    for green in [0x40, 0x60] {
+        colour.color.green = green;
+        listening.manager.set_g_keyboard_lighting(35, colour);
+        listening.wait_for_changes(listening.changes() + 1);
+        expected.push(effect(FIXED_SLOT, &colour));
+    }
+    assert_eq!(listening.lighting_writes(), expected);
+    assert_eq!(brightness_writes(&(listening.writes)()), [30, 35]);
 
-#[test]
-fn a_recorded_burst_is_answered_at_its_start_and_while_it_keeps_on() {
-    // When the G515 asked, in a capture of the old app: about twice as long after each time,
-    // until an answer stopped it.
-    let at_ms = [0u64, 30, 91, 215, 467, 970, 1970, 3967];
-    let mut keyboard = GKeyboardLive::new(KEYBOARD);
-    keyboard.rgb_feature = Some(RGB_EFFECTS);
-    keyboard.chosen = Some(chosen(RgbEffect::ColorWave));
-    let start = Instant::now();
-    let mut report = vec![0u8; 20];
-    report[..5].copy_from_slice(&LIGHTING_REQUEST);
-    let answered: Vec<u64> = at_ms
-        .into_iter()
-        .filter(|ms| keyboard.handle_report(&report, start + Duration::from_millis(*ms)).reapply_effect)
-        .collect();
-    // Answered at the start and while it keeps on, up to the cap on answers per minute.
-    assert_eq!(answered, [0, 970, 1970]);
+    // A new effect is what the keyboard gets with each answer.
+    let wave = RgbLighting { effect: RgbEffect::ColorWave, ..colour };
+    listening.manager.set_g_keyboard_lighting(35, wave);
+    listening.wait_for_changes(listening.changes() + 1);
+    listening.send(ACTIVE);
+    listening.wait_for_changes(listening.changes() + 1);
+    expected.push(effect(COLOR_WAVE_SLOT, &wave));
+    expected.extend(answer(true, COLOR_WAVE_SLOT, &wave));
+    assert_eq!(listening.lighting_writes(), expected);
+
+    // Picked again unchanged, the control is checked (held here) and everything sent again.
+    listening.manager.set_g_keyboard_lighting(35, wave);
+    listening.wait_for_changes(listening.changes() + 1);
+    expected.extend(still_held(COLOR_WAVE_SLOT, &wave));
+    assert_eq!(listening.lighting_writes(), expected);
+    assert_eq!(brightness_writes(&(listening.writes)()), [30, 35, 35]);
 }

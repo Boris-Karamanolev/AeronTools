@@ -6,7 +6,6 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
 
 use aeron_protocols::hidpp::{
     self, KeyControl, MxWheelMode, CID_BACK_BUTTON, CID_FORWARD_BUTTON, CID_GESTURE_THUMB_BUTTON,
@@ -563,19 +562,6 @@ impl KeyboardLive {
     }
 }
 
-/// After answering a G keyboard's request for its lighting, further requests are let go for this
-/// long: the keyboard sends a burst of them, each about twice as long after the last, and one
-/// answer is enough for those that come close together. One that comes later is answered again.
-pub const G_LIGHTING_ANSWER_QUIET: Duration = Duration::from_millis(500);
-
-/// At most this many answers to the keyboard's own lighting requests within
-/// `G_LIGHTING_ANSWER_WINDOW`. A G515 whose onboard profile keeps the lighting can go on asking
-/// after every answer; answering each time kept the app and the keyboard busy, drained the
-/// keyboard's battery and restarted animated effects. Game Mode and link-up still put the
-/// lighting back.
-pub const G_LIGHTING_ANSWERS_PER_WINDOW: usize = 3;
-pub const G_LIGHTING_ANSWER_WINDOW: Duration = Duration::from_secs(60);
-
 /// The lighting the user chose in the app for a G keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GLighting {
@@ -588,9 +574,11 @@ pub struct GLighting {
 pub struct GKeyboardReport {
     /// The Game Mode key changed the state the snapshot shows.
     pub game_mode_changed: bool,
-    /// The keyboard is showing its onboard lighting: take lighting control back and send the
-    /// chosen effect again.
+    /// The chosen effect is to be sent again.
     pub reapply_effect: bool,
+    /// The keyboard reported itself active (`Some(true)`) or inactive: answer it, then send the
+    /// effect again. Every one is answered, as G HUB does.
+    pub activity: Option<bool>,
 }
 
 /// A G keyboard on a session: the state of its Game Mode key, and the lighting the user chose,
@@ -612,10 +600,9 @@ pub struct GKeyboardLive {
     pub chosen: Option<GLighting>,
     /// The keyboard linked up again, and comes back on its onboard lighting.
     pub relinked: bool,
-    /// When the session last took the lighting back.
-    last_answer: Option<Instant>,
-    /// When the keyboard's own lighting requests were answered, within the last window.
-    request_answers: Vec<Instant>,
+    /// The session holds the keyboard's lighting (RGB Effects function 5). Cleared when the
+    /// keyboard may have dropped it: relinked, switched Game Mode, or the effect picked again.
+    pub lighting_held: bool,
 }
 
 impl GKeyboardLive {
@@ -629,13 +616,12 @@ impl GKeyboardLive {
             effect_indices: HashMap::new(),
             chosen: None,
             relinked: false,
-            last_answer: None,
-            request_answers: Vec::new(),
+            lighting_held: false,
         }
     }
 
-    /// Takes the keyboard's Game Mode notification and its requests for the lighting.
-    pub fn handle_report(&mut self, report: &[u8], now: Instant) -> GKeyboardReport {
+    /// Takes the keyboard's Game Mode notification and its activity events.
+    pub fn handle_report(&mut self, report: &[u8]) -> GKeyboardReport {
         let mut outcome = GKeyboardReport::default();
         if report.get(1) == Some(&self.device_index) {
             tracing::debug!(
@@ -652,48 +638,33 @@ impl GKeyboardLive {
         if let Some(on) = game_mode {
             outcome.game_mode_changed = self.game_mode_on.replace(on) != Some(on);
             // Switching loads that mode's lighting from the keyboard's onboard profile (set in
-            // G HUB), so the chosen lighting is put back on every switch.
-            outcome.reapply_effect = self.take_lighting_back(now, false);
-        } else if self
+            // G HUB), so the chosen lighting is taken back on every switch.
+            self.lighting_held = false;
+            outcome.reapply_effect = self.chosen.is_some();
+        } else if let Some(active) = self
             .rgb_feature
-            .is_some_and(|feature| logitech_keyboard::is_lighting_request(report, self.device_index, feature))
+            .and_then(|feature| logitech_keyboard::parse_lighting_activity(report, self.device_index, feature))
         {
-            outcome.reapply_effect = self.take_lighting_back(now, true);
+            // Only with lighting chosen in the app, which the app took (at the scan, or in this
+            // session). Otherwise the lighting is G HUB's, or the onboard profile's.
+            if self.chosen.is_some() {
+                outcome.activity = Some(active);
+                outcome.reapply_effect = true;
+            }
         }
         if outcome.reapply_effect || outcome.game_mode_changed {
-            tracing::debug!(?outcome, "G keyboard: lighting request answered or Game Mode changed");
+            tracing::debug!(?outcome, "G keyboard: activity answered or Game Mode changed");
         }
         outcome
     }
 
     /// True once after the keyboard linked up again, if there is chosen lighting to put back.
-    pub fn take_relinked(&mut self, now: Instant) -> bool {
-        std::mem::take(&mut self.relinked) && self.take_lighting_back(now, false)
-    }
-
-    /// True if the chosen lighting is to be sent again now. With `debounce`, not when it was
-    /// just sent for an earlier request of the same burst.
-    fn take_lighting_back(&mut self, now: Instant, debounce: bool) -> bool {
-        if self.chosen.is_none() {
+    pub fn take_relinked(&mut self) -> bool {
+        if !std::mem::take(&mut self.relinked) {
             return false;
         }
-        let answered_just_now = self
-            .last_answer
-            .is_some_and(|at| now.saturating_duration_since(at) < G_LIGHTING_ANSWER_QUIET);
-        if debounce && answered_just_now {
-            return false;
-        }
-        // `debounce` marks the keyboard's own requests: answer only a few of those per window.
-        if debounce {
-            self.request_answers
-                .retain(|at| now.saturating_duration_since(*at) < G_LIGHTING_ANSWER_WINDOW);
-            if self.request_answers.len() >= G_LIGHTING_ANSWERS_PER_WINDOW {
-                return false;
-            }
-            self.request_answers.push(now);
-        }
-        self.last_answer = Some(now);
-        true
+        self.lighting_held = false;
+        self.chosen.is_some()
     }
 }
 
