@@ -24,10 +24,11 @@ impl HidManager {
     }
 
     pub(super) fn probe_razer_dock(&mut self, path: &str, seen: &mut ScanSeen) {
-        let Some(dev) = self.open_path(path) else {
+        let Some(dev) = self.take_probe_handle(path) else {
             return;
         };
         self.probe_razer_dock_on(&dev, path, seen);
+        self.keep_probe_handle(path, dev);
     }
 
     pub(super) fn probe_razer_dock_on(&mut self, dev: &dyn HidTransport, path: &str, seen: &mut ScanSeen) {

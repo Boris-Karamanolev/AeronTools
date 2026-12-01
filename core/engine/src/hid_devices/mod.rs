@@ -59,6 +59,10 @@ pub struct HidManager {
     /// Open Keychron receiver / cable handles, kept open so the reports the receiver and mouse send
     /// on their own (link changes, DPI button, charging) are buffered between scans.
     keychron_links: HashMap<String, KeychronLink>,
+    /// The Logitech and Razer handles scans probe with, kept while their device is: on macOS
+    /// every open builds the device's HID element tree anew and closing it doesn't free it, so
+    /// reopening a receiver each recheck grew the app by about 2 MB an hour.
+    probe_handles: HashMap<String, HidDevice>,
     /// Set for a scan the user or a wake asked for; such a scan re-reads every device.
     forced_scan: bool,
     razer_dock_path: Option<String>,
@@ -148,6 +152,7 @@ impl HidManager {
             keychron_path: None,
             keychron_settings_block: None,
             keychron_links: HashMap::new(),
+            probe_handles: HashMap::new(),
             forced_scan: false,
             razer_dock_path: None,
             sessions: Vec::new(),
@@ -336,8 +341,9 @@ impl HidManager {
             self.g_keyboard_primed = false;
         }
         if force {
-            // Reopen the Keychron handles: a replug or resume can reuse the same path.
+            // Reopen the kept handles: a replug or resume can reuse the same path.
             self.keychron_links.clear();
+            self.probe_handles.clear();
         }
         if !self.prepare_api() {
             return;
@@ -487,6 +493,8 @@ impl HidManager {
         self.needs_recheck |= !seen_keychron_paths.is_empty();
         self.receiver_notifications
             .retain(|path| seen_logitech_paths.contains(path));
+        self.probe_handles
+            .retain(|path, _| seen_logitech_paths.contains(path) || seen_razer_paths.contains(path));
         self.state.razer_dock.connected =
             seen.razer_dock_hid || self.state.razer_dock.ports.is_present;
         self.sync_sessions();
@@ -664,6 +672,16 @@ impl HidManager {
             self.change_hook.clone(),
             after,
         ));
+    }
+
+    /// A handle for a scan to probe `path` with: the one kept from an earlier scan, or opened now.
+    /// Hand it back with `keep_probe_handle`.
+    fn take_probe_handle(&mut self, path: &str) -> Option<HidDevice> {
+        self.probe_handles.remove(path).or_else(|| self.open_path(path))
+    }
+
+    fn keep_probe_handle(&mut self, path: &str, dev: HidDevice) {
+        self.probe_handles.insert(path.to_string(), dev);
     }
 
     fn open_path(&self, path: &str) -> Option<HidDevice> {
