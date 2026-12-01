@@ -231,6 +231,10 @@ fn reader(
             if needs_discover {
                 due = due.min(last_discover + DISCOVER_RETRY);
             }
+            // An idle G keyboard's lighting goes off on time, with no polling in between.
+            if let Some(sleep) = state.live().g_keyboard.as_ref().and_then(GKeyboardLive::sleep_due) {
+                due = due.min(sleep);
+            }
             due.saturating_duration_since(Instant::now())
         };
         let report = match inbox.recv_timeout(timeout) {
@@ -284,7 +288,7 @@ fn reader(
                     effects.extend(mouse.handle_report(report));
                 }
                 if let Some(keyboard) = live.g_keyboard.as_mut() {
-                    let outcome = keyboard.handle_report(report);
+                    let outcome = keyboard.handle_report(report, Instant::now());
                     game_mode_changed |= outcome.game_mode_changed;
                     if outcome.reapply_effect {
                         g_lighting = Some(DeviceWrite::GKeyboardLighting {
@@ -295,6 +299,8 @@ fn reader(
                     }
                 }
             }
+            // Idle long enough: the lighting goes off, as G HUB turns it off.
+            let sleep = live.g_keyboard.as_mut().is_some_and(|keyboard| keyboard.take_sleep(Instant::now()));
             // Back from sleep or out of range, the keyboard shows its onboard lighting.
             if live.g_keyboard.as_mut().is_some_and(GKeyboardLive::take_relinked) {
                 g_lighting = Some(DeviceWrite::GKeyboardLighting { brightness: true, effect: true, activity: None });
@@ -321,6 +327,9 @@ fn reader(
             if let Some(write) = g_lighting {
                 // Merged with a lighting write the manager queued, so the lighting goes once.
                 write.queue_into(&mut writes);
+            }
+            if sleep {
+                DeviceWrite::GKeyboardLightsOff.queue_into(&mut writes);
             }
             if toggle_wheel {
                 if let Some(mx) = live.mx.as_mut() {

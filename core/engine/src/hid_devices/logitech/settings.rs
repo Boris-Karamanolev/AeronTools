@@ -447,7 +447,7 @@ impl HidManager {
         if let Some(feature) = Self::resolve_feature(dev, dev_idx, logitech_keyboard::FEATURE_RGB_EFFECTS) {
             let indices = &self.g_keyboard_effect_indices;
             writes::take_g_lighting_control(dev, Self::hidpp_request, dev_idx, feature);
-            writes::write_g_keyboard_effect(dev, Self::hidpp_request, dev_idx, feature, indices, lighting);
+            writes::write_g_keyboard_effect(dev, Self::hidpp_request, dev_idx, feature, indices, lighting, 100);
         }
     }
 

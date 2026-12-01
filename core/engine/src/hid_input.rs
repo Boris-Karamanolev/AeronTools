@@ -6,6 +6,7 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use aeron_protocols::hidpp::{
     self, KeyControl, MxWheelMode, CID_BACK_BUTTON, CID_FORWARD_BUTTON, CID_GESTURE_THUMB_BUTTON,
@@ -562,6 +563,10 @@ impl KeyboardLive {
     }
 }
 
+/// How long a G keyboard stays idle (dimmed) before the session turns its lighting off: G HUB's
+/// default sleep delay. The keyboard itself reports idle after its own inactivity timeout (60 s).
+pub const G_LIGHTING_SLEEP: Duration = Duration::from_secs(300);
+
 /// The lighting the user chose in the app for a G keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GLighting {
@@ -603,6 +608,11 @@ pub struct GKeyboardLive {
     /// The session holds the keyboard's lighting (RGB Effects function 5). Cleared when the
     /// keyboard may have dropped it: relinked, switched Game Mode, or the effect picked again.
     pub lighting_held: bool,
+    /// Since when the keyboard has been idle (it reported itself inactive), until it is used
+    /// again. The lighting goes off `G_LIGHTING_SLEEP` after.
+    pub idle_since: Option<Instant>,
+    /// The session turned the lighting off; the next lighting write turns it back on.
+    pub lights_off: bool,
 }
 
 impl GKeyboardLive {
@@ -617,11 +627,13 @@ impl GKeyboardLive {
             chosen: None,
             relinked: false,
             lighting_held: false,
+            idle_since: None,
+            lights_off: false,
         }
     }
 
     /// Takes the keyboard's Game Mode notification and its activity events.
-    pub fn handle_report(&mut self, report: &[u8]) -> GKeyboardReport {
+    pub fn handle_report(&mut self, report: &[u8], now: Instant) -> GKeyboardReport {
         let mut outcome = GKeyboardReport::default();
         if report.get(1) == Some(&self.device_index) {
             tracing::debug!(
@@ -650,12 +662,35 @@ impl GKeyboardLive {
             if self.chosen.is_some() {
                 outcome.activity = Some(active);
                 outcome.reapply_effect = true;
+                if active {
+                    self.idle_since = None;
+                } else {
+                    self.idle_since.get_or_insert(now);
+                }
             }
         }
         if outcome.reapply_effect || outcome.game_mode_changed {
             tracing::debug!(?outcome, "G keyboard: activity answered or Game Mode changed");
         }
         outcome
+    }
+
+    /// When the lighting is to go off: `G_LIGHTING_SLEEP` after the keyboard went idle, unless
+    /// it is off already or there is no chosen lighting.
+    pub fn sleep_due(&self) -> Option<Instant> {
+        if self.lights_off || self.chosen.is_none() {
+            return None;
+        }
+        self.idle_since.map(|since| since + G_LIGHTING_SLEEP)
+    }
+
+    /// True once when the lighting is to go off now; it counts as off from here.
+    pub fn take_sleep(&mut self, now: Instant) -> bool {
+        if !self.sleep_due().is_some_and(|due| now >= due) {
+            return false;
+        }
+        self.lights_off = true;
+        true
     }
 
     /// True once after the keyboard linked up again, if there is chosen lighting to put back.
