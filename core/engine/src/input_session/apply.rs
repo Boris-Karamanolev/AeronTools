@@ -6,6 +6,7 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use aeron_protocols::hidpp::{
     self, ControlInfo, SOFTWARE_ID, CID_BACK_BUTTON, CID_FORWARD_BUTTON, CID_GESTURE_THUMB_BUTTON,
@@ -23,7 +24,8 @@ use super::telemetry::{backlight_feature, read_backlight};
 use super::{DeviceRuntime, DeviceWrite};
 use crate::hid_devices::logitech::writes::{
     read_g_keyboard_effects, set_g_host_mode, write_g_dpi, write_g_keyboard_brightness,
-    take_g_lighting_control, write_g_keyboard_effect, write_g_lighting_control, write_g_report_rate,
+    take_g_lighting_control, write_g_keyboard_effect, write_g_keyboard_lights_off, write_g_lighting_control,
+    write_g_lighting_power, write_g_report_rate,
     write_g_triggers,
 };
 use crate::hid_input::{
@@ -162,14 +164,24 @@ pub(super) fn perform_write(dev: &dyn HidTransport, live: &mut DeviceRuntime, wr
                 write_g_keyboard_lighting(dev, keyboard, brightness, effect, activity);
             }
         }
+        DeviceWrite::GKeyboardLightsOff => {
+            let Some(keyboard) = live.g_keyboard.as_mut() else {
+                return;
+            };
+            if let (true, Some(feature)) = (keyboard.lights_off, keyboard.rgb_feature) {
+                tracing::debug!("G keyboard: idle, turning the lighting off");
+                write_g_keyboard_lights_off(dev, exchange_patient, keyboard.device_index, feature, &keyboard.effect_indices);
+            }
+        }
     }
 }
 
 /// Sends the G keyboard the lighting the user chose: the brightness, and with `effect`, the
-/// effect, as G HUB does (docs/G515_LIGHTING_PROTOCOL.md): an activity event is answered first;
-/// otherwise host lighting control is taken first if the session doesn't hold it. Nothing if the
-/// user hasn't chosen any. Features and effects the keyboard hasn't been asked for yet are asked
-/// for here, and kept.
+/// effect, as G HUB does (docs/G515_LIGHTING_PROTOCOL.md): lighting the session turned off is
+/// turned back on; an activity event is answered first, and an inactive one gets the effect
+/// dimmed; otherwise host lighting control is taken first if the session doesn't hold it.
+/// Nothing if the user hasn't chosen any. Features and effects the keyboard hasn't been asked for
+/// yet are asked for here, and kept.
 fn write_g_keyboard_lighting(
     dev: &dyn HidTransport,
     keyboard: &mut GKeyboardLive,
@@ -204,6 +216,14 @@ fn write_g_keyboard_lighting(
             keyboard.effect_indices = indices;
         }
     }
+    if std::mem::take(&mut keyboard.lights_off) {
+        write_g_lighting_power(dev, exchange_patient, index, feature, true);
+    }
+    // Lighting changed in the app while the keyboard is idle shows in full, for a whole sleep
+    // delay: picking a colour with the mouse mustn't turn the keyboard dark at once.
+    if activity.is_none() && keyboard.idle_since.is_some() {
+        keyboard.idle_since = Some(Instant::now());
+    }
     match activity {
         Some(active) => {
             let answer = if active { logitech_keyboard::LIGHTING_ACTIVE } else { logitech_keyboard::LIGHTING_INACTIVE };
@@ -213,7 +233,8 @@ fn write_g_keyboard_lighting(
         None => {}
     }
     keyboard.lighting_held = true;
-    write_g_keyboard_effect(dev, exchange_patient, index, feature, &keyboard.effect_indices, &chosen.lighting);
+    let level = if activity == Some(false) { logitech_keyboard::IDLE_LIGHTING_LEVEL } else { 100 };
+    write_g_keyboard_effect(dev, exchange_patient, index, feature, &keyboard.effect_indices, &chosen.lighting, level);
 }
 
 pub(super) fn apply(dev: &dyn HidTransport, live: &mut DeviceRuntime) {

@@ -98,9 +98,9 @@ pub(crate) fn write_g_keyboard_brightness(
     let _ = request(dev, &hidpp::make_long_packet(index, brightness_feature, 2, SOFTWARE_ID, &params));
 }
 
-/// Sends the effect (RGB Effects function 1) and nothing else, as G HUB does on a colour change.
-/// Nothing, if the keyboard doesn't list the effect. Host control is taken separately, once
-/// (`take_g_lighting_control`).
+/// Sends the effect (RGB Effects function 1) at `level` percent of its brightness, and nothing
+/// else, as G HUB does on a colour change. Nothing, if the keyboard doesn't list the effect. Host
+/// control is taken separately, once (`take_g_lighting_control`).
 pub(crate) fn write_g_keyboard_effect(
     dev: &dyn HidTransport,
     request: Request,
@@ -108,12 +108,13 @@ pub(crate) fn write_g_keyboard_effect(
     rgb_feature: u8,
     effect_indices: &HashMap<RgbEffect, u8>,
     lighting: &RgbLighting,
+    level: u8,
 ) {
     let lighting = lighting.offered();
     let Some(&effect_index) = effect_indices.get(&lighting.effect) else {
         return;
     };
-    let params = logitech_keyboard::set_rgb_effect_params(G_LIGHTING_ZONE, effect_index, &lighting);
+    let params = logitech_keyboard::set_rgb_effect_params(G_LIGHTING_ZONE, effect_index, &lighting, level);
     let _ = request(dev, &hidpp::make_long_packet(index, rgb_feature, 1, SOFTWARE_ID, &params));
 }
 
@@ -126,6 +127,32 @@ pub(crate) fn take_g_lighting_control(dev: &dyn HidTransport, request: Request, 
     if !held {
         write_g_lighting_control(dev, request, index, rgb_feature, logitech_keyboard::LIGHTING_TAKE_OVER);
     }
+}
+
+/// Turns the lighting off after the keyboard has been idle a while, as G HUB does: the Off
+/// effect (or Fixed black, if the keyboard lists no Off), then the lights-off power mode.
+pub(crate) fn write_g_keyboard_lights_off(
+    dev: &dyn HidTransport,
+    request: Request,
+    index: u8,
+    rgb_feature: u8,
+    effect_indices: &HashMap<RgbEffect, u8>,
+) {
+    let off = [RgbEffect::Off, RgbEffect::Fixed]
+        .into_iter()
+        .find_map(|effect| effect_indices.get(&effect).map(|&slot| (effect, slot)));
+    if let Some((effect, slot)) = off {
+        let black = RgbLighting { effect, color: logitech_keyboard::RgbColor { red: 0, green: 0, blue: 0 }, speed: 0 };
+        let params = logitech_keyboard::set_rgb_effect_params(G_LIGHTING_ZONE, slot, &black, 100);
+        let _ = request(dev, &hidpp::make_long_packet(index, rgb_feature, 1, SOFTWARE_ID, &params));
+    }
+    write_g_lighting_power(dev, request, index, rgb_feature, false);
+}
+
+/// RGB Effects function 8: the lighting's normal power mode, or lights-off.
+pub(crate) fn write_g_lighting_power(dev: &dyn HidTransport, request: Request, index: u8, rgb_feature: u8, on: bool) {
+    let params = if on { logitech_keyboard::LIGHTING_POWER_ON } else { logitech_keyboard::LIGHTING_POWER_OFF };
+    let _ = request(dev, &hidpp::make_long_packet(index, rgb_feature, 8, SOFTWARE_ID, &params));
 }
 
 /// RGB Effects function 5 with `params`: taking the lighting, or answering an activity event.

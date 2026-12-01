@@ -42,6 +42,8 @@ pub enum DeviceWrite {
     /// restarts animated effects. `activity` is the keyboard's active (`true`) or inactive event
     /// to answer before the effect.
     GKeyboardLighting { brightness: bool, effect: bool, activity: Option<bool> },
+    /// Turns the G keyboard's lighting off after it has been idle `G_LIGHTING_SLEEP`.
+    GKeyboardLightsOff,
 }
 
 impl DeviceWrite {
@@ -124,6 +126,11 @@ impl DeviceWrite {
                     _ => true,
                 });
                 pending.push(DeviceWrite::GKeyboardLighting { brightness, effect, activity });
+            }
+            DeviceWrite::GKeyboardLightsOff => {
+                if !pending.iter().any(|write| matches!(write, DeviceWrite::GKeyboardLightsOff)) {
+                    pending.push(self);
+                }
             }
             DeviceWrite::Reapply => pending.push(self),
         }

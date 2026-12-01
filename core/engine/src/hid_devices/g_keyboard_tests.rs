@@ -14,7 +14,8 @@ use aeron_protocols::logitech_keyboard::{self, RgbColor, RgbEffect, RgbLighting}
 use hidapi::{BusType, HidResult};
 
 use super::{default_accessories_snapshot, ChangeHook, HidManager, ScanSeen};
-use crate::hid_input::{GKeyboardLive, GLighting};
+use crate::hid_input::{GKeyboardLive, GLighting, G_LIGHTING_SLEEP};
+use crate::input_session::DeviceWrite;
 use crate::hid_transport::replay::Scripted;
 use crate::hid_transport::HidTransport;
 use crate::input_session::{DeviceRuntime, Interest, PathSession};
@@ -125,6 +126,7 @@ fn lighting_writes(writes: &[Vec<u8>]) -> Vec<(u8, Vec<u8>)> {
         .filter_map(|(function, params)| match function {
             5 => Some((5, params[..3].to_vec())),
             1 => Some((1, params[..13].to_vec())),
+            8 => Some((8, params[..2].to_vec())),
             _ => None,
         })
         .collect()
@@ -132,7 +134,7 @@ fn lighting_writes(writes: &[Vec<u8>]) -> Vec<(u8, Vec<u8>)> {
 
 /// `lighting` at the keyboard's `slot` for it, and nothing else: how G HUB sends a change.
 fn effect(slot: u8, lighting: &RgbLighting) -> (u8, Vec<u8>) {
-    (1, logitech_keyboard::set_rgb_effect_params(0, slot, lighting))
+    (1, logitech_keyboard::set_rgb_effect_params(0, slot, lighting, 100))
 }
 
 /// Taking the lighting from the onboard profile, as G HUB does at start-up (reading the control
@@ -150,10 +152,14 @@ fn still_held(slot: u8, lighting: &RgbLighting) -> Vec<(u8, Vec<u8>)> {
     vec![(5, logitech_keyboard::LIGHTING_CONTROL_READ.to_vec()), effect(slot, lighting)]
 }
 
-/// G HUB's answer to an activity event: its acknowledgement, then the effect again.
+/// G HUB's answer to an activity event: its acknowledgement, then the effect again, dimmed to
+/// half while idle.
 fn answer(active: bool, slot: u8, lighting: &RgbLighting) -> Vec<(u8, Vec<u8>)> {
-    let ack = if active { logitech_keyboard::LIGHTING_ACTIVE } else { logitech_keyboard::LIGHTING_INACTIVE };
-    vec![(5, ack.to_vec()), effect(slot, lighting)]
+    if active {
+        return vec![(5, logitech_keyboard::LIGHTING_ACTIVE.to_vec()), effect(slot, lighting)];
+    }
+    let dimmed = logitech_keyboard::set_rgb_effect_params(0, slot, lighting, logitech_keyboard::IDLE_LIGHTING_LEVEL);
+    vec![(5, logitech_keyboard::LIGHTING_INACTIVE.to_vec()), (1, dimmed)]
 }
 
 /// The brightness levels written, in order.
@@ -453,10 +459,75 @@ fn every_activity_event_is_answered_however_often_it_comes() {
     let mut report = vec![0u8; 20];
     for head in [INACTIVE, INACTIVE, INACTIVE, ACTIVE, ACTIVE, INACTIVE] {
         report[..5].copy_from_slice(&head);
-        let outcome = keyboard.handle_report(&report);
+        let outcome = keyboard.handle_report(&report, Instant::now());
         assert!(outcome.reapply_effect);
         assert_eq!(outcome.activity, Some(head[4] != 0));
     }
+}
+
+#[test]
+fn an_idle_keyboards_lighting_goes_off_after_the_sleep_delay_and_a_key_wakes_it() {
+    let mut keyboard = GKeyboardLive::new(KEYBOARD);
+    keyboard.rgb_feature = Some(RGB_EFFECTS);
+    keyboard.chosen = Some(chosen(RgbEffect::Fixed));
+    let report = |head: [u8; 5]| {
+        let mut report = vec![0u8; 20];
+        report[..5].copy_from_slice(&head);
+        report
+    };
+    let start = Instant::now();
+    assert_eq!(keyboard.sleep_due(), None, "in use: no timer");
+
+    // Idle from the first inactive event; a repeat doesn't push the timer back.
+    keyboard.handle_report(&report(INACTIVE), start);
+    keyboard.handle_report(&report(INACTIVE), start + Duration::from_secs(30));
+    assert_eq!(keyboard.sleep_due(), Some(start + G_LIGHTING_SLEEP));
+    assert!(!keyboard.take_sleep(start + G_LIGHTING_SLEEP - Duration::from_secs(1)));
+    assert!(keyboard.take_sleep(start + G_LIGHTING_SLEEP));
+    assert!(keyboard.lights_off);
+    assert!(!keyboard.take_sleep(start + G_LIGHTING_SLEEP * 2), "off once");
+    assert_eq!(keyboard.sleep_due(), None);
+
+    // Typed on: no longer idle, and nothing is due until it is again.
+    let outcome = keyboard.handle_report(&report(ACTIVE), start + G_LIGHTING_SLEEP * 3);
+    assert_eq!(outcome.activity, Some(true));
+    assert_eq!(keyboard.idle_since, None);
+
+    // With no lighting chosen in the app, the keyboard's own power saving is left alone.
+    let mut untouched = GKeyboardLive::new(KEYBOARD);
+    untouched.rgb_feature = Some(RGB_EFFECTS);
+    untouched.handle_report(&report(INACTIVE), start);
+    assert_eq!(untouched.sleep_due(), None);
+}
+
+#[test]
+fn the_session_turns_the_lighting_off_and_back_on_as_g_hub_does() {
+    let wave = chosen(RgbEffect::ColorWave);
+    let listening = Listening::start_with(&Arc::new(AtomicBool::new(false)), Some(wave));
+    listening.send(INACTIVE);
+    listening.wait_for_changes(2);
+    let mut expected = answer(false, COLOR_WAVE_SLOT, &wave.lighting);
+    assert_eq!(listening.lighting_writes(), expected);
+
+    // The sleep delay is up (as `take_sleep` marks it): the Off effect, then lights-off.
+    listening.manager.update_live(PATH, |live| {
+        if let Some(keyboard) = live.g_keyboard.as_mut() {
+            keyboard.lights_off = true;
+        }
+    });
+    listening.manager.enqueue(PATH, DeviceWrite::GKeyboardLightsOff);
+    listening.wait_for_changes(3);
+    let off = RgbLighting { effect: RgbEffect::Off, color: RgbColor { red: 0, green: 0, blue: 0 }, speed: 0 };
+    expected.push((1, logitech_keyboard::set_rgb_effect_params(0, 0, &off, 100)));
+    expected.push((8, logitech_keyboard::LIGHTING_POWER_OFF.to_vec()));
+    assert_eq!(listening.lighting_writes(), expected);
+
+    // A key: power back on, then G HUB's answer, at full.
+    listening.send(ACTIVE);
+    listening.wait_for_changes(4);
+    expected.push((8, logitech_keyboard::LIGHTING_POWER_ON.to_vec()));
+    expected.extend(answer(true, COLOR_WAVE_SLOT, &wave.lighting));
+    assert_eq!(listening.lighting_writes(), expected);
 }
 
 #[test]

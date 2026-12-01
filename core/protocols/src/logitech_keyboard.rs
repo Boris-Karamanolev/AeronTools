@@ -22,6 +22,15 @@ pub const LIGHTING_ACTIVE: [u8; 3] = [0x01, 0x03, 0x05];
 /// The answer to the keyboard's "inactive" event, sent before the effect again.
 pub const LIGHTING_INACTIVE: [u8; 3] = [0x01, 0x03, 0x03];
 
+/// RGB Effects function 8 (lighting power mode) parameters: normal, and the lights-off mode
+/// G HUB puts the keyboard in after its sleep delay.
+pub const LIGHTING_POWER_ON: [u8; 2] = [0x01, 0x01];
+pub const LIGHTING_POWER_OFF: [u8; 2] = [0x01, 0x03];
+
+/// The share of the chosen lighting shown while the keyboard is idle, in percent: G HUB's
+/// default power-saving brightness.
+pub const IDLE_LIGHTING_LEVEL: u8 = 50;
+
 /// True if a function-5 read reply says the host already controls the lighting.
 pub fn is_host_lighting_control(reply: &[u8]) -> bool {
     reply.get(5) == Some(&0x03)
@@ -254,9 +263,14 @@ pub fn parse_rgb_zone_effect(reply: &[u8]) -> Option<(u8, RgbEffect)> {
     RgbEffect::from_u16(id).map(|e| (reply[5], e))
 }
 
-pub fn set_rgb_effect_params(zone: u8, index: u8, lighting: &RgbLighting) -> Vec<u8> {
+/// The function-1 parameters showing `lighting` at `level` percent of its full brightness (100
+/// normally; `IDLE_LIGHTING_LEVEL` while idle): colours are scaled, and the colour effects'
+/// intensity, as G HUB dims them.
+pub fn set_rgb_effect_params(zone: u8, index: u8, lighting: &RgbLighting, level: u8) -> Vec<u8> {
     let mut effect = [0u8; 10];
-    let c = lighting.color;
+    let level = level.min(100) as u16;
+    let scale = |value: u8| (value as u16 * level / 100) as u8;
+    let c = RgbColor { red: scale(lighting.color.red), green: scale(lighting.color.green), blue: scale(lighting.color.blue) };
     let period = lighting.period_milliseconds();
     match lighting.effect {
         RgbEffect::Off => {}
@@ -279,7 +293,7 @@ pub fn set_rgb_effect_params(zone: u8, index: u8, lighting: &RgbLighting) -> Vec
             effect[1] = 0xFF;
             effect[6] = (period >> 8) as u8;
             effect[7] = (period & 0xFF) as u8;
-            effect[8] = 100;
+            effect[8] = level as u8;
         }
     }
     let mut out = Vec::with_capacity(13);
@@ -381,9 +395,18 @@ mod game_mode_tests {
     fn a_fixed_colour_is_sent_as_g_hub_sends_it() {
         let orange = RgbLighting { effect: RgbEffect::Fixed, color: RgbColor { red: 0xFF, green: 0x80, blue: 0x00 }, speed: 3 };
         assert_eq!(
-            set_rgb_effect_params(0, 1, &orange),
+            set_rgb_effect_params(0, 1, &orange, 100),
             vec![0x00, 0x01, 0xFF, 0x80, 0x00, 0x02, 0, 0, 0, 0, 0, 0, 0x01]
         );
+        // Idle, at half: G HUB scales the colour.
+        assert_eq!(
+            set_rgb_effect_params(0, 1, &orange, IDLE_LIGHTING_LEVEL),
+            vec![0x00, 0x01, 0x7F, 0x40, 0x00, 0x02, 0, 0, 0, 0, 0, 0, 0x01]
+        );
+        // The colour effects keep their colours and run at half intensity.
+        let wave = RgbLighting { effect: RgbEffect::ColorWave, ..orange };
+        assert_eq!(set_rgb_effect_params(0, 4, &wave, 100)[10], 100);
+        assert_eq!(set_rgb_effect_params(0, 4, &wave, IDLE_LIGHTING_LEVEL)[10], 50);
     }
 
     #[test]
