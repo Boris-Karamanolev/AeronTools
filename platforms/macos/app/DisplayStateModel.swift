@@ -161,10 +161,14 @@ public final class DisplayStateModel {
     var screenOffFallbackTask: Task<Void, Never>?
     var reconfigTask: Task<Void, Never>?
     var pendingAddedExternals = Set<CGDirectDisplayID>()
-    // Externals seen while the panel was on; macOS's placeholder display only exists while it's off, so it never lands here.
-    var realExternalIDs = Set<CGDirectDisplayID>()
+    /// The monitors the built-in screen was turned off for, by identity: a monitor that comes back under a new
+    /// display ID (after sleep or a reconnect) still matches, and macOS's placeholder display, which only exists
+    /// while the panel is off, never does.
+    var knownMonitors = Set<MonitorIdentity>()
     /// Set while `applyBuiltinPolicy` runs, so switching the screen can't re-enter it.
     var isApplyingBuiltinPolicy = false
+    /// The last built-in screen decision logged.
+    var lastBuiltinDecision = ""
     var audioSwitchTask: Task<Void, Never>?
     var keyboardRestoreTask: Task<Void, Never>?
     var connectTasks: [CGDirectDisplayID: Task<Void, Never>] = [:]
