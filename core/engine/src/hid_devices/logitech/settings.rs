@@ -383,8 +383,10 @@ impl HidManager {
         // Re-send the effect when it changed, or when it was picked again (brightness unchanged):
         // that's how the user takes lighting back after the keyboard fell back to onboard. Not on
         // brightness drags, which would restart animated effects every tick.
-        let resend_effect = self.state.logitech_g_keyboard.lighting != lighting
-            || self.state.logitech_g_keyboard.brightness == brightness;
+        let lighting_changed = self.state.logitech_g_keyboard.lighting != lighting;
+        let brightness_changed = self.state.logitech_g_keyboard.brightness != brightness;
+        let picked_again = !lighting_changed && !brightness_changed;
+        let resend_effect = lighting_changed || !brightness_changed;
         self.state.logitech_g_keyboard.brightness = brightness;
         self.state.logitech_g_keyboard.lighting = lighting;
         self.stored.g_lighting = true;
@@ -398,12 +400,18 @@ impl HidManager {
             self.update_live(path, move |live| {
                 if let Some(keyboard) = live.g_keyboard.as_mut() {
                     keyboard.chosen = Some(chosen);
-                    // Picking the effect again also takes the lighting back if the keyboard
-                    // dropped it (the take-over only reads the keyboard if it didn't).
-                    keyboard.lighting_held &= !resend_effect;
+                    // Picking the same lighting again also takes it back if the keyboard dropped
+                    // it (the take-over only reads the keyboard if it didn't). A colour drag
+                    // sends just the effect, as G HUB does.
+                    keyboard.lighting_held &= !picked_again;
                 }
             });
-            self.enqueue(path, DeviceWrite::GKeyboardLighting { brightness: true, effect: resend_effect, activity: None });
+            let write = DeviceWrite::GKeyboardLighting {
+                brightness: brightness_changed || picked_again,
+                effect: resend_effect,
+                activity: None,
+            };
+            self.enqueue(path, write);
             return;
         }
         if let Some(dev) = self.open_path(path) {

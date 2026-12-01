@@ -545,14 +545,31 @@ fn the_setter_sends_through_the_session_which_keeps_the_newest_lighting() {
     assert_eq!(listening.lighting_writes(), expected);
     assert_eq!(brightness_writes(&(listening.writes)()), [30, 35]);
 
-    // A new effect is sent on its own (the control only read, not set again), and it is what
-    // the keyboard gets with each answer.
-    let wave = RgbLighting { effect: RgbEffect::ColorWave, ..red };
+    // A colour drag sends each colour alone, as G HUB does: no control, no brightness.
+    let mut colour = red;
+    for green in [0x40, 0x60] {
+        colour.color.green = green;
+        listening.manager.set_g_keyboard_lighting(35, colour);
+        listening.wait_for_changes(listening.changes() + 1);
+        expected.push(effect(FIXED_SLOT, &colour));
+    }
+    assert_eq!(listening.lighting_writes(), expected);
+    assert_eq!(brightness_writes(&(listening.writes)()), [30, 35]);
+
+    // A new effect is what the keyboard gets with each answer.
+    let wave = RgbLighting { effect: RgbEffect::ColorWave, ..colour };
     listening.manager.set_g_keyboard_lighting(35, wave);
-    listening.wait_for_changes(4);
+    listening.wait_for_changes(listening.changes() + 1);
     listening.send(ACTIVE);
-    listening.wait_for_changes(5);
-    expected.extend(still_held(COLOR_WAVE_SLOT, &wave));
+    listening.wait_for_changes(listening.changes() + 1);
+    expected.push(effect(COLOR_WAVE_SLOT, &wave));
     expected.extend(answer(true, COLOR_WAVE_SLOT, &wave));
     assert_eq!(listening.lighting_writes(), expected);
+
+    // Picked again unchanged, the control is checked (held here) and everything sent again.
+    listening.manager.set_g_keyboard_lighting(35, wave);
+    listening.wait_for_changes(listening.changes() + 1);
+    expected.extend(still_held(COLOR_WAVE_SLOT, &wave));
+    assert_eq!(listening.lighting_writes(), expected);
+    assert_eq!(brightness_writes(&(listening.writes)()), [30, 35, 35]);
 }
