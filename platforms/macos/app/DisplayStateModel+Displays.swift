@@ -187,6 +187,15 @@ extension DisplayStateModel {
     func applyBuiltinPolicy(externalAdded: Bool, previousExternalCount: Int) {
         // Switching the screen refreshes the displays, which asks again; never decide inside a decision.
         guard !isApplyingBuiltinPolicy else { return }
+        // Asleep, a monitor looks unplugged and macOS can't switch screens: decide again once they wake.
+        if screensAsleep || DisplayHardwareManager.shared.anyDisplayAsleep() {
+            noteBuiltinDecision("Built-in screen: waiting, displays asleep")
+            return
+        }
+        if let retryAfter = builtinSwitchRetryAfter, Date() < retryAfter {
+            noteBuiltinDecision("Built-in screen: waiting after a failed switch")
+            return
+        }
         isApplyingBuiltinPolicy = true
         defer { isApplyingBuiltinPolicy = false }
         // Until the engine has started, fall back to what this side found.
@@ -210,10 +219,7 @@ extension DisplayStateModel {
             + "was \(observation.previousExternalCount), added \(observation.externalAdded), "
             + "known \(observation.knownExternalsRecorded) active \(observation.anyKnownExternalActive), "
             + "transitioning \(observation.transitioning), auto \(autoTurnOffBuiltin))"
-        if summary != lastBuiltinDecision {
-            lastBuiltinDecision = summary
-            dlog(summary)
-        }
+        noteBuiltinDecision(summary)
         switch action {
         case .turnOn:
             turnOnBuiltin()
@@ -223,6 +229,16 @@ extension DisplayStateModel {
             break
         }
     }
+
+    /// Logs a built-in screen decision when it differs from the last one.
+    func noteBuiltinDecision(_ summary: String) {
+        guard summary != lastBuiltinDecision else { return }
+        lastBuiltinDecision = summary
+        dlog(summary)
+    }
+
+    /// A failed switch waits this long before the next try.
+    static let builtinSwitchRetryDelay: TimeInterval = 30
 
     public func toggleBuiltinDisplay() {
         if isBuiltinTurnedOff {
@@ -241,11 +257,14 @@ extension DisplayStateModel {
         isTransitioning = true
 
         if SharedCoreEngine.shared.switchBuiltinDisplay(false) {
+            builtinSwitchRetryAfter = nil
             isBuiltinTurnedOff = true
             keyboardRestoreTask?.cancel()
             if prefs.values.turnOffKeyboardWithScreen {
                 DisplayHardwareManager.shared.turnOffKeyboardBacklight()
             }
+        } else {
+            builtinSwitchRetryAfter = Date().addingTimeInterval(Self.builtinSwitchRetryDelay)
         }
 
         Task { @MainActor in
@@ -258,7 +277,9 @@ extension DisplayStateModel {
     /// the panel is off) and restores its brightness.
     public func turnOnBuiltin() {
         isTransitioning = true
-        _ = SharedCoreEngine.shared.switchBuiltinDisplay(true)
+        builtinSwitchRetryAfter = SharedCoreEngine.shared.switchBuiltinDisplay(true)
+            ? nil
+            : Date().addingTimeInterval(Self.builtinSwitchRetryDelay)
         // Restore regardless of the current setting so the backlight is never left off.
         restoreKeyboardBacklight()
         // The panel comes back asynchronously. Until macOS has reconfigured the displays it still reads as off,

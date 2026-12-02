@@ -45,6 +45,30 @@ extension DisplayStateModel {
             }
         }
 
+        // Asleep, monitors read as inactive (as if unplugged) and displays can't be reconfigured, so the built-in
+        // screen policy waits; on wake the displays are read again.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidSleepNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                DisplayStateModel.shared.screensAsleep = true
+            }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                let model = DisplayStateModel.shared
+                model.screensAsleep = false
+                model.refreshDisplays()
+                model.scheduleSettleChecks()
+            }
+        }
+
         // The schedule sleeps until the next transition, which moves when the clock or time zone does.
         for name in [Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
