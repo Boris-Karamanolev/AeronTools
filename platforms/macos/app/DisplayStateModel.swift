@@ -169,6 +169,12 @@ public final class DisplayStateModel {
     var isApplyingBuiltinPolicy = false
     /// The last built-in screen decision logged.
     var lastBuiltinDecision = ""
+    /// The screens are asleep (macOS's screensDidSleep until screensDidWake). A sleeping monitor reads as inactive,
+    /// like an unplugged one, and macOS can't reconfigure displays then, so the built-in screen is left alone.
+    var screensAsleep = false
+    /// After a switch of the built-in screen failed, none is tried again before this: a failing switch blocks the
+    /// main thread for seconds, and retrying it on every display refresh kept WindowServer reconfiguring.
+    var builtinSwitchRetryAfter: Date?
     var audioSwitchTask: Task<Void, Never>?
     var keyboardRestoreTask: Task<Void, Never>?
     var connectTasks: [CGDirectDisplayID: Task<Void, Never>] = [:]

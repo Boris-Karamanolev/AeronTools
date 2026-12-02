@@ -73,6 +73,11 @@ public final class DisplayHardwareManager {
         return Array(onlineDisplays.prefix(Int(displayCount)))
     }
 
+    /// Some online display is asleep (display sleep, or a monitor in standby): it reads as inactive, as if unplugged.
+    public func anyDisplayAsleep() -> Bool {
+        getOnlineDisplayIDs().contains { CGDisplayIsAsleep($0) != 0 }
+    }
+
     // A disabled built-in panel can stay "online" while CGDisplayIsBuiltin reports 0, so exclude it by ID and require externals to be active.
     public func getExternalDisplayIDs(builtinID: CGDirectDisplayID?) -> [CGDirectDisplayID] {
         getOnlineDisplayIDs().filter { id in
