@@ -175,6 +175,9 @@ public final class DisplayStateModel {
     /// After a switch of the built-in screen failed, none is tried again before this: a failing switch blocks the
     /// main thread for seconds, and retrying it on every display refresh kept WindowServer reconfiguring.
     var builtinSwitchRetryAfter: Date?
+    /// Switches of the built-in screen that failed in a row; picks the next retry's delay.
+    var builtinSwitchFailures = 0
+    var builtinSwitchRetryTask: Task<Void, Never>?
     var audioSwitchTask: Task<Void, Never>?
     var keyboardRestoreTask: Task<Void, Never>?
     var connectTasks: [CGDirectDisplayID: Task<Void, Never>] = [:]

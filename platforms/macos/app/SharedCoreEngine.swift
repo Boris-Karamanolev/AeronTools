@@ -115,6 +115,9 @@ public final class SharedCoreEngine {
 
     // MARK: Built-in screen. Quick (no display refresh), so called directly on the main actor.
 
+    /// The engine has been built, so calls into it do something.
+    public var isStarted: Bool { box != nil }
+
     /// Turns the built-in screen off or back on. False when the engine refused (e.g. no external monitor
     /// to switch to) or hasn't started yet.
     public func switchBuiltinDisplay(_ enabled: Bool) -> Bool {

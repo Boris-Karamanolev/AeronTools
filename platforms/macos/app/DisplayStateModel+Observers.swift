@@ -38,6 +38,9 @@ extension DisplayStateModel {
         ) { _ in
             Task { @MainActor in
                 let model = DisplayStateModel.shared
+                // Woken with no screen to wake (lid opened after the monitor was unplugged in clamshell mode),
+                // macOS may not post screensDidWake; the built-in screen must not wait for it.
+                model.screensAsleep = false
                 model.refreshDisplays()
                 model.scheduleSettleChecks()
                 DisplayHardwareManager.shared.reapplyGamma()
