@@ -33,7 +33,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LastWindowQuitController.shared.setEnabled(DisplayStateModel.shared.quitAppOnLastWindowClosed)
         EngineHostActions.install()
         AccessoryBatteryAlerts.shared.prepareAtLaunch()
-        Task { await SharedCoreEngine.shared.startWatching() }
+        Task {
+            await SharedCoreEngine.shared.startIfNeeded()
+            // The built-in screen waits for the engine; decide now that it can switch, e.g. off for a monitor that
+            // was already connected at launch.
+            DisplayStateModel.shared.refreshDisplays()
+            await SharedCoreEngine.shared.startWatching()
+        }
         // Wake is posted on the workspace center only. Accessories often lose their settings across sleep, so the
         // engine re-probes them here; `DisplayStateModel` observes wake separately to re-check the displays.
         NSWorkspace.shared.notificationCenter.addObserver(

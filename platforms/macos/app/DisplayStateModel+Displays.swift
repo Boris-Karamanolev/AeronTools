@@ -187,9 +187,20 @@ extension DisplayStateModel {
     func applyBuiltinPolicy(externalAdded: Bool, previousExternalCount: Int) {
         // Switching the screen refreshes the displays, which asks again; never decide inside a decision.
         guard !isApplyingBuiltinPolicy else { return }
-        // Asleep, a monitor looks unplugged and macOS can't switch screens: decide again once they wake.
-        if screensAsleep || DisplayHardwareManager.shared.anyDisplayAsleep() {
+        // Asleep, a monitor looks unplugged and macOS can't switch screens: decide again once they wake. Only the
+        // monitors the screen was turned off for count: macOS's placeholder display, or no monitor at all, never
+        // keeps the built-in screen dark.
+        let knownMonitorAsleep = DisplayHardwareManager.shared.asleepDisplayIDs().contains {
+            knownMonitors.contains(MonitorIdentity(displayID: $0))
+        }
+        if screensAsleep || knownMonitorAsleep {
             noteBuiltinDecision("Built-in screen: waiting, displays asleep")
+            return
+        }
+        // Not started yet, the engine can't switch anything: that is no failed switch to wait out. The displays are
+        // read again as soon as it has started (AppDelegate).
+        guard SharedCoreEngine.shared.isStarted else {
+            noteBuiltinDecision("Built-in screen: waiting for the engine to start")
             return
         }
         if let retryAfter = builtinSwitchRetryAfter, Date() < retryAfter {
