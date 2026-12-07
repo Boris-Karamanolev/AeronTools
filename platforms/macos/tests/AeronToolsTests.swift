@@ -252,6 +252,29 @@ struct LastWindowQuitTests {
         #expect(!LastWindowQuitController.isQualifyingWindow(role: "AXSheet", subrole: "AXStandardWindow"))
         #expect(!LastWindowQuitController.isQualifyingWindow(role: "AXWindow", subrole: nil))
     }
+
+    @Test("A window in any Space keeps the app open; closed, small or other apps' windows don't")
+    func windowInAnySpace() {
+        func window(_ id: Int, pid: Int = 42, layer: Int = 0, width: Double = 1440, height: Double = 900,
+                    alpha: Double = 1) -> [String: Any] {
+            [kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer,
+             kCGWindowAlpha as String: alpha, kCGWindowBounds as String: ["Width": width, "Height": height]]
+        }
+        // As listed on a Mac with Safari full screen while the user is on the desktop: the full-screen window and its
+        // toolbar strip are in Space 513; closed windows Safari keeps are in none.
+        let spaces: (Int) -> [Int] = { [6160: [513], 6161: [513], 7: [1], 8: [1], 9: [1]][$0] ?? [] }
+        let fullScreen = [window(6168, width: 500, height: 500), window(6156, height: 30), window(6160),
+                          window(6161, height: 52)]
+        #expect(LastWindowQuitController.hasWindowInAnySpace(pid: 42, windows: fullScreen, spaces: spaces))
+
+        // Only the closed windows and the toolbar strip left: the app may quit.
+        let closed = [window(6168, width: 500, height: 500), window(6156, height: 30), window(6161, height: 52)]
+        #expect(!LastWindowQuitController.hasWindowInAnySpace(pid: 42, windows: closed, spaces: spaces))
+
+        // Another app's window, a floating panel, or an invisible one doesn't keep this app open.
+        let others = [window(7, pid: 99), window(8, layer: 3), window(9, alpha: 0)]
+        #expect(!LastWindowQuitController.hasWindowInAnySpace(pid: 42, windows: others, spaces: spaces))
+    }
 }
 
 // MARK: - macOS Game Mode
