@@ -40,6 +40,69 @@ final class LastWindowQuitController {
         return qualifyingWindowSubroles.contains(subrole)
     }
 
+    /// Smallest size of a window that counts as the app's own window in the space check: skips the toolbar strip and
+    /// title-bar helpers macOS gives a full-screen window, and other small utility windows.
+    nonisolated static let minimumSpaceWindowSide: Double = 100
+
+    /// Whether `pid` still has a window placed in some Space, as the window server lists it (`windows`, from
+    /// `CGWindowListCopyWindowInfo`). Accessibility only reports the windows of the current Space, so a full-screen
+    /// window, or one on another desktop, is missed there; closed windows an app keeps in memory are in no Space.
+    /// `spaces` gives the Spaces a window ID is in.
+    nonisolated static func hasWindowInAnySpace(
+        pid: pid_t,
+        windows: [[String: Any]],
+        spaces: (Int) -> [Int]
+    ) -> Bool {
+        windows.contains { window in
+            guard (window[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == pid,
+                  (window[kCGWindowLayer as String] as? Int) == 0,
+                  (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let bounds = window[kCGWindowBounds as String] as? [String: Double],
+                  (bounds["Width"] ?? 0) >= minimumSpaceWindowSide,
+                  (bounds["Height"] ?? 0) >= minimumSpaceWindowSide,
+                  let id = window[kCGWindowNumber as String] as? Int else {
+                return false
+            }
+            return !spaces(id).isEmpty
+        }
+    }
+
+    private typealias MainConnectionFunc = @convention(c) () -> Int32
+    private typealias CopySpacesForWindowsFunc = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+
+    /// SkyLight's window-to-Space lookup, loaded once. Nil if this macOS doesn't have it.
+    private static let spaceLookup: ((Int) -> [Int])? = {
+        let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
+        guard let connectionSymbol = dlsym(handle, "SLSMainConnectionID"),
+              let spacesSymbol = dlsym(handle, "SLSCopySpacesForWindows") else {
+            return nil
+        }
+        let connection = unsafeBitCast(connectionSymbol, to: MainConnectionFunc.self)()
+        let copySpaces = unsafeBitCast(spacesSymbol, to: CopySpacesForWindowsFunc.self)
+        return { windowID in
+            // 0x7: the window's Spaces of every kind (desktop, full-screen, and so on).
+            copySpaces(connection, 0x7, [windowID] as CFArray)?.takeRetainedValue() as? [Int] ?? []
+        }
+    }()
+
+    /// Whether `pid` still has a window in some Space, the current one or not. Asked only right before quitting an
+    /// app, so it costs one window-list read per quit. Without SkyLight's lookup, any window the window server
+    /// lists on screen counts.
+    private static func hasWindowInAnySpace(pid: pid_t) -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else {
+            return true
+        }
+        guard let spaceLookup else {
+            return windows.contains {
+                ($0[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == pid
+                    && ($0[kCGWindowLayer as String] as? Int) == 0
+                    && ($0[kCGWindowIsOnscreen as String] as? Bool) == true
+            }
+        }
+        return hasWindowInAnySpace(pid: pid, windows: windows, spaces: spaceLookup)
+    }
+
     private struct ObservedApp {
         let pid: pid_t
         let appElement: AXUIElement
@@ -256,6 +319,11 @@ final class LastWindowQuitController {
             }
 
             guard let remaining = self.syncWindows(for: pid), remaining == 0 else {
+                return
+            }
+            // Accessibility sees only the current Space: a full-screen window, or one on another desktop, still
+            // keeps the app open.
+            guard !Self.hasWindowInAnySpace(pid: pid) else {
                 return
             }
 
