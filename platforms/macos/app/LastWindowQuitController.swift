@@ -1,5 +1,9 @@
 import AppKit
 import ApplicationServices
+import os
+
+/// Debug-level only: kept in memory while streamed (`log stream --level debug`), never written to disk.
+private let quitLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AeronTools", category: "LastWindowQuit")
 
 /// Automatically terminates regular macOS applications when their last standard window closes.
 /// Event-driven via `NSWorkspace` application notifications and per-app `AXObserver` callbacks.
@@ -44,13 +48,15 @@ final class LastWindowQuitController {
     /// title-bar helpers macOS gives a full-screen window, and other small utility windows.
     nonisolated static let minimumSpaceWindowSide: Double = 100
 
-    /// Whether `pid` still has a window placed in some Space, as the window server lists it (`windows`, from
-    /// `CGWindowListCopyWindowInfo`). Accessibility only reports the windows of the current Space, so a full-screen
-    /// window, or one on another desktop, is missed there; closed windows an app keeps in memory are in no Space.
-    /// `spaces` gives the Spaces a window ID is in.
+    /// Whether `pid` still has an open window the window server lists (`windows`, from `CGWindowListCopyWindowInfo`)
+    /// that Accessibility can miss: one on screen, or one in a Space no display is showing (`currentSpaces` are the
+    /// ones shown), such as a full-screen window or one on another desktop. Accessibility only reports the windows
+    /// of the current Space. A closed window an app keeps in memory stays in its Space but off screen, so one in a
+    /// shown Space and off screen doesn't count. `spaces` gives the Spaces a window ID is in.
     nonisolated static func hasWindowInAnySpace(
         pid: pid_t,
         windows: [[String: Any]],
+        currentSpaces: Set<Int>,
         spaces: (Int) -> [Int]
     ) -> Bool {
         windows.contains { window in
@@ -63,26 +69,40 @@ final class LastWindowQuitController {
                   let id = window[kCGWindowNumber as String] as? Int else {
                 return false
             }
-            return !spaces(id).isEmpty
+            if (window[kCGWindowIsOnscreen as String] as? Bool) == true {
+                return true
+            }
+            let windowSpaces = Set(spaces(id))
+            return !windowSpaces.isEmpty && windowSpaces.isDisjoint(with: currentSpaces)
         }
     }
 
     private typealias MainConnectionFunc = @convention(c) () -> Int32
     private typealias CopySpacesForWindowsFunc = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    private typealias CopyManagedDisplaySpacesFunc = @convention(c) (Int32) -> Unmanaged<CFArray>?
 
-    /// SkyLight's window-to-Space lookup, loaded once. Nil if this macOS doesn't have it.
-    private static let spaceLookup: ((Int) -> [Int])? = {
+    /// SkyLight's Space lookups, loaded once: the Spaces a window is in, and the Space each display shows. Nil if this
+    /// macOS doesn't have them.
+    private static let spaceLookup: (windowSpaces: (Int) -> [Int], currentSpaces: () -> Set<Int>)? = {
         let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
         guard let connectionSymbol = dlsym(handle, "SLSMainConnectionID"),
-              let spacesSymbol = dlsym(handle, "SLSCopySpacesForWindows") else {
+              let spacesSymbol = dlsym(handle, "SLSCopySpacesForWindows"),
+              let displaysSymbol = dlsym(handle, "SLSCopyManagedDisplaySpaces") else {
             return nil
         }
         let connection = unsafeBitCast(connectionSymbol, to: MainConnectionFunc.self)()
         let copySpaces = unsafeBitCast(spacesSymbol, to: CopySpacesForWindowsFunc.self)
-        return { windowID in
-            // 0x7: the window's Spaces of every kind (desktop, full-screen, and so on).
-            copySpaces(connection, 0x7, [windowID] as CFArray)?.takeRetainedValue() as? [Int] ?? []
-        }
+        let copyDisplays = unsafeBitCast(displaysSymbol, to: CopyManagedDisplaySpacesFunc.self)
+        return (
+            windowSpaces: { windowID in
+                // 0x7: the window's Spaces of every kind (desktop, full-screen, and so on).
+                copySpaces(connection, 0x7, [windowID] as CFArray)?.takeRetainedValue() as? [Int] ?? []
+            },
+            currentSpaces: {
+                let displays = copyDisplays(connection)?.takeRetainedValue() as? [[String: Any]] ?? []
+                return Set(displays.compactMap { ($0["Current Space"] as? [String: Any])?["id64"] as? Int })
+            }
+        )
     }()
 
     /// Whether `pid` still has a window in some Space, the current one or not. Asked only right before quitting an
@@ -93,14 +113,11 @@ final class LastWindowQuitController {
             as? [[String: Any]] else {
             return true
         }
-        guard let spaceLookup else {
-            return windows.contains {
-                ($0[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == pid
-                    && ($0[kCGWindowLayer as String] as? Int) == 0
-                    && ($0[kCGWindowIsOnscreen as String] as? Bool) == true
-            }
+        // Without the lookups, or the shown Spaces, only windows on screen count.
+        guard let spaceLookup, case let current = spaceLookup.currentSpaces(), !current.isEmpty else {
+            return hasWindowInAnySpace(pid: pid, windows: windows, currentSpaces: [], spaces: { _ in [] })
         }
-        return hasWindowInAnySpace(pid: pid, windows: windows, spaces: spaceLookup)
+        return hasWindowInAnySpace(pid: pid, windows: windows, currentSpaces: current, spaces: spaceLookup.windowSpaces)
     }
 
     private struct ObservedApp {
@@ -108,6 +125,8 @@ final class LastWindowQuitController {
         let appElement: AXUIElement
         let observer: AXObserver
         var hasHadStandardWindow: Bool = false
+        /// The app's own notifications are all in place (`subscribeIfNeeded`).
+        var isSubscribed: Bool = false
         var checkTask: Task<Void, Never>?
         var launchSyncTask: Task<Void, Never>?
     }
@@ -240,6 +259,7 @@ final class LastWindowQuitController {
         guard shouldManage(app) else { return }
         let pid = app.processIdentifier
         guard observedApps[pid] == nil else { return }
+        quitLog.debug("\(pid, privacy: .public): observing \(app.bundleIdentifier ?? "?", privacy: .public)")
 
         var observer: AXObserver?
         guard AXObserverCreate(pid, lastWindowAXObserverCallback, &observer) == .success,
@@ -250,9 +270,6 @@ final class LastWindowQuitController {
         let appElement = AXUIElementCreateApplication(pid)
         let refcon = UnsafeMutableRawPointer(bitPattern: Int(pid))
 
-        AXObserverAddNotification(observer, appElement, kAXWindowCreatedNotification as CFString, refcon)
-        AXObserverAddNotification(observer, appElement, kAXMainWindowChangedNotification as CFString, refcon)
-        AXObserverAddNotification(observer, appElement, kAXFocusedWindowChangedNotification as CFString, refcon)
 
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
 
@@ -261,8 +278,30 @@ final class LastWindowQuitController {
             appElement: appElement,
             observer: observer
         )
+        subscribeIfNeeded(pid: pid)
 
         _ = syncWindows(for: pid)
+    }
+
+    /// The app's own notifications. An app that has only just launched often can't take them yet (it answers
+    /// "cannot complete"), so they are asked for again on its next window check until they are all in place.
+    private static let appNotifications: [String] = [
+        kAXWindowCreatedNotification as String,
+        kAXMainWindowChangedNotification as String,
+        kAXFocusedWindowChangedNotification as String,
+    ]
+
+    private func subscribeIfNeeded(pid: pid_t) {
+        guard let entry = observedApps[pid], !entry.isSubscribed else { return }
+        let refcon = UnsafeMutableRawPointer(bitPattern: Int(pid))
+        let results = Self.appNotifications.map {
+            AXObserverAddNotification(entry.observer, entry.appElement, $0 as CFString, refcon)
+        }
+        let subscribed = results.allSatisfy { $0 == .success || $0 == .notificationAlreadyRegistered }
+        observedApps[pid]?.isSubscribed = subscribed
+        if !subscribed {
+            quitLog.debug("\(pid, privacy: .public): not subscribed yet \(results.map(\.rawValue), privacy: .public)")
+        }
     }
 
     private func stopObserving(pid: pid_t) {
@@ -274,6 +313,7 @@ final class LastWindowQuitController {
 
     fileprivate func handleAXNotification(pid: pid_t, element: AXUIElement, notification: String) {
         guard isRunning, observedApps[pid] != nil else { return }
+        quitLog.debug("\(pid, privacy: .public): \(notification, privacy: .public)")
 
         if notification == (kAXWindowCreatedNotification as String) {
             registerDestroyNotificationIfQualifying(window: element, pid: pid)
@@ -304,37 +344,49 @@ final class LastWindowQuitController {
         }
     }
 
+    /// How long after a window closes the app is checked for remaining windows, in milliseconds from the close. A
+    /// closed window fades out for about 400 ms and counts as on screen until it has; brief window-to-window
+    /// transitions (a welcome screen giving way to a document) settle in that time too.
+    private static let terminationCheckDelaysMs: [Int] = [200, 600, 1200]
+
     private func scheduleTerminationCheck(for pid: pid_t) {
         guard observedApps[pid] != nil else { return }
         observedApps[pid]?.checkTask?.cancel()
         observedApps[pid]?.checkTask = Task { @MainActor [weak self] in
-            // Allow brief window-to-window transitions (e.g. welcome screen to document window) to settle.
-            try? await Task.sleep(for: .milliseconds(200))
-            guard !Task.isCancelled, let self, self.isRunning else { return }
-            guard let entry = self.observedApps[pid], entry.hasHadStandardWindow else { return }
-            guard let app = NSRunningApplication(processIdentifier: pid),
-                  self.shouldManage(app),
-                  !app.isHidden else {
+            var waited = 0
+            for delay in Self.terminationCheckDelaysMs {
+                try? await Task.sleep(for: .milliseconds(delay - waited))
+                waited = delay
+                guard !Task.isCancelled, let self, self.isRunning else { return }
+                guard let entry = self.observedApps[pid], entry.hasHadStandardWindow else { return }
+                guard let app = NSRunningApplication(processIdentifier: pid),
+                      self.shouldManage(app),
+                      !app.isHidden else {
+                    return
+                }
+                // A window Accessibility sees: the app is in use, nothing more to check.
+                let remaining = self.syncWindows(for: pid)
+                quitLog.debug("\(pid, privacy: .public): check at \(delay, privacy: .public) ms, windows \(String(describing: remaining), privacy: .public)")
+                // No answer: the app is busy closing the window. Ask again at the next check.
+                guard let remaining else { continue }
+                guard remaining == 0 else { return }
+                // Accessibility sees only the current Space: a full-screen window, or one on another desktop, still
+                // keeps the app open, and so does one still fading out, until it has.
+                if Self.hasWindowInAnySpace(pid: pid) {
+                    quitLog.debug("\(pid, privacy: .public): a window is still open in another Space or fading out")
+                    continue
+                }
+                self.observedApps[pid]?.hasHadStandardWindow = false
+                app.terminate()
                 return
             }
-
-            guard let remaining = self.syncWindows(for: pid), remaining == 0 else {
-                return
-            }
-            // Accessibility sees only the current Space: a full-screen window, or one on another desktop, still
-            // keeps the app open.
-            guard !Self.hasWindowInAnySpace(pid: pid) else {
-                return
-            }
-
-            self.observedApps[pid]?.hasHadStandardWindow = false
-            app.terminate()
         }
     }
 
     /// Queries the app's current accessible windows, registers destroy notifications on each qualifying window,
     /// and returns the number of qualifying open windows (or `nil` if the AX query could not complete).
     private func syncWindows(for pid: pid_t) -> Int? {
+        subscribeIfNeeded(pid: pid)
         guard let entry = observedApps[pid] else { return nil }
 
         var rawWindows: CFTypeRef?
