@@ -243,17 +243,23 @@ struct LastWindowQuitTests {
         ))
     }
 
-    @Test("Standard and dialog windows qualify while sheets, popovers and non-windows do not")
+    @Test("Standard, dialog, system-dialog, sheet and modal windows keep an app open while floating windows do not")
     func windowQualification() {
+        #expect(LastWindowQuitController.isPrimaryWindow(role: "AXWindow", subrole: "AXStandardWindow"))
+        #expect(!LastWindowQuitController.isPrimaryWindow(role: "AXWindow", subrole: "AXDialog"))
+        #expect(!LastWindowQuitController.isPrimaryWindow(role: "AXWindow", subrole: "AXSystemDialog"))
+
         #expect(LastWindowQuitController.isQualifyingWindow(role: "AXWindow", subrole: "AXStandardWindow"))
         #expect(LastWindowQuitController.isQualifyingWindow(role: "AXWindow", subrole: "AXDialog"))
-        #expect(!LastWindowQuitController.isQualifyingWindow(role: "AXWindow", subrole: "AXSystemDialog"))
+        #expect(LastWindowQuitController.isQualifyingWindow(role: "AXWindow", subrole: "AXSystemDialog"))
+        #expect(LastWindowQuitController.isQualifyingWindow(role: "AXWindow", subrole: "AXSheet"))
+        #expect(LastWindowQuitController.isQualifyingWindow(role: "AXSheet", subrole: nil))
+        #expect(LastWindowQuitController.isQualifyingWindow(role: "AXWindow", subrole: "AXUnknown", isModal: true))
         #expect(!LastWindowQuitController.isQualifyingWindow(role: "AXWindow", subrole: "AXFloatingWindow"))
-        #expect(!LastWindowQuitController.isQualifyingWindow(role: "AXSheet", subrole: "AXStandardWindow"))
         #expect(!LastWindowQuitController.isQualifyingWindow(role: "AXWindow", subrole: nil))
     }
 
-    @Test("A window on screen or in an unshown Space keeps the app open; closed, small or other apps' windows don't")
+    @Test("A window on screen, modal panel, or window in an unshown Space keeps the app open; closed, small or floating windows don't")
     func windowInAnySpace() {
         func window(_ id: Int, pid: Int = 42, layer: Int = 0, width: Double = 1440, height: Double = 900,
                     alpha: Double = 1, onScreen: Bool = false) -> [String: Any] {
@@ -282,11 +288,143 @@ struct LastWindowQuitTests {
             pid: 42, windows: [window(227, width: 500, height: 400, onScreen: true)], currentSpaces: shown,
             spaces: spaces))
 
+        // An on-screen modal panel (kCGModalPanelWindowLevel = 8) keeps the app open; an off-screen one does not.
+        #expect(LastWindowQuitController.hasWindowInAnySpace(
+            pid: 42, windows: [window(300, layer: 8, width: 600, height: 400, onScreen: true)],
+            currentSpaces: shown, spaces: spaces))
+        #expect(!LastWindowQuitController.hasWindowInAnySpace(
+            pid: 42, windows: [window(300, layer: 8, width: 600, height: 400, onScreen: false)],
+            currentSpaces: shown, spaces: spaces))
+
         // Another app's window, a floating panel, or an invisible one doesn't keep this app open.
         let others = [window(7, pid: 99, onScreen: true), window(8, layer: 3, onScreen: true),
                       window(9, alpha: 0, onScreen: true)]
         #expect(!LastWindowQuitController.hasWindowInAnySpace(
             pid: 42, windows: others, currentSpaces: shown, spaces: spaces))
+    }
+
+    @Test("Out-of-process Open/Save panels and open menus protect apps like Xcode and Zed")
+    func windowServerOpenSaveAndMenuDetection() {
+        func window(
+            _ id: Int,
+            pid: Int,
+            ownerName: String = "",
+            layer: Int = 0,
+            width: Double = 800,
+            height: Double = 500,
+            onScreen: Bool = true
+        ) -> [String: Any] {
+            [
+                kCGWindowNumber as String: id,
+                kCGWindowOwnerPID as String: pid,
+                kCGWindowOwnerName as String: ownerName,
+                kCGWindowLayer as String: layer,
+                kCGWindowAlpha as String: 1.0,
+                kCGWindowIsOnscreen as String: onScreen,
+                kCGWindowBounds as String: ["Width": width, "Height": height]
+            ]
+        }
+
+        let xcodePanel = [window(10, pid: 500, ownerName: "Open and Save Panel Service (Xcode)", layer: 8)]
+        #expect(LastWindowQuitController.windowServerPresence(
+            pid: 42,
+            appName: "Xcode",
+            isActive: false,
+            windows: xcodePanel,
+            currentSpaces: [1],
+            spaces: { _ in [1] },
+            isOpenSavePanelPID: { _ in false }
+        ) == .openSavePanel)
+
+        // A panel explicitly belonging to another app must not block Safari (even when Safari is active).
+        #expect(LastWindowQuitController.windowServerPresence(
+            pid: 77,
+            appName: "Safari",
+            isActive: true,
+            windows: xcodePanel,
+            currentSpaces: [1],
+            spaces: { _ in [1] },
+            isOpenSavePanelPID: { _ in false }
+        ) == .none)
+
+        // Fallback via PID path match protects localized systems where ownerName doesn't match English text.
+        let localizedPanel = [window(11, pid: 501, ownerName: "Dienst für Öffnen/Sichern", layer: 0)]
+        #expect(LastWindowQuitController.windowServerPresence(
+            pid: 42,
+            appName: "Zed",
+            isActive: true,
+            windows: localizedPanel,
+            currentSpaces: [1],
+            spaces: { _ in [1] },
+            isOpenSavePanelPID: { $0 == 501 }
+        ) == .openSavePanel)
+
+        // Active app with an open menu bar menu must not quit; inactive app is unaffected.
+        let menuWindow = [window(12, pid: 42, ownerName: "Zed", layer: Int(CGWindowLevelForKey(.popUpMenuWindow)), width: 220, height: 300)]
+        #expect(LastWindowQuitController.windowServerPresence(
+            pid: 42,
+            appName: "Zed",
+            isActive: true,
+            windows: menuWindow,
+            currentSpaces: [1],
+            spaces: { _ in [1] },
+            isOpenSavePanelPID: { _ in false }
+        ) == .openMenu)
+        #expect(LastWindowQuitController.windowServerPresence(
+            pid: 42,
+            appName: "Zed",
+            isActive: false,
+            windows: menuWindow,
+            currentSpaces: [1],
+            spaces: { _ in [1] },
+            isOpenSavePanelPID: { _ in false }
+        ) == .none)
+    }
+
+    @Test("Termination check waits out transitions, aborts on Open/Save panels and Space windows, and still quits reliably")
+    func terminationCheckStateMachine() {
+        // 1. Xcode Welcome -> Open Existing Project: Open Panel appears at 600ms -> aborts before active quiet window.
+        var openPanelState = LastWindowQuitController.TerminationCheckState()
+        #expect(openPanelState.evaluate(axWindowCount: 0, windowServer: .none, isActive: true) == .continueWaiting)
+        #expect(openPanelState.evaluate(axWindowCount: 0, windowServer: .openSavePanel, isActive: true) == .abort)
+
+        // 2. Active app closing Welcome and opening a project window at 900ms -> aborts cleanly.
+        var transitionState = LastWindowQuitController.TerminationCheckState()
+        #expect(transitionState.evaluate(axWindowCount: 0, windowServer: .none, isActive: true) == .continueWaiting)
+        #expect(transitionState.evaluate(axWindowCount: 0, windowServer: .none, isActive: true) == .continueWaiting)
+        #expect(transitionState.evaluate(axWindowCount: 1, windowServer: .none, isActive: true) == .abort)
+
+        // 3. Normal close of active app with a fade-out animation -> waits for fade + full quiet period, then quits.
+        var activeClose = LastWindowQuitController.TerminationCheckState()
+        #expect(activeClose.evaluate(axWindowCount: 0, windowServer: .windowOnCurrentScreen, isActive: true) == .continueWaiting)
+        #expect(activeClose.evaluate(axWindowCount: 0, windowServer: .none, isActive: true) == .continueWaiting)
+        #expect(activeClose.evaluate(axWindowCount: 0, windowServer: .none, isActive: true) == .continueWaiting)
+        #expect(activeClose.evaluate(axWindowCount: 0, windowServer: .none, isActive: true) == .continueWaiting)
+        #expect(activeClose.evaluate(axWindowCount: 0, windowServer: .none, isActive: true) == .terminate)
+
+        // 4. Background app closed -> terminates after the shorter inactive quiet period (600ms).
+        var inactiveClose = LastWindowQuitController.TerminationCheckState()
+        #expect(inactiveClose.evaluate(axWindowCount: 0, windowServer: .none, isActive: false) == .continueWaiting)
+        #expect(inactiveClose.evaluate(axWindowCount: 0, windowServer: .none, isActive: false) == .terminate)
+
+        // 5. Slow-closing app busy with AX timeouts for 1.8s, then cleanly closed -> still terminates!
+        var slowClose = LastWindowQuitController.TerminationCheckState()
+        for _ in 0..<6 {
+            #expect(slowClose.evaluate(axWindowCount: nil, windowServer: .none, isActive: false) == .continueWaiting)
+        }
+        #expect(slowClose.evaluate(axWindowCount: 0, windowServer: .none, isActive: false) == .continueWaiting)
+        #expect(slowClose.evaluate(axWindowCount: 0, windowServer: .none, isActive: false) == .terminate)
+
+        // 6. Window in another Space aborts immediately without retrying.
+        var otherSpace = LastWindowQuitController.TerminationCheckState()
+        #expect(otherSpace.evaluate(axWindowCount: 0, windowServer: .windowInOtherSpace, isActive: true) == .abort)
+
+        // 7. Persistent non-AX window staying on screen aborts once maxFadeWaitMs elapses.
+        var persistentNonAX = LastWindowQuitController.TerminationCheckState()
+        for _ in 0..<4 {
+            #expect(persistentNonAX.evaluate(axWindowCount: 0, windowServer: .windowOnCurrentScreen, isActive: false) == .continueWaiting)
+        }
+        #expect(persistentNonAX.evaluate(axWindowCount: 0, windowServer: .windowOnCurrentScreen, isActive: false) == .abort)
     }
 }
 
@@ -336,5 +474,3 @@ struct AccessoryButtonActionTests {
         #expect(CoreButtonAction.general.count == CoreButtonAction.allCases.count - 1)
     }
 }
-
-
