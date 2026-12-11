@@ -359,10 +359,7 @@ public final class ContrastOverlayManager {
         scheduleTask = nil
         fadeOutTask?.cancel()
         fadeOutTask = nil
-        // Reading `overlaySpace` would make one just to destroy it.
-        guard !panels.isEmpty else { return }
         tearDownAllPanels()
-        overlaySpace?.destroy()
     }
 
     // MARK: Overlay Window Management
@@ -493,6 +490,8 @@ public final class ContrastOverlayManager {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
+        // Leaves the veil out of screenshots and recordings, where it would hide the window under it.
+        panel.sharingType = .none
         panel.canHide = false
         panel.hidesOnDeactivate = false
         panel.isExcludedFromWindowsMenu = true
@@ -658,6 +657,10 @@ private final class ContrastOverlayPanel: NSPanel {
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    /// AppKit's private hook that subscribes a window to mouse movement. It does so even for a window that ignores the
+    /// mouse, so this one, covering the whole screen, would wake the app each time the pointer moves.
+    @objc(_updateMouseMovedState) private func neverTrackMouseMovement() {}
 
     func configureTintLayer(color: CGColor) {
         tintView.wantsLayer = true
