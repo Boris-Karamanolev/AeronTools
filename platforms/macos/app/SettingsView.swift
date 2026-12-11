@@ -7,6 +7,7 @@ public struct SettingsView: View {
     var prefs: AppPreferencesStore { .shared }
     @Bindable var wireless = WirelessDisplayManager.shared
     @Bindable var gameMode = GameModeManager.shared
+    @Bindable var contrastOverlay = ContrastOverlayManager.shared
     @State var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State var loginItemNeedsApproval = SMAppService.mainApp.status == .requiresApproval
     var accessibilityPermission: AccessibilityPermission { .shared }

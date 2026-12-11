@@ -8,6 +8,7 @@ public struct ContentView: View {
     var prefs: AppPreferencesStore { .shared }
     @Bindable var wireless = WirelessDisplayManager.shared
     @Bindable var gameMode = GameModeManager.shared
+    @Bindable var contrastOverlay = ContrastOverlayManager.shared
 
     public init() {}
 
@@ -28,6 +29,53 @@ public struct ContentView: View {
                 }
 
                 Spacer()
+
+                // Contrast Comfort: click toggles the anti-fatigue contrast overlay, menu picks tone & strength.
+                Menu {
+                    Section("Contrast Comfort (\(contrastOverlay.statusText))") {
+                        ForEach(ContrastOverlayTone.allCases) { preset in
+                            Toggle(preset.title, isOn: Binding(
+                                get: { contrastOverlay.isEnabled && contrastOverlay.tone == preset },
+                                set: { isOn in
+                                    if isOn {
+                                        contrastOverlay.selectTone(preset, enabling: true)
+                                    } else if contrastOverlay.tone == preset {
+                                        contrastOverlay.isEnabled = false
+                                    }
+                                }
+                            ))
+                        }
+                    }
+                    Section("Strength") {
+                        ForEach([0.20, 0.35, 0.55, 0.75] as [Float], id: \.self) { level in
+                            let percent = Int((level * 100).rounded())
+                            Button("\(percent)%") {
+                                contrastOverlay.intensity = level
+                                if !contrastOverlay.isEnabled {
+                                    contrastOverlay.isEnabled = true
+                                }
+                            }
+                        }
+                    }
+                    if contrastOverlay.isEnabled {
+                        Divider()
+                        Button("Turn Off Contrast Comfort") {
+                            contrastOverlay.isEnabled = false
+                        }
+                    }
+                } label: {
+                    Image(systemName: contrastOverlay.isEnabled ? "eye.fill" : "eye")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(contrastOverlay.isEnabled ? Color.teal : Color.secondary)
+                } primaryAction: {
+                    contrastOverlay.toggle()
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .fixedSize()
+                .padding(.horizontal, 5)
+                .padding(.vertical, 4)
+                .help(contrastOverlayHelp)
 
                 // Game Mode: click forces Game Mode on (or restores automatic), menu shows status and policy options.
                 Menu {
@@ -122,6 +170,11 @@ public struct ContentView: View {
                 MacBookDisplayCard(model: model)
             }
 
+            // Contrast Comfort Overlay Card
+            if contrastOverlay.showCardInPopover {
+                ContrastOverlayCardView()
+            }
+
             // Wireless Virtual Display & Web Stream Card
             if prefs.values.showWirelessDisplayCard {
                 WirelessDisplayCardView()
@@ -143,10 +196,17 @@ public struct ContentView: View {
             }
 
             // Quick Options Footer
-            FooterSection(model: model, gameMode: gameMode)
+            FooterSection(model: model, gameMode: gameMode, contrastOverlay: contrastOverlay)
         }
         .padding(14)
         .frame(width: 320)
+    }
+
+    private var contrastOverlayHelp: String {
+        if contrastOverlay.isEnabled {
+            return "Contrast Comfort: \(contrastOverlay.tone.title) (\(contrastOverlay.intensityPercent)%) – click to turn off"
+        }
+        return "Contrast Comfort – click to soften harsh screen contrast, or use the arrow to pick a tone"
     }
 
     private var gameModeHelp: String {
@@ -175,6 +235,7 @@ public struct ContentView: View {
 private struct FooterSection: View {
     @Bindable var model: DisplayStateModel
     @Bindable var gameMode: GameModeManager
+    @Bindable var contrastOverlay: ContrastOverlayManager
 
     /// Timed caffeine is rendered separately as a system-driven countdown, so this only covers the static states.
     private var caffeineStatus: String? {
@@ -189,6 +250,12 @@ private struct FooterSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
+            if contrastOverlay.isEnabled && !contrastOverlay.showCardInPopover {
+                Label("Contrast Comfort: \(contrastOverlay.tone.title) · \(contrastOverlay.intensityPercent)%", systemImage: "eye.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.teal)
+            }
+
             if gameMode.isGameModeActive {
                 Label("Game Mode: \(gameMode.statusText)", systemImage: "gamecontroller.fill")
                     .font(.system(size: 11))

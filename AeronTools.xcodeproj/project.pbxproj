@@ -22,12 +22,12 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		000000000000000000000010 /* AeronTools */ = {
+		000000000000000000000010 /* platforms/macos/app */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = platforms/macos/app;
 			sourceTree = "<group>";
 		};
-		83C7221D30A289650014D2EE /* AeronToolsTests */ = {
+		83C7221D30A289650014D2EE /* platforms/macos/tests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = platforms/macos/tests;
 			sourceTree = "<group>";
@@ -51,8 +51,8 @@
 		000000000000000000000001 = {
 			isa = PBXGroup;
 			children = (
-				000000000000000000000010 /* AeronTools */,
-				83C7221D30A289650014D2EE /* AeronToolsTests */,
+				000000000000000000000010 /* platforms/macos/app */,
+				83C7221D30A289650014D2EE /* platforms/macos/tests */,
 				000000000000000000000020 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -80,7 +80,7 @@
 			buildRules = (
 			);
 			fileSystemSynchronizedGroups = (
-				000000000000000000000010 /* AeronTools */,
+				000000000000000000000010 /* platforms/macos/app */,
 			);
 			name = AeronTools;
 			productName = AeronTools;
@@ -101,7 +101,7 @@
 				83C7222630A289650014D2EE /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
-				83C7221D30A289650014D2EE /* AeronToolsTests */,
+				83C7221D30A289650014D2EE /* platforms/macos/tests */,
 			);
 			name = AeronToolsTests;
 			productName = AeronToolsTests;
@@ -109,14 +109,6 @@
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
-
-/* Begin PBXTargetDependency section */
-		83C7222630A289650014D2EE /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 000000000000000100000000 /* AeronTools */;
-			targetProxy = 83C7222730A289650014D2EE /* PBXContainerItemProxy */;
-		};
-/* End PBXTargetDependency section */
 
 /* Begin PBXProject section */
 		000000000000000000000000 /* Project object */ = {
@@ -179,6 +171,14 @@
 			);
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		83C7222630A289650014D2EE /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000100000000 /* AeronTools */;
+			targetProxy = 83C7222730A289650014D2EE /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		000000000000000011000000 /* Debug configuration for PBXProject "AeronTools" */ = {
