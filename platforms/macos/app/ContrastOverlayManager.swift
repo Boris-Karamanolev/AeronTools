@@ -412,6 +412,7 @@ public final class ContrastOverlayManager {
             if isNew || !panel.isVisible {
                 panel.orderFrontRegardless()
                 overlaySpace?.add(panel)
+                panel.ignoreInScreenshotPicker()
             }
 
             if animated {
@@ -490,7 +491,7 @@ public final class ContrastOverlayManager {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
-        // Leaves the veil out of screenshots and recordings, where it would hide the window under it.
+        // Leaves the veil out of screenshots and recordings.
         panel.sharingType = .none
         panel.canHide = false
         panel.hidesOnDeactivate = false
