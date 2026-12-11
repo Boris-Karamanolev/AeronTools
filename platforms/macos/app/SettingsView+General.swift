@@ -104,6 +104,7 @@ extension SettingsView {
             }
 
             SettingsSection(title: "Menu Bar Popover", footer: "Choose which cards the popover shows. Power and thermal readings only refresh while they're visible.") {
+                Toggle("Contrast comfort", isOn: $contrastOverlay.showCardInPopover)
                 Toggle("Wireless Display", isOn: prefs.binding(\.showWirelessDisplayCard))
                 Toggle("Power & battery", isOn: prefs.binding(\.showWattageMeter))
                 Toggle("Battery health and cycle count", isOn: prefs.binding(\.showBatteryHealth))

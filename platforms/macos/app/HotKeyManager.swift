@@ -81,6 +81,7 @@ nonisolated enum HotKeyAction: String, CaseIterable, Codable, Identifiable {
     case toggleBuiltinScreen
     case toggleCaffeine
     case toggleWirelessDisplay
+    case toggleContrastOverlay
 
     var id: String { rawValue }
 
@@ -90,6 +91,7 @@ nonisolated enum HotKeyAction: String, CaseIterable, Codable, Identifiable {
         case .toggleBuiltinScreen: return "Toggle MacBook screen"
         case .toggleCaffeine: return "Toggle Caffeine"
         case .toggleWirelessDisplay: return "Toggle Wireless Display"
+        case .toggleContrastOverlay: return "Toggle Contrast Comfort"
         }
     }
 
@@ -106,6 +108,7 @@ nonisolated enum HotKeyAction: String, CaseIterable, Codable, Identifiable {
         case .toggleBuiltinScreen: model.toggleBuiltinDisplay()
         case .toggleCaffeine: model.toggleCaffeine()
         case .toggleWirelessDisplay: WirelessDisplayManager.shared.toggleSession()
+        case .toggleContrastOverlay: ContrastOverlayManager.shared.toggle()
         }
     }
 }

@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-// Settings ▸ Displays: brightness schedules, monitor controls, media keys and each monitor.
+// Settings ▸ Displays: brightness schedules, contrast comfort, monitor controls, media keys and each monitor.
 
 extension SettingsView {
     var displaysTab: some View {
@@ -29,6 +29,45 @@ extension SettingsView {
                     if let builtinID = model.activeBuiltinDisplayID {
                         DisplayModePicker(displayID: builtinID, model: model)
                     }
+                }
+            }
+
+            SettingsSection(
+                title: "Contrast Comfort",
+                footer: "Places a click-through matte veil over the screen to soften pitch blacks and harsh white glare, helping prevent contrast fatigue without changing monitor calibration."
+            ) {
+                Toggle("Enable contrast comfort overlay", isOn: $contrastOverlay.isEnabled)
+
+                Picker("Tone", selection: $contrastOverlay.tone) {
+                    ForEach(ContrastOverlayTone.allCases) { preset in
+                        Text(preset.title).tag(preset)
+                    }
+                }
+
+                Text(contrastOverlay.tone.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                ValueSlider(
+                    title: "Strength",
+                    value: Binding(
+                        get: { Double(contrastOverlay.intensity) },
+                        set: { contrastOverlay.intensity = Float($0) }
+                    ),
+                    range: Double(ContrastOverlaySettings.minimumIntensity)...Double(ContrastOverlaySettings.maximumIntensity),
+                    format: { "\(Int(($0 * 100).rounded()))%" }
+                )
+
+                Picker("Apply to", selection: $contrastOverlay.scope) {
+                    ForEach(ContrastOverlayScope.allCases) { scope in
+                        Text(scope.title).tag(scope)
+                    }
+                }
+
+                Toggle("Turn on automatically on a schedule", isOn: $contrastOverlay.scheduleEnabled)
+                if contrastOverlay.scheduleEnabled {
+                    DatePicker("Turn on at", selection: contrastTimeBinding(\.scheduleStartMinutes), displayedComponents: .hourAndMinute)
+                    DatePicker("Turn off at", selection: contrastTimeBinding(\.scheduleEndMinutes), displayedComponents: .hourAndMinute)
                 }
             }
 
@@ -103,7 +142,7 @@ extension SettingsView {
         .formStyle(.grouped)
     }
 
-    // MARK: - Brightness Automation Helpers
+    // MARK: - Brightness & Contrast Schedule Helpers
 
     func timeBinding(_ keyPath: ReferenceWritableKeyPath<DisplayStateModel, Int>) -> Binding<Date> {
         Binding(
@@ -112,6 +151,16 @@ extension SettingsView {
                 return Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
             },
             set: { model[keyPath: keyPath] = BrightnessSchedule.minuteOfDay($0) }
+        )
+    }
+
+    func contrastTimeBinding(_ keyPath: ReferenceWritableKeyPath<ContrastOverlayManager, Int>) -> Binding<Date> {
+        Binding(
+            get: {
+                let minutes = contrastOverlay[keyPath: keyPath]
+                return Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
+            },
+            set: { contrastOverlay[keyPath: keyPath] = BrightnessSchedule.minuteOfDay($0) }
         )
     }
 

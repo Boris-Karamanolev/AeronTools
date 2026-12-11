@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DisplayStateModel.shared.updateDockVisibility()
         StatusBarController.shared.start()
         HotKeyManager.shared.start()
+        ContrastOverlayManager.shared.start()
         MediaKeyController.shared.setEnabled(DisplayStateModel.shared.mediaKeysControlPointerDisplay)
         LastWindowQuitController.shared.setEnabled(DisplayStateModel.shared.quitAppOnLastWindowClosed)
         EngineHostActions.install()
@@ -53,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         guard !Self.isRunningTests else { return }
+        ContrastOverlayManager.shared.prepareForTermination()
         SharedCoreEngine.shared.prepareForTermination()
         DisplayStateModel.shared.prepareForTermination()
     }
