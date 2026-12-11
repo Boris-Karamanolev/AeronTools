@@ -219,6 +219,8 @@ public final class ContrastOverlayManager {
     public private(set) var activeDisplayCount: Int = 0
 
     @ObservationIgnored private var panels: [CGDirectDisplayID: ContrastOverlayPanel] = [:]
+    /// Keeps the overlay on screen while Spaces switch. Made with the first panel.
+    @ObservationIgnored private lazy var overlaySpace = OverlaySpace()
     @ObservationIgnored private var fadeOutTask: Task<Void, Never>?
     @ObservationIgnored private var scheduleTask: Task<Void, Never>?
     @ObservationIgnored private var lastScheduleInWindow: Bool?
@@ -357,7 +359,10 @@ public final class ContrastOverlayManager {
         scheduleTask = nil
         fadeOutTask?.cancel()
         fadeOutTask = nil
+        // Reading `overlaySpace` would make one just to destroy it.
+        guard !panels.isEmpty else { return }
         tearDownAllPanels()
+        overlaySpace?.destroy()
     }
 
     // MARK: Overlay Window Management
@@ -406,9 +411,10 @@ public final class ContrastOverlayManager {
 
             if isNew {
                 panel.alphaValue = animated ? 0 : targetAlpha
+            }
+            if isNew || !panel.isVisible {
                 panel.orderFrontRegardless()
-            } else if !panel.isVisible {
-                panel.orderFrontRegardless()
+                overlaySpace?.add(panel)
             }
 
             if animated {
@@ -458,7 +464,8 @@ public final class ContrastOverlayManager {
     }
 
     private func reorderVisiblePanelsFront() {
-        guard isEnabled else { return }
+        // A panel in our own Space is already above whatever the switch brought in.
+        guard isEnabled, !panels.isEmpty, overlaySpace == nil else { return }
         for panel in panels.values {
             panel.orderFrontRegardless()
         }
@@ -497,8 +504,7 @@ public final class ContrastOverlayManager {
             .canJoinAllSpaces,
             .fullScreenAuxiliary,
             .stationary,
-            .ignoresCycle,
-            .transient
+            .ignoresCycle
         ]
         panel.configureTintLayer(color: color)
         panel.setFrame(frame, display: false)
