@@ -32,6 +32,15 @@ extension SettingsView {
                 }
             }
 
+            if logoLight.isAvailable {
+                SettingsSection(
+                    title: "Apple Logo",
+                    footer: "The lit Apple logo on the back of the lid follows the screen's brightness and the room's light. macOS keeps this setting, so it stays after Aeron Tools quits."
+                ) {
+                    Toggle("Light up the Apple logo", isOn: $logoLight.isOn)
+                }
+            }
+
             SettingsSection(
                 title: "Contrast Comfort",
                 footer: "Places a click-through matte veil over the screen to soften pitch blacks and harsh white glare, helping prevent contrast fatigue without changing monitor calibration."
@@ -64,8 +73,12 @@ extension SettingsView {
                     }
                 }
 
-                Toggle("Turn on automatically on a schedule", isOn: $contrastOverlay.scheduleEnabled)
-                if contrastOverlay.scheduleEnabled {
+                Picker("Turn on automatically", selection: $contrastOverlay.automation) {
+                    ForEach(ContrastOverlayAutomation.allCases) { automation in
+                        Text(automation.title).tag(automation)
+                    }
+                }
+                if contrastOverlay.automation == .schedule {
                     DatePicker("Turn on at", selection: contrastTimeBinding(\.scheduleStartMinutes), displayedComponents: .hourAndMinute)
                     DatePicker("Turn off at", selection: contrastTimeBinding(\.scheduleEndMinutes), displayedComponents: .hourAndMinute)
                 }
