@@ -152,6 +152,25 @@ nonisolated public enum ContrastOverlaySchedule {
     }
 }
 
+// MARK: - ContrastOverlayAutomation
+
+/// What turns the overlay on and off by itself. It can still be switched by hand in between.
+nonisolated public enum ContrastOverlayAutomation: String, CaseIterable, Codable, Identifiable, Sendable {
+    case off
+    case schedule
+    case nightShift
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .off: "Never"
+        case .schedule: "On a Schedule"
+        case .nightShift: "With Night Shift"
+        }
+    }
+}
+
 // MARK: - ContrastOverlaySettings
 
 nonisolated public struct ContrastOverlaySettings: Codable, Equatable, Sendable {
@@ -160,7 +179,7 @@ nonisolated public struct ContrastOverlaySettings: Codable, Equatable, Sendable 
     public var intensity: Float
     public var scope: ContrastOverlayScope
     public var showCardInPopover: Bool
-    public var scheduleEnabled: Bool
+    public var automation: ContrastOverlayAutomation
     /// Minutes after midnight.
     public var scheduleStartMinutes: Int
     /// Minutes after midnight.
@@ -175,7 +194,7 @@ nonisolated public struct ContrastOverlaySettings: Codable, Equatable, Sendable 
         intensity: 0.35,
         scope: .allDisplays,
         showCardInPopover: true,
-        scheduleEnabled: false,
+        automation: .off,
         scheduleStartMinutes: 21 * 60,
         scheduleEndMinutes: 7 * 60
     )
@@ -186,7 +205,7 @@ nonisolated public struct ContrastOverlaySettings: Codable, Equatable, Sendable 
         intensity: Float,
         scope: ContrastOverlayScope,
         showCardInPopover: Bool,
-        scheduleEnabled: Bool,
+        automation: ContrastOverlayAutomation,
         scheduleStartMinutes: Int,
         scheduleEndMinutes: Int
     ) {
@@ -195,13 +214,49 @@ nonisolated public struct ContrastOverlaySettings: Codable, Equatable, Sendable 
         self.intensity = Self.clampedIntensity(intensity)
         self.scope = scope
         self.showCardInPopover = showCardInPopover
-        self.scheduleEnabled = scheduleEnabled
+        self.automation = automation
         self.scheduleStartMinutes = max(0, min(1439, scheduleStartMinutes))
         self.scheduleEndMinutes = max(0, min(1439, scheduleEndMinutes))
     }
 
     public static func clampedIntensity(_ value: Float) -> Float {
         max(minimumIntensity, min(maximumIntensity, value))
+    }
+}
+
+nonisolated extension ContrastOverlaySettings {
+    private enum CodingKeys: String, CodingKey {
+        case isEnabled, tone, intensity, scope, showCardInPopover, automation, scheduleStartMinutes, scheduleEndMinutes
+        /// Read only: builds before 1.1.33 saved just whether the schedule was on.
+        case scheduleEnabled
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let legacySchedule = try container.decodeIfPresent(Bool.self, forKey: .scheduleEnabled) ?? false
+        self.init(
+            isEnabled: try container.decode(Bool.self, forKey: .isEnabled),
+            tone: try container.decode(ContrastOverlayTone.self, forKey: .tone),
+            intensity: try container.decode(Float.self, forKey: .intensity),
+            scope: try container.decode(ContrastOverlayScope.self, forKey: .scope),
+            showCardInPopover: try container.decode(Bool.self, forKey: .showCardInPopover),
+            automation: try container.decodeIfPresent(ContrastOverlayAutomation.self, forKey: .automation)
+                ?? (legacySchedule ? .schedule : .off),
+            scheduleStartMinutes: try container.decode(Int.self, forKey: .scheduleStartMinutes),
+            scheduleEndMinutes: try container.decode(Int.self, forKey: .scheduleEndMinutes)
+        )
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(isEnabled, forKey: .isEnabled)
+        try container.encode(tone, forKey: .tone)
+        try container.encode(intensity, forKey: .intensity)
+        try container.encode(scope, forKey: .scope)
+        try container.encode(showCardInPopover, forKey: .showCardInPopover)
+        try container.encode(automation, forKey: .automation)
+        try container.encode(scheduleStartMinutes, forKey: .scheduleStartMinutes)
+        try container.encode(scheduleEndMinutes, forKey: .scheduleEndMinutes)
     }
 }
 
@@ -224,6 +279,7 @@ public final class ContrastOverlayManager {
     @ObservationIgnored private var fadeOutTask: Task<Void, Never>?
     @ObservationIgnored private var scheduleTask: Task<Void, Never>?
     @ObservationIgnored private var lastScheduleInWindow: Bool?
+    @ObservationIgnored private var nightShift: NightShiftObserver?
     @ObservationIgnored private var hasStarted = false
 
     // MARK: Bindable Settings
@@ -273,12 +329,12 @@ public final class ContrastOverlayManager {
         }
     }
 
-    public var scheduleEnabled: Bool {
-        get { settings.scheduleEnabled }
+    public var automation: ContrastOverlayAutomation {
+        get { settings.automation }
         set {
-            guard newValue != settings.scheduleEnabled else { return }
-            updateSettings { $0.scheduleEnabled = newValue }
-            resetSchedule(applyImmediately: newValue)
+            guard newValue != settings.automation else { return }
+            updateSettings { $0.automation = newValue }
+            startAutomation()
         }
     }
 
@@ -288,7 +344,7 @@ public final class ContrastOverlayManager {
             let clamped = max(0, min(1439, newValue))
             guard clamped != settings.scheduleStartMinutes else { return }
             updateSettings { $0.scheduleStartMinutes = clamped }
-            if scheduleEnabled {
+            if automation == .schedule {
                 resetSchedule(applyImmediately: true)
             }
         }
@@ -300,7 +356,7 @@ public final class ContrastOverlayManager {
             let clamped = max(0, min(1439, newValue))
             guard clamped != settings.scheduleEndMinutes else { return }
             updateSettings { $0.scheduleEndMinutes = clamped }
-            if scheduleEnabled {
+            if automation == .schedule {
                 resetSchedule(applyImmediately: true)
             }
         }
@@ -314,7 +370,11 @@ public final class ContrastOverlayManager {
         if isEnabled {
             return "\(tone.shortTitle) · \(intensityPercent)%"
         }
-        return scheduleEnabled ? "Scheduled" : "Off"
+        switch automation {
+        case .off: return "Off"
+        case .schedule: return "Scheduled"
+        case .nightShift: return "With Night Shift"
+        }
     }
 
     // MARK: Lifecycle
@@ -331,11 +391,7 @@ public final class ContrastOverlayManager {
         guard !AppDelegate.isRunningTests, !hasStarted else { return }
         hasStarted = true
         installObservers()
-        if scheduleEnabled {
-            resetSchedule(applyImmediately: true)
-        } else {
-            syncOverlays(animated: false)
-        }
+        startAutomation()
     }
 
     public func toggle() {
@@ -357,6 +413,7 @@ public final class ContrastOverlayManager {
     public func prepareForTermination() {
         scheduleTask?.cancel()
         scheduleTask = nil
+        nightShift = nil
         fadeOutTask?.cancel()
         fadeOutTask = nil
         tearDownAllPanels()
@@ -559,14 +616,37 @@ public final class ContrastOverlayManager {
         }
     }
 
-    // MARK: Night Schedule
+    // MARK: Automation
+
+    /// Hands the switch to the chosen automation and applies it now. Each one waits for an event (a timer set
+    /// for the next boundary, or Night Shift's own notification), so none polls.
+    private func startAutomation() {
+        scheduleTask?.cancel()
+        scheduleTask = nil
+        nightShift = nil
+        switch automation {
+        case .off:
+            syncOverlays(animated: false)
+        case .schedule:
+            resetSchedule(applyImmediately: true)
+        case .nightShift:
+            nightShift = NightShiftObserver { isOn in
+                ContrastOverlayManager.shared.isEnabled = isOn
+            }
+            if let nightShift, nightShift.isOn != isEnabled {
+                isEnabled = nightShift.isOn
+            } else {
+                syncOverlays(animated: false)
+            }
+        }
+    }
 
     private func resetSchedule(applyImmediately: Bool) {
         scheduleTask?.cancel()
         scheduleTask = nil
         lastScheduleInWindow = nil
 
-        guard scheduleEnabled else { return }
+        guard automation == .schedule else { return }
 
         let nowMinutes = BrightnessSchedule.minuteOfDay(Date())
         let inWindow = ContrastOverlaySchedule.isWithinWindow(
@@ -584,7 +664,7 @@ public final class ContrastOverlayManager {
     }
 
     private func evaluateScheduleTransition() {
-        guard scheduleEnabled else { return }
+        guard automation == .schedule else { return }
         let nowMinutes = BrightnessSchedule.minuteOfDay(Date())
         let inWindow = ContrastOverlaySchedule.isWithinWindow(
             minuteOfDay: nowMinutes,
@@ -601,7 +681,7 @@ public final class ContrastOverlayManager {
     private func scheduleNextTransition() {
         scheduleTask?.cancel()
         scheduleTask = nil
-        guard scheduleEnabled, !AppDelegate.isRunningTests else { return }
+        guard automation == .schedule, !AppDelegate.isRunningTests else { return }
 
         let now = Date()
         let next = [scheduleStartMinutes, scheduleEndMinutes].compactMap { minutes in

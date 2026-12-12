@@ -8,6 +8,7 @@ public struct SettingsView: View {
     @Bindable var wireless = WirelessDisplayManager.shared
     @Bindable var gameMode = GameModeManager.shared
     @Bindable var contrastOverlay = ContrastOverlayManager.shared
+    @Bindable var logoLight = AppleLogoLightController.shared
     @State var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State var loginItemNeedsApproval = SMAppService.mainApp.status == .requiresApproval
     var accessibilityPermission: AccessibilityPermission { .shared }

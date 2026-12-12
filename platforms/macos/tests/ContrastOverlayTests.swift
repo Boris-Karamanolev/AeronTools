@@ -86,7 +86,7 @@ struct ContrastOverlayTests {
             intensity: 0.62,
             scope: .externalOnly,
             showCardInPopover: false,
-            scheduleEnabled: true,
+            automation: .nightShift,
             scheduleStartMinutes: 22 * 60 + 15,
             scheduleEndMinutes: 6 * 60 + 30
         )
@@ -97,9 +97,23 @@ struct ContrastOverlayTests {
         let clampedLow = ContrastOverlaySettings(
             isEnabled: false, tone: .enhancedComfort, intensity: 0.0,
             scope: .allDisplays, showCardInPopover: true,
-            scheduleEnabled: false, scheduleStartMinutes: 0, scheduleEndMinutes: 0
+            automation: .off, scheduleStartMinutes: 0, scheduleEndMinutes: 0
         )
         #expect(clampedLow.intensity == ContrastOverlaySettings.minimumIntensity)
+    }
+
+    @Test("Settings saved by builds that only had a schedule switch keep their schedule")
+    func legacyScheduleSettingsDecode() throws {
+        func decode(scheduleEnabled: Bool) throws -> ContrastOverlaySettings {
+            let json = """
+            {"isEnabled":true,"tone":"enhancedComfort","intensity":0.3,"scope":"allDisplays","showCardInPopover":true,
+             "scheduleEnabled":\(scheduleEnabled),"scheduleStartMinutes":1260,"scheduleEndMinutes":420}
+            """
+            return try JSONDecoder().decode(ContrastOverlaySettings.self, from: Data(json.utf8))
+        }
+        #expect(try decode(scheduleEnabled: true).automation == .schedule)
+        #expect(try decode(scheduleEnabled: false).automation == .off)
+        #expect(try decode(scheduleEnabled: true).scheduleStartMinutes == 21 * 60)
     }
 
     @Test("Contrast Comfort hotkey round-trips through engine hotkey storage")

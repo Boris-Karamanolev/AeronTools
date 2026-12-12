@@ -170,8 +170,8 @@ public struct ContentView: View {
                 MacBookDisplayCard(model: model)
             }
 
-            // Contrast Comfort Overlay Card
-            if contrastOverlay.showCardInPopover {
+            // Contrast Comfort: tone and strength, shown while it's on (the eye button above turns it on and off)
+            if contrastOverlay.showCardInPopover && contrastOverlay.isEnabled {
                 ContrastOverlayCardView()
             }
 
