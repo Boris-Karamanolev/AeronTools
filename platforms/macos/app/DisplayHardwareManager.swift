@@ -117,6 +117,30 @@ public final class DisplayHardwareManager {
         return nil
     }
 
+    // MARK: - Lid
+
+    /// Whether the MacBook's lid is closed (clamshell mode). False on Macs without one.
+    public var isLidClosed: Bool {
+        let rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        defer { IOObjectRelease(rootDomain) }
+        let state = IORegistryEntryCreateCFProperty(rootDomain, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)
+        return state?.takeRetainedValue() as? Bool == true
+    }
+
+    /// Called on the main actor when the lid opens or closes. The power manager announces it, so nothing polls.
+    public var onLidChange: (() -> Void)? {
+        didSet { if onLidChange != nil, lidNotifier == 0 { startObservingLid() } }
+    }
+    private var lidNotifier: io_object_t = 0
+
+    private func startObservingLid() {
+        guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        IONotificationPortSetDispatchQueue(port, .main)
+        let rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        defer { IOObjectRelease(rootDomain) }
+        IOServiceAddInterestNotification(port, rootDomain, kIOGeneralInterest, lidMessageCallback, nil, &lidNotifier)
+    }
+
     // MARK: - Brightness
 
     /// DisplayServices only drives Apple panels: the built-in screen, Studio Display and Pro Display XDR.
@@ -564,5 +588,18 @@ private nonisolated func nativeBrightnessCallback(
     let level = value.floatValue
     Task { @MainActor in
         DisplayHardwareManager.shared.onNativeBrightnessChange?(displayID, level)
+    }
+}
+
+/// The power manager's message for a lid opening or closing: `kIOPMMessageClamshellStateChange`, a C macro.
+private let clamshellStateChangeMessage: UInt32 = 0xE003_4100
+
+// Delivered on the main queue (see `startObservingLid`).
+private nonisolated func lidMessageCallback(
+    refcon: UnsafeMutableRawPointer?, service: io_service_t, messageType: UInt32, argument: UnsafeMutableRawPointer?
+) {
+    guard messageType == clamshellStateChangeMessage else { return }
+    MainActor.assumeIsolated {
+        DisplayHardwareManager.shared.onLidChange?()
     }
 }

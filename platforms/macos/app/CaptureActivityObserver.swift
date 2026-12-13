@@ -1,8 +1,9 @@
 import CoreAudio
 import CoreMediaIO
 
-/// Tells when any app starts or stops recording from a microphone or a camera: the times macOS shows its privacy
-/// dot. CoreAudio and CoreMediaIO push every change, so nothing polls.
+/// Tells when any app starts or stops recording from the Mac's own microphone or camera: the times macOS shows its
+/// privacy dot on the MacBook panel (a microphone or camera plugged in lights no dot there). CoreAudio and CoreMediaIO
+/// push every change, so nothing polls.
 ///
 /// CoreAudio reads out which apps record (`kAudioProcessPropertyIsRunningInput`) but never announces a change of it,
 /// so the answer is read again whenever an app starts or stops any audio, or an audio device starts or stops. Only
@@ -36,6 +37,13 @@ final class CaptureActivityObserver {
         mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     private static let cameraList = CMIOObjectPropertyAddress(
         mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices),
+        mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+        mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
+    private static let audioTransport = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyTransportType,
+        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    private static let cameraTransport = CMIOObjectPropertyAddress(
+        mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyTransportType),
         mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
         mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
     private static let isCameraInUse = CMIOObjectPropertyAddress(
@@ -109,21 +117,25 @@ final class CaptureActivityObserver {
         }
         devices = currentDevices
 
-        let currentCameras = Set(Self.cameraObjects())
+        let currentCameras = Set(Self.cameraObjects().filter {
+            Self.cameraValue(Self.cameraTransport, of: $0) == kAudioDeviceTransportTypeBuiltIn
+        })
         var isCameraInUse = Self.isCameraInUse
         for camera in currentCameras.subtracting(cameras) {
             CMIOObjectAddPropertyListenerBlock(camera, &isCameraInUse, .main, cameraListener)
         }
         cameras = currentCameras
 
-        return processes.contains(where: Self.isRecordingFromMicrophone)
-            || cameras.contains { Self.cameraFlag(Self.isCameraInUse, of: $0) }
+        return processes.contains(where: Self.isRecordingFromBuiltInMicrophone)
+            || cameras.contains { Self.cameraValue(Self.isCameraInUse, of: $0) != 0 }
     }
 
     // MARK: - Reading properties
 
-    private static func isRecordingFromMicrophone(_ process: AudioObjectID) -> Bool {
-        audioFlag(isRecording, of: process) && !audioObjects(inputDevices, of: process).isEmpty
+    private static func isRecordingFromBuiltInMicrophone(_ process: AudioObjectID) -> Bool {
+        audioValue(isRecording, of: process) != 0 && audioObjects(inputDevices, of: process).contains {
+            audioValue(audioTransport, of: $0) == kAudioDeviceTransportTypeBuiltIn
+        }
     }
 
     private static func audioObjects(
@@ -137,11 +149,11 @@ final class CaptureActivityObserver {
         return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 
-    private static func audioFlag(_ address: AudioObjectPropertyAddress, of object: AudioObjectID) -> Bool {
+    private static func audioValue(_ address: AudioObjectPropertyAddress, of object: AudioObjectID) -> UInt32 {
         var address = address
         var value: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
-        return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr && value != 0
+        return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr ? value : 0
     }
 
     private static func cameraObjects() -> [CMIOObjectID] {
@@ -155,11 +167,11 @@ final class CaptureActivityObserver {
         return Array(ids.prefix(Int(used) / MemoryLayout<CMIOObjectID>.size))
     }
 
-    private static func cameraFlag(_ address: CMIOObjectPropertyAddress, of object: CMIOObjectID) -> Bool {
+    private static func cameraValue(_ address: CMIOObjectPropertyAddress, of object: CMIOObjectID) -> UInt32 {
         var address = address
         var value: UInt32 = 0
         var used: UInt32 = 0
         let size = UInt32(MemoryLayout<UInt32>.size)
-        return CMIOObjectGetPropertyData(object, &address, 0, nil, size, &used, &value) == noErr && value != 0
+        return CMIOObjectGetPropertyData(object, &address, 0, nil, size, &used, &value) == noErr ? value : 0
     }
 }
