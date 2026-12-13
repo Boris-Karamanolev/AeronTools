@@ -1,7 +1,7 @@
 import CoreGraphics
 
-// While an app records from the microphone or camera, macOS lights the turned-off MacBook panel to show its privacy
-// dot, and drives it half-configured, which makes the monitor tear. For that time the panel is turned properly on,
+// While an app records from the Mac's own microphone or camera with the lid open, macOS lights the turned-off MacBook
+// panel to show its privacy dot, and drives it half-configured, which makes the monitor tear. For that time the panel is turned properly on,
 // still held black, at its lowest brightness (macOS draws the dot at the panel's brightness) and still reading as
 // off, and the monitor stays the main display. Turning it off keeps the brightness saved before, which only a
 // level above the lowest replaces.
@@ -11,6 +11,7 @@ extension DisplayStateModel {
 
     func startWatchingCaptureActivity() {
         captureActivity = CaptureActivityObserver { _ in DisplayStateModel.shared.updateCaptureWake() }
+        DisplayHardwareManager.shared.onLidChange = { DisplayStateModel.shared.updateCaptureWake() }
         updateCaptureWake()
     }
 
@@ -22,14 +23,16 @@ extension DisplayStateModel {
     /// Wakes the panel while something records and the screen is meant to be off, and turns it off again after.
     func updateCaptureWake() {
         let recording = captureActivity?.isActive == true
-        if recording && isBuiltinTurnedOff && canTurnOffBuiltin {
+        // A closed lid shows no dot, and turning the closed panel on would add a screen nobody can see.
+        let lidOpen = !DisplayHardwareManager.shared.isLidClosed
+        if recording && lidOpen && isBuiltinTurnedOff && canTurnOffBuiltin {
             captureWakeEndTask?.cancel()
             captureWakeEndTask = nil
             if !isPanelAwakeForCapture {
                 wakePanelForCapture()
             }
-        } else if isPanelAwakeForCapture && !canTurnOffBuiltin {
-            // The monitor is gone: the panel is the only screen left, so it comes back now.
+        } else if isPanelAwakeForCapture && (!canTurnOffBuiltin || !lidOpen) {
+            // The monitor is gone (the panel is the only screen left, so it comes back now), or the lid closed.
             endCaptureWake()
         } else if isPanelAwakeForCapture && captureWakeEndTask == nil {
             captureWakeEndTask = Task { @MainActor in
