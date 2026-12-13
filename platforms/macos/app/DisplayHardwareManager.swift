@@ -167,6 +167,13 @@ public final class DisplayHardwareManager {
         }
     }
 
+    /// Holds a screen's picture at black through its gamma table, or lets it go.
+    public func setBlackedOut(_ blackedOut: Bool, for displayID: CGDirectDisplayID) {
+        guard blackedOut else { return setGammaFactor(1, for: displayID) }
+        gammaFactors[displayID] = 0
+        applyGamma(0, to: displayID)
+    }
+
     /// macOS resets gamma tables on display reconfiguration and wake.
     public func reapplyGamma() {
         for (displayID, factor) in gammaFactors {

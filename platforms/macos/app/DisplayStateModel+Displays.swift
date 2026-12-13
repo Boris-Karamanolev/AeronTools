@@ -308,6 +308,10 @@ extension DisplayStateModel {
     /// the panel is off) and restores its brightness.
     public func turnOnBuiltin() {
         isTransitioning = true
+        // Before the panel lights, so it never comes back black.
+        if let id = builtinDisplayID {
+            DisplayHardwareManager.shared.setBlackedOut(false, for: id)
+        }
         noteBuiltinSwitch(succeeded: SharedCoreEngine.shared.switchBuiltinDisplay(true))
         // Restore regardless of the current setting so the backlight is never left off.
         restoreKeyboardBacklight()
@@ -318,6 +322,13 @@ extension DisplayStateModel {
             self.isTransitioning = false
             self.refreshDisplays()
         }
+    }
+
+    /// macOS still lights the panel while it's off, to show the camera and microphone dot, and fills it with a
+    /// cropped piece of the desktop. Holding its picture black leaves just the dot.
+    func updatePanelBlackout() {
+        guard let id = builtinDisplayID else { return }
+        DisplayHardwareManager.shared.setBlackedOut(isBuiltinTurnedOff, for: id)
     }
 
     /// After an unplug, macOS re-applies its own (dark) keyboard backlight state once the display

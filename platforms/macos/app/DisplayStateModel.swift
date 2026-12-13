@@ -33,6 +33,7 @@ public final class DisplayStateModel {
             guard isBuiltinTurnedOff != oldValue else { return }
             updateScreenOffFallback()
             updateBrightnessObservers()
+            updatePanelBlackout()
         }
     }
 
