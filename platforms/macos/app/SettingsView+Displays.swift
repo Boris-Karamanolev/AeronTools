@@ -23,7 +23,7 @@ extension SettingsView {
                         }
                         Toggle("Turn off automatically when an external screen is connected", isOn: $model.autoTurnOffBuiltin)
                             .disabled(!model.hasExternalDisplays)
-                        Toggle("Also turn off keyboard backlight", isOn: prefs.binding(\.turnOffKeyboardWithScreen))
+                        Toggle("Also turn off keyboard backlight", isOn: $model.turnOffKeyboardWithScreen)
                     }
 
                     if let builtinID = model.activeBuiltinDisplayID {

@@ -27,12 +27,14 @@ public final class DisplayHardwareManager {
     // Function signatures
     private typealias SLSGetDisplayListFunc = @convention(c) (UInt32, UnsafeMutablePointer<CGDirectDisplayID>, UnsafeMutablePointer<UInt32>) -> CGError
     private typealias DisplayServicesGetBrightnessFunc = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
+    private typealias DisplayServicesSetBrightnessFunc = @convention(c) (CGDirectDisplayID, Float) -> Int32
     private typealias DisplayServicesCanChangeBrightnessFunc = @convention(c) (CGDirectDisplayID) -> Bool
     private typealias DisplayServicesRegisterBrightnessFunc = @convention(c) (CGDirectDisplayID, UnsafeRawPointer?, CFNotificationCallback) -> Int32
     private typealias DisplayServicesUnregisterBrightnessFunc = @convention(c) (CGDirectDisplayID, UnsafeRawPointer?) -> Int32
 
     private var slsGetDisplayList: SLSGetDisplayListFunc?
     private var dsGetBrightness: DisplayServicesGetBrightnessFunc?
+    private var dsSetBrightness: DisplayServicesSetBrightnessFunc?
     private var dsCanChangeBrightness: DisplayServicesCanChangeBrightnessFunc?
     private var dsRegisterBrightness: DisplayServicesRegisterBrightnessFunc?
     private var dsUnregisterBrightness: DisplayServicesUnregisterBrightnessFunc?
@@ -52,6 +54,9 @@ public final class DisplayHardwareManager {
         let dsHandle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY)
         if let getBrightSym = dlsym(dsHandle ?? rtldDefault, "DisplayServicesGetBrightness") {
             dsGetBrightness = unsafeBitCast(getBrightSym, to: DisplayServicesGetBrightnessFunc.self)
+        }
+        if let setBrightSym = dlsym(dsHandle ?? rtldDefault, "DisplayServicesSetBrightness") {
+            dsSetBrightness = unsafeBitCast(setBrightSym, to: DisplayServicesSetBrightnessFunc.self)
         }
 
         if let canChangeSym = dlsym(dsHandle ?? rtldDefault, "DisplayServicesCanChangeBrightness") {
@@ -128,6 +133,11 @@ public final class DisplayHardwareManager {
         return getBrightnessFunc(displayID, &value) == 0 ? value : nil
     }
 
+    public func setNativeBrightness(_ level: Float, for displayID: CGDirectDisplayID) {
+        guard supportsNativeBrightness(displayID) else { return }
+        _ = dsSetBrightness?(displayID, level)
+    }
+
     /// Called on the main actor when macOS changes a native display's brightness: brightness keys,
     /// auto-brightness, System Settings, or this app.
     public var onNativeBrightnessChange: ((CGDirectDisplayID, Float) -> Void)?
@@ -164,6 +174,25 @@ public final class DisplayHardwareManager {
         } else {
             gammaFactors[displayID] = clamped
             applyGamma(clamped, to: displayID)
+        }
+    }
+
+    /// Makes a display the main one, with the menu bar and Dock, keeping every screen where it is around it.
+    public func makeMainDisplay(_ displayID: CGDirectDisplayID) {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return }
+        let displays = ids.prefix(Int(count)).filter { CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
+        guard displays.contains(displayID) else { return }
+        let origin = CGDisplayBounds(displayID).origin
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success else { return }
+        for id in displays {
+            let bounds = CGDisplayBounds(id)
+            CGConfigureDisplayOrigin(config, id, Int32(bounds.minX - origin.x), Int32(bounds.minY - origin.y))
+        }
+        if CGCompleteDisplayConfiguration(config, .forSession) != .success {
+            CGCancelDisplayConfiguration(config)
         }
     }
 

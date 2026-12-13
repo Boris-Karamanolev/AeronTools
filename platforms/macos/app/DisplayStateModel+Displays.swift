@@ -54,7 +54,8 @@ extension DisplayStateModel {
         }
 
         if let bID = builtinDisplayID {
-            let turnedOff = !isDisplayActive(bID)
+            // On only for the privacy dot, it is still off as far as everything else goes.
+            let turnedOff = !isDisplayActive(bID) || isPanelAwakeForCapture
             if turnedOff != isBuiltinTurnedOff {
                 isBuiltinTurnedOff = turnedOff
             }
@@ -73,6 +74,7 @@ extension DisplayStateModel {
 
         updateBrightnessObservers()
         updateCaffeine()
+        updateCaptureWake()
     }
 
     func getScreenNames() -> [CGDirectDisplayID: String] {
@@ -185,8 +187,9 @@ extension DisplayStateModel {
 
     /// Asks the engine whether to turn the built-in screen off or back on, and does it.
     func applyBuiltinPolicy(externalAdded: Bool, previousExternalCount: Int) {
-        // Switching the screen refreshes the displays, which asks again; never decide inside a decision.
-        guard !isApplyingBuiltinPolicy else { return }
+        // Switching the screen refreshes the displays, which asks again; never decide inside a decision. While the
+        // panel is on for the privacy dot, the microphone and camera decide.
+        guard !isApplyingBuiltinPolicy, !isPanelAwakeForCapture else { return }
         // Asleep, a monitor looks unplugged and macOS can't switch screens: decide again once they wake. Only the
         // monitors the screen was turned off for count: macOS's placeholder display, or no monitor at all, never
         // keeps the built-in screen dark.
@@ -301,6 +304,8 @@ extension DisplayStateModel {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(500))
             self.isTransitioning = false
+            // Turned off in the middle of a call: wake it for the privacy dot straight away.
+            self.updateCaptureWake()
         }
     }
 
@@ -308,6 +313,10 @@ extension DisplayStateModel {
     /// the panel is off) and restores its brightness.
     public func turnOnBuiltin() {
         isTransitioning = true
+        // Turned on for real, so no longer only for the privacy dot.
+        captureWakeMainDisplay = nil
+        captureWakeEndTask?.cancel()
+        captureWakeEndTask = nil
         // Before the panel lights, so it never comes back black.
         if let id = builtinDisplayID {
             DisplayHardwareManager.shared.setBlackedOut(false, for: id)
