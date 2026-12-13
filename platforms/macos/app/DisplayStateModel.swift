@@ -54,6 +54,20 @@ public final class DisplayStateModel {
         }
     }
 
+    public var turnOffKeyboardWithScreen: Bool {
+        get { prefs.values.turnOffKeyboardWithScreen }
+        set {
+            prefs.update { $0.turnOffKeyboardWithScreen = newValue }
+            // Takes effect on a screen that is already off, too.
+            guard isBuiltinTurnedOff else { return }
+            if newValue {
+                DisplayHardwareManager.shared.turnOffKeyboardBacklight()
+            } else {
+                restoreKeyboardBacklight()
+            }
+        }
+    }
+
     public var mediaKeysControlPointerDisplay: Bool {
         get { prefs.values.mediaKeysControlPointerDisplay }
         set {
@@ -182,6 +196,12 @@ public final class DisplayStateModel {
     var audioSwitchTask: Task<Void, Never>?
     var keyboardRestoreTask: Task<Void, Never>?
     var connectTasks: [CGDirectDisplayID: Task<Void, Never>] = [:]
+    /// Tells when an app records from the microphone or camera (see `DisplayStateModel+CaptureWake`).
+    var captureActivity: CaptureActivityObserver?
+    /// While the panel is on only for the privacy dot: the display that was main before, which stays main.
+    var captureWakeMainDisplay: CGDirectDisplayID?
+    /// Turns the panel off once the microphone and camera have stayed free long enough.
+    var captureWakeEndTask: Task<Void, Never>?
     /// What brightness automation last applied; the engine decides from it whether to act again.
     var automationMemory = CoreAutomationMemory(lastMatched: nil, lastWasNight: nil)
     var scheduleTask: Task<Void, Never>?
@@ -210,12 +230,19 @@ public final class DisplayStateModel {
         DisplayHardwareManager.shared.onNativeBrightnessChange = { [weak self] displayID, level in
             self?.nativeBrightnessChanged(displayID, to: level)
         }
+        // macOS keeps gamma tables after the app that set them quits: a crashed run may have left a screen black.
+        if !AppDelegate.isRunningTests {
+            CGDisplayRestoreColorSyncSettings()
+        }
         setupReconfigurationCallback()
         setupNotificationObservers()
         // The "keep awake while on power adapter" rule needs to know when the charger comes and goes.
         PowerSource.onChange { DisplayStateModel.shared.updateCaffeine() }
         refreshDisplays()
         resetBrightnessAutomation()
+        if !AppDelegate.isRunningTests {
+            startWatchingCaptureActivity()
+        }
 
         // A previous run may have quit or crashed before its delayed backlight restore ran.
         if !isBuiltinTurnedOff {
