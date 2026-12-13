@@ -9,6 +9,7 @@ public struct ContentView: View {
     @Bindable var wireless = WirelessDisplayManager.shared
     @Bindable var gameMode = GameModeManager.shared
     @Bindable var contrastOverlay = ContrastOverlayManager.shared
+    var logoLight: AppleLogoLightController { .shared }
 
     public init() {}
 
@@ -27,136 +28,155 @@ public struct ContentView: View {
                     ))
                     .foregroundStyle(Color.accentColor)
                 }
+                .fixedSize()
 
                 Spacer()
 
-                // Contrast Comfort: click toggles the anti-fatigue contrast overlay, menu picks tone & strength.
-                Menu {
-                    Section("Contrast Comfort (\(contrastOverlay.statusText))") {
-                        ForEach(ContrastOverlayTone.allCases) { preset in
-                            Toggle(preset.title, isOn: Binding(
-                                get: { contrastOverlay.isEnabled && contrastOverlay.tone == preset },
-                                set: { isOn in
-                                    if isOn {
-                                        contrastOverlay.selectTone(preset, enabling: true)
-                                    } else if contrastOverlay.tone == preset {
-                                        contrastOverlay.isEnabled = false
+                // The buttons sit edge to edge: their own padding spaces them, leaving the title room on one line.
+                HStack(spacing: 0) {
+                    // The lit Apple logo on the back of the lid, on the MacBooks that have one: click turns it on and off.
+                    if logoLight.isAvailable {
+                        Button {
+                            logoLight.isOn.toggle()
+                        } label: {
+                            Image(systemName: "apple.logo")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(logoLight.isOn ? Color.primary : Color.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.plain)
+                        .help(logoLight.isOn ? "Apple logo light: on – click to turn it off" : "Apple logo light: off – click to turn it on")
+                    }
+
+                    // Contrast Comfort: click toggles the anti-fatigue contrast overlay, menu picks tone & strength.
+                    Menu {
+                        Section("Contrast Comfort (\(contrastOverlay.statusText))") {
+                            ForEach(ContrastOverlayTone.allCases) { preset in
+                                Toggle(preset.title, isOn: Binding(
+                                    get: { contrastOverlay.isEnabled && contrastOverlay.tone == preset },
+                                    set: { isOn in
+                                        if isOn {
+                                            contrastOverlay.selectTone(preset, enabling: true)
+                                        } else if contrastOverlay.tone == preset {
+                                            contrastOverlay.isEnabled = false
+                                        }
+                                    }
+                                ))
+                            }
+                        }
+                        Section("Strength") {
+                            ForEach([0.20, 0.35, 0.55, 0.75] as [Float], id: \.self) { level in
+                                let percent = Int((level * 100).rounded())
+                                Button("\(percent)%") {
+                                    contrastOverlay.intensity = level
+                                    if !contrastOverlay.isEnabled {
+                                        contrastOverlay.isEnabled = true
                                     }
                                 }
-                            ))
+                            }
                         }
+                        if contrastOverlay.isEnabled {
+                            Divider()
+                            Button("Turn Off Contrast Comfort") {
+                                contrastOverlay.isEnabled = false
+                            }
+                        }
+                    } label: {
+                        Image(systemName: contrastOverlay.isEnabled ? "eye.fill" : "eye")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(contrastOverlay.isEnabled ? Color.teal : Color.secondary)
+                    } primaryAction: {
+                        contrastOverlay.toggle()
                     }
-                    Section("Strength") {
-                        ForEach([0.20, 0.35, 0.55, 0.75] as [Float], id: \.self) { level in
-                            let percent = Int((level * 100).rounded())
-                            Button("\(percent)%") {
-                                contrastOverlay.intensity = level
-                                if !contrastOverlay.isEnabled {
-                                    contrastOverlay.isEnabled = true
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 4)
+                    .help(contrastOverlayHelp)
+
+                    // Game Mode: click forces Game Mode on (or restores automatic), menu shows status and policy options.
+                    Menu {
+                        Section("Game Mode (\(gameMode.statusText))") {
+                            Button("Force Game Mode On") {
+                                gameMode.forceGameModeOn()
+                            }
+                            Button("Automatic") {
+                                gameMode.setPolicy(.automatic)
+                            }
+                            Button("Force Off") {
+                                gameMode.setPolicy(.forcedOff)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: gameMode.isGameModeActive ? "gamecontroller.fill" : "gamecontroller")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(gameMode.isGameModeActive ? Color.green : Color.secondary)
+                    } primaryAction: {
+                        gameMode.toggleForcedOn()
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 4)
+                    .help(gameModeHelp)
+
+                    // Caffeine: click toggles, the menu offers timed sessions.
+                    Menu {
+                        Section("Keep Mac Awake") {
+                            ForEach(CaffeineDuration.allCases) { duration in
+                                Button(duration.title) {
+                                    model.startCaffeine(for: duration.seconds)
                                 }
                             }
                         }
-                    }
-                    if contrastOverlay.isEnabled {
-                        Divider()
-                        Button("Turn Off Contrast Comfort") {
-                            contrastOverlay.isEnabled = false
-                        }
-                    }
-                } label: {
-                    Image(systemName: contrastOverlay.isEnabled ? "eye.fill" : "eye")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(contrastOverlay.isEnabled ? Color.teal : Color.secondary)
-                } primaryAction: {
-                    contrastOverlay.toggle()
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .fixedSize()
-                .padding(.horizontal, 5)
-                .padding(.vertical, 4)
-                .help(contrastOverlayHelp)
-
-                // Game Mode: click forces Game Mode on (or restores automatic), menu shows status and policy options.
-                Menu {
-                    Section("Game Mode (\(gameMode.statusText))") {
-                        Button("Force Game Mode On") {
-                            gameMode.forceGameModeOn()
-                        }
-                        Button("Automatic") {
-                            gameMode.setPolicy(.automatic)
-                        }
-                        Button("Force Off") {
-                            gameMode.setPolicy(.forcedOff)
-                        }
-                    }
-                } label: {
-                    Image(systemName: gameMode.isGameModeActive ? "gamecontroller.fill" : "gamecontroller")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(gameMode.isGameModeActive ? Color.green : Color.secondary)
-                } primaryAction: {
-                    gameMode.toggleForcedOn()
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .fixedSize()
-                .padding(.horizontal, 5)
-                .padding(.vertical, 4)
-                .help(gameModeHelp)
-
-                // Caffeine: click toggles, the menu offers timed sessions.
-                Menu {
-                    Section("Keep Mac Awake") {
-                        ForEach(CaffeineDuration.allCases) { duration in
-                            Button(duration.title) {
-                                model.startCaffeine(for: duration.seconds)
+                        if model.isCaffeinated {
+                            Divider()
+                            Button("Turn Off Caffeine") {
+                                model.isCaffeinated = false
                             }
                         }
+                    } label: {
+                        Image(systemName: model.isCaffeineActive ? "cup.and.heat.waves.fill" : "cup.and.saucer")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(model.isCaffeineActive ? Color.orange : Color.secondary)
+                    } primaryAction: {
+                        model.toggleCaffeine()
                     }
-                    if model.isCaffeinated {
-                        Divider()
-                        Button("Turn Off Caffeine") {
-                            model.isCaffeinated = false
-                        }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 4)
+                    .help(caffeineHelp)
+
+                    // Settings Button
+                    Button {
+                        StatusBarController.shared.closePopover()
+                        SettingsWindowController.shared.show()
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(5)
                     }
-                } label: {
-                    Image(systemName: model.isCaffeineActive ? "cup.and.heat.waves.fill" : "cup.and.saucer")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(model.isCaffeineActive ? Color.orange : Color.secondary)
-                } primaryAction: {
-                    model.toggleCaffeine()
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .fixedSize()
-                .padding(.horizontal, 5)
-                .padding(.vertical, 4)
-                .help(caffeineHelp)
+                    .buttonStyle(.plain)
+                    .help("Settings… (⌘,)")
 
-                // Settings Button
-                Button {
-                    StatusBarController.shared.closePopover()
-                    SettingsWindowController.shared.show()
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(5)
+                    // Quit Button
+                    Button {
+                        NSApplication.shared.terminate(nil)
+                    } label: {
+                        Image(systemName: "power")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(5)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Quit Aeron Tools")
                 }
-                .buttonStyle(.plain)
-                .help("Settings… (⌘,)")
-
-                // Quit Button
-                Button {
-                    NSApplication.shared.terminate(nil)
-                } label: {
-                    Image(systemName: "power")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(5)
-                }
-                .buttonStyle(.plain)
-                .help("Quit Aeron Tools")
             }
             .padding(.horizontal, 2)
 
