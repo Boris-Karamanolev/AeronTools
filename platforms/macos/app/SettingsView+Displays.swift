@@ -57,15 +57,11 @@ extension SettingsView {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                ValueSlider(
-                    title: "Strength",
-                    value: Binding(
-                        get: { Double(contrastOverlay.intensity) },
-                        set: { contrastOverlay.intensity = Float($0) }
-                    ),
-                    range: Double(ContrastOverlaySettings.minimumIntensity)...Double(ContrastOverlaySettings.maximumIntensity),
-                    format: { "\(Int(($0 * 100).rounded()))%" }
-                )
+                Picker("Strength", selection: $contrastOverlay.strength) {
+                    ForEach(ContrastOverlayStrength.allCases) { strength in
+                        Text("\(strength.title) (\(contrastOverlay.tone.percentText(at: strength)))").tag(strength)
+                    }
+                }
 
                 Picker("Apply to", selection: $contrastOverlay.scope) {
                     ForEach(ContrastOverlayScope.allCases) { scope in

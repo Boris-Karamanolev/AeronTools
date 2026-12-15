@@ -13,18 +13,19 @@ import SwiftUI
 /// slightly and tames peak whites, compressing extreme contrast ratios to reduce halation and eye fatigue.
 nonisolated public enum ContrastOverlayTone: String, CaseIterable, Codable, Identifiable, Sendable {
     case enhancedComfort
-    case neutralMatte
-    case warmPaper
     case softSage
     case extraDim
 
     public var id: String { rawValue }
 
+    /// A tone this build doesn't have (such as the removed Neutral Matte or Warm Paper) reads as Enhanced Comfort.
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .enhancedComfort
+    }
+
     public var title: String {
         switch self {
         case .enhancedComfort: return "Enhanced Comfort"
-        case .neutralMatte: return "Neutral Matte"
-        case .warmPaper: return "Warm Paper"
         case .softSage: return "Soft Sage"
         case .extraDim: return "Extra Dim"
         }
@@ -33,8 +34,6 @@ nonisolated public enum ContrastOverlayTone: String, CaseIterable, Codable, Iden
     public var shortTitle: String {
         switch self {
         case .enhancedComfort: return "Comfort"
-        case .neutralMatte: return "Neutral"
-        case .warmPaper: return "Paper"
         case .softSage: return "Sage"
         case .extraDim: return "Dim"
         }
@@ -44,14 +43,10 @@ nonisolated public enum ContrastOverlayTone: String, CaseIterable, Codable, Iden
         switch self {
         case .enhancedComfort:
             return "Soft warm-neutral veil that lifts pitch blacks and tames bright whites."
-        case .neutralMatte:
-            return "Pure gray contrast softening with no color tint."
-        case .warmPaper:
-            return "Warm amber paper tint that softens contrast and cuts harsh blue glare."
         case .softSage:
             return "Muted green-gray reading filter for long text and code sessions."
         case .extraDim:
-            return "Darkens the screen smoothly below minimum hardware brightness."
+            return "Darkens the screen below its lowest brightness, with no tint."
         }
     }
 
@@ -59,21 +54,8 @@ nonisolated public enum ContrastOverlayTone: String, CaseIterable, Codable, Iden
     public var rgb: (red: Double, green: Double, blue: Double) {
         switch self {
         case .enhancedComfort: return (0.56, 0.52, 0.45)
-        case .neutralMatte:    return (0.50, 0.50, 0.50)
-        case .warmPaper:       return (0.66, 0.56, 0.40)
         case .softSage:        return (0.45, 0.53, 0.47)
-        case .extraDim:        return (0.06, 0.05, 0.04)
-        }
-    }
-
-    /// Upper opacity cap at 100% strength so the screen always stays crisp and legible.
-    public var maxAlpha: Double {
-        switch self {
-        case .enhancedComfort: return 0.42
-        case .neutralMatte:    return 0.42
-        case .warmPaper:       return 0.44
-        case .softSage:        return 0.40
-        case .extraDim:        return 0.72
+        case .extraDim:        return (0, 0, 0)
         }
     }
 
@@ -82,27 +64,75 @@ nonisolated public enum ContrastOverlayTone: String, CaseIterable, Codable, Iden
         return Color(red: c.red, green: c.green, blue: c.blue)
     }
 
-    /// The colour-table blend for this tone at a strength.
-    public func veil(for intensity: Float) -> ColorVeil {
-        let c = rgb
-        return ColorVeil(red: Float(c.red), green: Float(c.green), blue: Float(c.blue),
-                         alpha: Float(effectiveAlpha(for: intensity)))
+    /// How far every value on screen moves toward the tone's colour. Dimming needs far more than tinting to be seen,
+    /// so Extra Dim has its own scale.
+    public func alpha(at strength: ContrastOverlayStrength) -> Double {
+        switch self {
+        case .extraDim: strength.dimAlpha
+        default: strength.tintAlpha
+        }
     }
 
-    /// Converts a user-facing 0…1 strength slider into how far every value moves toward the tone's colour.
-    public func effectiveAlpha(for intensity: Float) -> Double {
-        let clamped = max(0.0, min(1.0, Double(intensity)))
-        return clamped * maxAlpha
+    /// For labels, such as "1.5%" or "40%".
+    public func percentText(at strength: ContrastOverlayStrength) -> String {
+        (alpha(at: strength) * 100).formatted(.number.precision(.fractionLength(0...1))) + "%"
+    }
+
+    /// The colour-table blend for this tone at a strength.
+    public func veil(at strength: ContrastOverlayStrength) -> ColorVeil {
+        let c = rgb
+        return ColorVeil(red: Float(c.red), green: Float(c.green), blue: Float(c.blue), alpha: Float(alpha(at: strength)))
     }
 
     /// Resulting sRGB luminance bounds for pure black (`0`) and pure white (`1`) under this tone and strength.
-    public func outputBounds(for intensity: Float) -> (blackFloor: Double, whiteCeiling: Double) {
-        let alpha = effectiveAlpha(for: intensity)
+    public func outputBounds(at strength: ContrastOverlayStrength) -> (blackFloor: Double, whiteCeiling: Double) {
+        let alpha = alpha(at: strength)
         let c = rgb
         let luma = 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue
-        let blackFloor = alpha * luma
-        let whiteCeiling = (1.0 - alpha) + alpha * luma
-        return (blackFloor, whiteCeiling)
+        return (alpha * luma, (1.0 - alpha) + alpha * luma)
+    }
+}
+
+// MARK: - ContrastOverlayStrength
+
+/// How strongly the tone is laid over the screen.
+nonisolated public enum ContrastOverlayStrength: String, CaseIterable, Codable, Identifiable, Sendable {
+    case low
+    case high
+
+    public var id: String { rawValue }
+
+    /// A stage this build doesn't have (such as an earlier test build's "medium" or "extreme") reads as High.
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .high
+    }
+
+    public var title: String {
+        switch self {
+        case .low: "Low"
+        case .high: "High"
+        }
+    }
+
+    /// For the tints.
+    var tintAlpha: Double {
+        switch self {
+        case .low: 0.005
+        case .high: 0.02
+        }
+    }
+
+    /// For Extra Dim.
+    var dimAlpha: Double {
+        switch self {
+        case .low: 0.20
+        case .high: 0.40
+        }
+    }
+
+    /// For settings saved by builds that had a 5–100% slider instead: the same half of its range.
+    static func fromLegacyIntensity(_ intensity: Float) -> ContrastOverlayStrength {
+        intensity < 0.5 ? .low : .high
     }
 }
 
@@ -178,7 +208,7 @@ nonisolated public enum ContrastOverlayAutomation: String, CaseIterable, Codable
 nonisolated public struct ContrastOverlaySettings: Codable, Equatable, Sendable {
     public var isEnabled: Bool
     public var tone: ContrastOverlayTone
-    public var intensity: Float
+    public var strength: ContrastOverlayStrength
     public var scope: ContrastOverlayScope
     public var showCardInPopover: Bool
     public var automation: ContrastOverlayAutomation
@@ -187,13 +217,10 @@ nonisolated public struct ContrastOverlaySettings: Codable, Equatable, Sendable 
     /// Minutes after midnight.
     public var scheduleEndMinutes: Int
 
-    public static let minimumIntensity: Float = 0.05
-    public static let maximumIntensity: Float = 1.0
-
     public static let `default` = ContrastOverlaySettings(
         isEnabled: false,
         tone: .enhancedComfort,
-        intensity: 0.35,
+        strength: .low,
         scope: .allDisplays,
         showCardInPopover: true,
         automation: .off,
@@ -204,7 +231,7 @@ nonisolated public struct ContrastOverlaySettings: Codable, Equatable, Sendable 
     public init(
         isEnabled: Bool,
         tone: ContrastOverlayTone,
-        intensity: Float,
+        strength: ContrastOverlayStrength,
         scope: ContrastOverlayScope,
         showCardInPopover: Bool,
         automation: ContrastOverlayAutomation,
@@ -213,7 +240,7 @@ nonisolated public struct ContrastOverlaySettings: Codable, Equatable, Sendable 
     ) {
         self.isEnabled = isEnabled
         self.tone = tone
-        self.intensity = Self.clampedIntensity(intensity)
+        self.strength = strength
         self.scope = scope
         self.showCardInPopover = showCardInPopover
         self.automation = automation
@@ -221,16 +248,15 @@ nonisolated public struct ContrastOverlaySettings: Codable, Equatable, Sendable 
         self.scheduleEndMinutes = max(0, min(1439, scheduleEndMinutes))
     }
 
-    public static func clampedIntensity(_ value: Float) -> Float {
-        max(minimumIntensity, min(maximumIntensity, value))
-    }
 }
 
 nonisolated extension ContrastOverlaySettings {
     private enum CodingKeys: String, CodingKey {
-        case isEnabled, tone, intensity, scope, showCardInPopover, automation, scheduleStartMinutes, scheduleEndMinutes
+        case isEnabled, tone, strength, scope, showCardInPopover, automation, scheduleStartMinutes, scheduleEndMinutes
         /// Read only: builds before 1.1.33 saved just whether the schedule was on.
         case scheduleEnabled
+        /// Read only: builds before 1.1.39 saved a 5–100% slider.
+        case intensity
     }
 
     public init(from decoder: any Decoder) throws {
@@ -239,7 +265,8 @@ nonisolated extension ContrastOverlaySettings {
         self.init(
             isEnabled: try container.decode(Bool.self, forKey: .isEnabled),
             tone: try container.decode(ContrastOverlayTone.self, forKey: .tone),
-            intensity: try container.decode(Float.self, forKey: .intensity),
+            strength: try container.decodeIfPresent(ContrastOverlayStrength.self, forKey: .strength)
+                ?? .fromLegacyIntensity(container.decodeIfPresent(Float.self, forKey: .intensity) ?? 0.35),
             scope: try container.decode(ContrastOverlayScope.self, forKey: .scope),
             showCardInPopover: try container.decode(Bool.self, forKey: .showCardInPopover),
             automation: try container.decodeIfPresent(ContrastOverlayAutomation.self, forKey: .automation)
@@ -253,7 +280,7 @@ nonisolated extension ContrastOverlaySettings {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(isEnabled, forKey: .isEnabled)
         try container.encode(tone, forKey: .tone)
-        try container.encode(intensity, forKey: .intensity)
+        try container.encode(strength, forKey: .strength)
         try container.encode(scope, forKey: .scope)
         try container.encode(showCardInPopover, forKey: .showCardInPopover)
         try container.encode(automation, forKey: .automation)
@@ -304,13 +331,12 @@ public final class ContrastOverlayManager {
         }
     }
 
-    public var intensity: Float {
-        get { settings.intensity }
+    public var strength: ContrastOverlayStrength {
+        get { settings.strength }
         set {
-            let clamped = ContrastOverlaySettings.clampedIntensity(newValue)
-            guard abs(clamped - settings.intensity) > 0.0001 else { return }
-            updateSettings { $0.intensity = clamped }
-            syncOverlays(animated: false)
+            guard newValue != settings.strength else { return }
+            updateSettings { $0.strength = newValue }
+            syncOverlays(animated: true)
         }
     }
 
@@ -364,13 +390,9 @@ public final class ContrastOverlayManager {
         }
     }
 
-    public var intensityPercent: Int {
-        Int((intensity * 100).rounded())
-    }
-
     public var statusText: String {
         if isEnabled {
-            return "\(tone.shortTitle) · \(intensityPercent)%"
+            return "\(tone.shortTitle) · \(strength.title)"
         }
         switch automation {
         case .off: return "Off"
@@ -433,7 +455,7 @@ public final class ContrastOverlayManager {
         fadeTask?.cancel()
         fadeTask = nil
 
-        let target = tone.veil(for: intensity)
+        let target = tone.veil(at: strength)
         let targetIDs = isEnabled ? matchingDisplayIDs() : []
         // Screens in scope go to the target; screens leaving it fade their own veil out, then drop it.
         var fades: [CGDirectDisplayID: (from: ColorVeil, to: ColorVeil)] = [:]
@@ -604,7 +626,6 @@ public final class ContrastOverlayManager {
     private func updateSettings(_ mutate: (inout ContrastOverlaySettings) -> Void) {
         var next = settings
         mutate(&next)
-        next.intensity = ContrastOverlaySettings.clampedIntensity(next.intensity)
         guard next != settings else { return }
         settings = next
         guard !AppDelegate.isRunningTests else { return }
