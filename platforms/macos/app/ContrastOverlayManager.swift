@@ -82,12 +82,14 @@ nonisolated public enum ContrastOverlayTone: String, CaseIterable, Codable, Iden
         return Color(red: c.red, green: c.green, blue: c.blue)
     }
 
-    public var overlayNSColor: NSColor {
+    /// The colour-table blend for this tone at a strength.
+    public func veil(for intensity: Float) -> ColorVeil {
         let c = rgb
-        return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: 1.0)
+        return ColorVeil(red: Float(c.red), green: Float(c.green), blue: Float(c.blue),
+                         alpha: Float(effectiveAlpha(for: intensity)))
     }
 
-    /// Converts a user-facing 0…1 strength slider into a safe hardware-composited window alpha.
+    /// Converts a user-facing 0…1 strength slider into how far every value moves toward the tone's colour.
     public func effectiveAlpha(for intensity: Float) -> Double {
         let clamped = max(0.0, min(1.0, Double(intensity)))
         return clamped * maxAlpha
@@ -262,7 +264,8 @@ nonisolated extension ContrastOverlaySettings {
 
 // MARK: - ContrastOverlayManager
 
-/// Manages full-screen, click-through contrast comfort overlays across macOS displays.
+/// Lays the contrast comfort tone over every screen in scope, through each screen's colour table: no window, so
+/// nothing to composite, nothing for a Space switch to drop or stutter over, and nothing in screenshots.
 @Observable
 @MainActor
 public final class ContrastOverlayManager {
@@ -273,10 +276,9 @@ public final class ContrastOverlayManager {
     public private(set) var settings: ContrastOverlaySettings
     public private(set) var activeDisplayCount: Int = 0
 
-    @ObservationIgnored private var panels: [CGDirectDisplayID: ContrastOverlayPanel] = [:]
-    /// Keeps the overlay on screen while Spaces switch. Made with the first panel.
-    @ObservationIgnored private lazy var overlaySpace = OverlaySpace()
-    @ObservationIgnored private var fadeOutTask: Task<Void, Never>?
+    /// The veil each screen's colour table has now, mid-fade included.
+    @ObservationIgnored private var appliedVeils: [CGDirectDisplayID: ColorVeil] = [:]
+    @ObservationIgnored private var fadeTask: Task<Void, Never>?
     @ObservationIgnored private var scheduleTask: Task<Void, Never>?
     @ObservationIgnored private var lastScheduleInWindow: Bool?
     @ObservationIgnored private var nightShift: NightShiftObserver?
@@ -414,158 +416,63 @@ public final class ContrastOverlayManager {
         scheduleTask?.cancel()
         scheduleTask = nil
         nightShift = nil
-        fadeOutTask?.cancel()
-        fadeOutTask = nil
-        tearDownAllPanels()
+        fadeTask?.cancel()
+        fadeTask = nil
+        for id in appliedVeils.keys {
+            applyVeil(nil, to: id)
+        }
     }
 
-    // MARK: Overlay Window Management
+    // MARK: Colour Tables
+
+    private static let fadeSteps = 12
+    private static let fadeStepDuration: Duration = .milliseconds(18)
 
     public func syncOverlays(animated: Bool = false) {
         guard !AppDelegate.isRunningTests else { return }
+        fadeTask?.cancel()
+        fadeTask = nil
 
-        fadeOutTask?.cancel()
-        fadeOutTask = nil
+        let target = tone.veil(for: intensity)
+        let targetIDs = isEnabled ? matchingDisplayIDs() : []
+        // Screens in scope go to the target; screens leaving it fade their own veil out, then drop it.
+        var fades: [CGDirectDisplayID: (from: ColorVeil, to: ColorVeil)] = [:]
+        for id in targetIDs {
+            fades[id] = (appliedVeils[id] ?? target.withAlpha(0), target)
+        }
+        for (id, veil) in appliedVeils where !targetIDs.contains(id) {
+            fades[id] = (veil, veil.withAlpha(0))
+        }
+        activeDisplayCount = targetIDs.count
 
-        guard isEnabled else {
-            hideAllPanels(animated: animated)
+        guard animated else {
+            for (id, fade) in fades { applyVeil(fade.to, to: id) }
             return
         }
-
-        let targetScreens = matchingScreens()
-        let targetIDs = Set(targetScreens.map(\.displayID))
-
-        // Remove panels for screens that disconnected or moved out of scope.
-        for id in panels.keys where !targetIDs.contains(id) {
-            if let panel = panels.removeValue(forKey: id) {
-                panel.orderOut(nil)
-                panel.close()
+        fadeTask = Task { @MainActor in
+            for step in 1...Self.fadeSteps {
+                try? await Task.sleep(for: Self.fadeStepDuration)
+                guard !Task.isCancelled else { return }
+                let progress = Float(step) / Float(Self.fadeSteps)
+                for (id, fade) in fades { self.applyVeil(fade.from.blended(to: fade.to, progress), to: id) }
             }
-        }
-
-        let targetAlpha = CGFloat(tone.effectiveAlpha(for: intensity))
-        let targetColor = tone.overlayNSColor.cgColor
-
-        for entry in targetScreens {
-            let isNew: Bool
-            let panel: ContrastOverlayPanel
-            if let existing = panels[entry.displayID] {
-                panel = existing
-                isNew = false
-            } else {
-                panel = makePanel(frame: entry.screen.frame, color: targetColor)
-                panels[entry.displayID] = panel
-                isNew = true
-            }
-
-            if panel.frame != entry.screen.frame {
-                panel.setFrame(entry.screen.frame, display: false)
-            }
-            panel.updateTint(color: targetColor, animated: animated && !isNew)
-
-            if isNew {
-                panel.alphaValue = animated ? 0 : targetAlpha
-            }
-            if isNew || !panel.isVisible {
-                panel.orderFrontRegardless()
-                overlaySpace?.add(panel)
-                panel.ignoreInScreenshotPicker()
-            }
-
-            if animated {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.22
-                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    panel.animator().alphaValue = targetAlpha
-                }
-            } else {
-                panel.alphaValue = targetAlpha
-            }
-        }
-
-        activeDisplayCount = panels.count
-    }
-
-    private func hideAllPanels(animated: Bool) {
-        activeDisplayCount = 0
-        guard !panels.isEmpty else { return }
-
-        if !animated {
-            tearDownAllPanels()
-            return
-        }
-
-        let panelsToFade = Array(panels.values)
-        fadeOutTask = Task { @MainActor in
-            await NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.22
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                for panel in panelsToFade {
-                    panel.animator().alphaValue = 0
-                }
-            }
-            guard !Task.isCancelled, !self.isEnabled else { return }
-            self.tearDownAllPanels()
         }
     }
 
-    private func tearDownAllPanels() {
-        for panel in panels.values {
-            panel.orderOut(nil)
-            panel.close()
-        }
-        panels.removeAll()
-        activeDisplayCount = 0
+    private func applyVeil(_ veil: ColorVeil?, to displayID: CGDirectDisplayID) {
+        let veil = (veil?.alpha ?? 0) > 0 ? veil : nil
+        appliedVeils[displayID] = veil
+        DisplayHardwareManager.shared.setColorVeil(veil, for: displayID)
     }
 
-    private func reorderVisiblePanelsFront() {
-        // A panel in our own Space is already above whatever the switch brought in.
-        guard isEnabled, !panels.isEmpty, overlaySpace == nil else { return }
-        for panel in panels.values {
-            panel.orderFrontRegardless()
-        }
-    }
-
-    private func matchingScreens() -> [(displayID: CGDirectDisplayID, screen: NSScreen)] {
-        NSScreen.screens.compactMap { screen in
-            guard let id = screen.displayID else { return nil }
-            // Never veil Aeron Tools' own Wireless Virtual Display.
-            guard !VirtualDisplayManager.isVirtualDisplay(id) else { return nil }
-            let isBuiltin = CGDisplayIsBuiltin(id) != 0
-            guard scope.includesDisplay(isBuiltin: isBuiltin) else { return nil }
-            return (id, screen)
-        }
-    }
-
-    private func makePanel(frame: NSRect, color: CGColor) -> ContrastOverlayPanel {
-        let panel = ContrastOverlayPanel(
-            contentRect: frame,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        // Leaves the veil out of screenshots and recordings.
-        panel.sharingType = .none
-        panel.canHide = false
-        panel.hidesOnDeactivate = false
-        panel.isExcludedFromWindowsMenu = true
-        panel.isReleasedWhenClosed = false
-        // Screen-saver level covers full-screen apps, Dock and Menu Bar uniformly while staying
-        // underneath the cursor, Lock Screen, and system security dialogs.
-        panel.level = .screenSaver
-        panel.collectionBehavior = [
-            .canJoinAllSpaces,
-            .fullScreenAuxiliary,
-            .stationary,
-            .ignoresCycle
-        ]
-        panel.configureTintLayer(color: color)
-        panel.setFrame(frame, display: false)
-        return panel
+    private func matchingDisplayIDs() -> Set<CGDirectDisplayID> {
+        Set(NSScreen.screens.compactMap { screen in
+            guard let id = screen.displayID,
+                  // Never veil Aeron Tools' own Wireless Virtual Display.
+                  !VirtualDisplayManager.isVirtualDisplay(id),
+                  scope.includesDisplay(isBuiltin: CGDisplayIsBuiltin(id) != 0) else { return nil }
+            return id
+        })
     }
 
     // MARK: Observers
@@ -591,17 +498,6 @@ public final class ContrastOverlayManager {
                     manager.scheduleNextTransition()
                     manager.syncOverlays(animated: false)
                 }
-            }
-        }
-
-        // Switching into a Full-Screen Space can push an existing overlay behind the app; bring it back.
-        workspaceCenter.addObserver(
-            forName: NSWorkspace.activeSpaceDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { _ in
-            Task { @MainActor in
-                ContrastOverlayManager.shared.reorderVisiblePanelsFront()
             }
         }
 
@@ -723,49 +619,5 @@ public final class ContrastOverlayManager {
             return .default
         }
         return decoded
-    }
-}
-
-// MARK: - ContrastOverlayPanel
-
-/// Borderless, click-through overlay panel that never gets pushed below the menu bar or notch.
-private final class ContrastOverlayPanel: NSPanel {
-    private let tintView = NSView(frame: .zero)
-
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-        frameRect
-    }
-
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-
-    /// AppKit's private hook that subscribes a window to mouse movement. It does so even for a window that ignores the
-    /// mouse, so this one, covering the whole screen, would wake the app each time the pointer moves.
-    @objc(_updateMouseMovedState) private func neverTrackMouseMovement() {}
-
-    func configureTintLayer(color: CGColor) {
-        tintView.wantsLayer = true
-        tintView.autoresizingMask = [.width, .height]
-        tintView.frame = NSRect(origin: .zero, size: frame.size)
-        tintView.layer?.backgroundColor = color
-        contentView = tintView
-    }
-
-    func updateTint(color: CGColor, animated: Bool) {
-        guard let layer = tintView.layer else {
-            configureTintLayer(color: color)
-            return
-        }
-        if animated {
-            CATransaction.begin()
-            CATransaction.setAnimationDuration(0.22)
-            layer.backgroundColor = color
-            CATransaction.commit()
-        } else {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.backgroundColor = color
-            CATransaction.commit()
-        }
     }
 }

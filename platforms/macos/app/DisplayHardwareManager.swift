@@ -8,6 +8,25 @@ import os
 
 private let displayLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AeronTools", category: "Display")
 
+/// A colour blended over everything a screen shows: each channel becomes `alpha * color + (1 - alpha) * value`.
+nonisolated public struct ColorVeil: Equatable, Sendable {
+    public var red: Float
+    public var green: Float
+    public var blue: Float
+    public var alpha: Float
+
+    /// Part of the way from this veil to another, for fades.
+    public func blended(to other: ColorVeil, _ progress: Float) -> ColorVeil {
+        func mix(_ a: Float, _ b: Float) -> Float { a + (b - a) * progress }
+        return ColorVeil(red: mix(red, other.red), green: mix(green, other.green), blue: mix(blue, other.blue),
+                         alpha: mix(alpha, other.alpha))
+    }
+
+    public func withAlpha(_ alpha: Float) -> ColorVeil {
+        ColorVeil(red: red, green: green, blue: blue, alpha: alpha)
+    }
+}
+
 func dlog(_ message: String) {
     displayLogger.notice("\(message, privacy: .public)")
 }
@@ -182,23 +201,24 @@ public final class DisplayHardwareManager {
         UnsafeRawPointer(bitPattern: UInt(displayID))
     }
 
-    // MARK: - Software Dimming (Gamma)
+    // MARK: - Colour Table (Gamma)
+    // A screen's colour table carries the software brightness (a factor; 0 holds the screen black) and the contrast
+    // overlay's veil. Both are straight lines, so the table needs only its two ends. It applies after macOS has drawn
+    // everything, so it costs nothing per frame, covers every Space, and stays out of screenshots.
 
     private var gammaFactors: [CGDirectDisplayID: Float] = [:]
+    private var colorVeils: [CGDirectDisplayID: ColorVeil] = [:]
 
-    /// Scales a display's output through its gamma table; 1 removes the effect. The brightness control for
+    /// Scales a display's output through its colour table; 1 removes the effect. The brightness control for
     /// monitors without DDC/CI.
     public func setGammaFactor(_ factor: Float, for displayID: CGDirectDisplayID) {
         let clamped = max(0.05, min(1.0, factor))
-        if clamped >= 0.999 {
-            guard gammaFactors.removeValue(forKey: displayID) != nil else { return }
-            // There's no per-display reset, so restore every display and re-apply the others.
-            CGDisplayRestoreColorSyncSettings()
-            reapplyGamma()
-        } else {
-            gammaFactors[displayID] = clamped
-            applyGamma(clamped, to: displayID)
-        }
+        changeGamma(of: displayID) { gammaFactors[displayID] = clamped >= 0.999 ? nil : clamped }
+    }
+
+    /// Blends a colour over everything a screen shows, or stops (nil, or no alpha).
+    public func setColorVeil(_ veil: ColorVeil?, for displayID: CGDirectDisplayID) {
+        changeGamma(of: displayID) { colorVeils[displayID] = (veil?.alpha ?? 0) > 0 ? veil : nil }
     }
 
     /// Makes a display the main one, with the menu bar and Dock, keeping every screen where it is around it.
@@ -220,35 +240,54 @@ public final class DisplayHardwareManager {
         }
     }
 
-    /// Holds a screen's picture at black through its gamma table, or lets it go.
+    /// Holds a screen's picture at black through its colour table, or lets it go.
     public func setBlackedOut(_ blackedOut: Bool, for displayID: CGDirectDisplayID) {
-        guard blackedOut else { return setGammaFactor(1, for: displayID) }
-        gammaFactors[displayID] = 0
-        applyGamma(0, to: displayID)
+        changeGamma(of: displayID) { gammaFactors[displayID] = blackedOut ? 0 : nil }
     }
 
-    /// macOS resets gamma tables on display reconfiguration and wake.
+    /// macOS resets colour tables on display reconfiguration and wake.
     public func reapplyGamma() {
-        for (displayID, factor) in gammaFactors {
-            applyGamma(factor, to: displayID)
+        for displayID in Set(gammaFactors.keys).union(colorVeils.keys) {
+            applyGamma(to: displayID)
         }
     }
 
+    /// For a display that's gone.
     public func forgetGamma(for displayID: CGDirectDisplayID) {
         gammaFactors.removeValue(forKey: displayID)
+        colorVeils.removeValue(forKey: displayID)
     }
 
-    /// Never leave a screen dimmed after the app quits.
+    /// Never leave a screen dimmed or tinted after the app quits.
     public func resetAllGamma() {
-        guard !gammaFactors.isEmpty else { return }
+        guard !gammaFactors.isEmpty || !colorVeils.isEmpty else { return }
         gammaFactors.removeAll()
+        colorVeils.removeAll()
         CGDisplayRestoreColorSyncSettings()
     }
 
-    private func applyGamma(_ factor: Float, to displayID: CGDirectDisplayID) {
-        var red: [CGGammaValue] = [0, CGGammaValue(factor)]
-        var green = red
-        var blue = red
+    private func changeGamma(of displayID: CGDirectDisplayID, _ change: () -> Void) {
+        let wasSet = gammaFactors[displayID] != nil || colorVeils[displayID] != nil
+        change()
+        if gammaFactors[displayID] != nil || colorVeils[displayID] != nil {
+            applyGamma(to: displayID)
+        } else if wasSet {
+            // There's no per-display reset, so restore every display and re-apply the others.
+            CGDisplayRestoreColorSyncSettings()
+            reapplyGamma()
+        }
+    }
+
+    private func applyGamma(to displayID: CGDirectDisplayID) {
+        let factor = gammaFactors[displayID] ?? 1
+        let veil = colorVeils[displayID] ?? ColorVeil(red: 0, green: 0, blue: 0, alpha: 0)
+        func ends(_ color: Float) -> [CGGammaValue] {
+            let floor = veil.alpha * color
+            return [floor * factor, (floor + 1 - veil.alpha) * factor]
+        }
+        var red = ends(veil.red)
+        var green = ends(veil.green)
+        var blue = ends(veil.blue)
         CGSetDisplayTransferByTable(displayID, 2, &red, &green, &blue)
     }
 
