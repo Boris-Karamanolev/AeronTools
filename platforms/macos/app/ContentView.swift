@@ -66,10 +66,9 @@ public struct ContentView: View {
                             }
                         }
                         Section("Strength") {
-                            ForEach([0.20, 0.35, 0.55, 0.75] as [Float], id: \.self) { level in
-                                let percent = Int((level * 100).rounded())
-                                Button("\(percent)%") {
-                                    contrastOverlay.intensity = level
+                            ForEach(ContrastOverlayStrength.allCases) { strength in
+                                Button("\(strength.title) (\(contrastOverlay.tone.percentText(at: strength)))") {
+                                    contrastOverlay.strength = strength
                                     if !contrastOverlay.isEnabled {
                                         contrastOverlay.isEnabled = true
                                     }
@@ -224,7 +223,7 @@ public struct ContentView: View {
 
     private var contrastOverlayHelp: String {
         if contrastOverlay.isEnabled {
-            return "Contrast Comfort: \(contrastOverlay.tone.title) (\(contrastOverlay.intensityPercent)%) – click to turn off"
+            return "Contrast Comfort: \(contrastOverlay.tone.title) (\(contrastOverlay.strength.title)) – click to turn off"
         }
         return "Contrast Comfort – click to soften harsh screen contrast, or use the arrow to pick a tone"
     }
@@ -271,7 +270,7 @@ private struct FooterSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             if contrastOverlay.isEnabled && !contrastOverlay.showCardInPopover {
-                Label("Contrast Comfort: \(contrastOverlay.tone.title) · \(contrastOverlay.intensityPercent)%", systemImage: "eye.fill")
+                Label("Contrast Comfort: \(contrastOverlay.tone.title) · \(contrastOverlay.strength.title)", systemImage: "eye.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(.teal)
             }

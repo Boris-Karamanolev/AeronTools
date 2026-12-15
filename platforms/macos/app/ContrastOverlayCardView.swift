@@ -48,23 +48,27 @@ struct ContrastOverlayCardView: View {
                 }
             }
 
-            // Strength slider matching MonitorLevelControls alignment
-            HStack(spacing: 8) {
-                Image(systemName: "circle.lefthalf.filled")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 14)
-
-                Slider(
-                    value: $manager.intensity,
-                    in: ContrastOverlaySettings.minimumIntensity...ContrastOverlaySettings.maximumIntensity
-                )
-                .controlSize(.regular)
-
-                Text("\(manager.intensityPercent)%")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 36, alignment: .trailing)
+            // Strength, styled like the tones above but quieter.
+            HStack(spacing: 4) {
+                ForEach(ContrastOverlayStrength.allCases) { strength in
+                    let isSelected = manager.strength == strength
+                    Button {
+                        manager.strength = strength
+                    } label: {
+                        Text(strength.title)
+                            .font(.system(size: 9.5, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? .primary : .secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 3)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isSelected ? Color.primary.opacity(0.1) : Color.clear)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("\(strength.title): \(manager.tone.percentText(at: strength))")
+                }
             }
         }
         .cardStyle()
