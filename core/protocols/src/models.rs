@@ -613,6 +613,9 @@ pub struct AppPreferences {
     pub turn_off_keyboard_with_screen: bool,
     #[serde(default)]
     pub quit_app_on_last_window_closed: bool,
+    /// Glides a wheel mouse's steps like a trackpad's scrolling.
+    #[serde(default)]
+    pub smooth_wheel_scrolling: bool,
     #[serde(default = "default_true")]
     pub switch_audio_to_monitor: bool,
     #[serde(default = "default_true")]
@@ -665,6 +668,7 @@ impl Default for AppPreferences {
             caffeine_while_streaming: true,
             turn_off_keyboard_with_screen: false,
             quit_app_on_last_window_closed: false,
+            smooth_wheel_scrolling: false,
             switch_audio_to_monitor: true,
             show_menu_bar_icon: true,
             show_dock_icon: false,

@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ContrastOverlayManager.shared.start()
         MediaKeyController.shared.setEnabled(DisplayStateModel.shared.mediaKeysControlPointerDisplay)
         LastWindowQuitController.shared.setEnabled(DisplayStateModel.shared.quitAppOnLastWindowClosed)
+        SmoothScrollController.shared.apply()
         EngineHostActions.install()
         AccessoryBatteryAlerts.shared.prepareAtLaunch()
         Task {

@@ -327,6 +327,7 @@ export interface AppPreferences {
   caffeineWhileStreaming?: boolean;
   turnOffKeyboardWithScreen?: boolean;
   quitAppOnLastWindowClosed?: boolean;
+  smoothWheelScrolling?: boolean;
   switchAudioToMonitor?: boolean;
   showMenuBarIcon?: boolean;
   showDockIcon?: boolean;
