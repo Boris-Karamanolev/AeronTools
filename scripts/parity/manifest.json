@@ -835,6 +835,11 @@
     "desktop": "hidden",
     "deck": "internal"
   },
+  "AppPreferences.smooth_wheel_scrolling": {
+    "mac": "shown",
+    "desktop": "hidden",
+    "deck": "internal"
+  },
   "AppPreferences.switch_audio_to_monitor": {
     "mac": "shown",
     "desktop": "hidden",

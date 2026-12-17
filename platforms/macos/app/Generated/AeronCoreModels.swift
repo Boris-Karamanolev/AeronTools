@@ -765,6 +765,10 @@ nonisolated public struct CoreAppPreferences: Equatable, Hashable {
     public var caffeineWhileStreaming: Bool
     public var turnOffKeyboardWithScreen: Bool
     public var quitAppOnLastWindowClosed: Bool
+    /**
+     * Glides a wheel mouse's steps like a trackpad's scrolling.
+     */
+    public var smoothWheelScrolling: Bool
     public var switchAudioToMonitor: Bool
     public var showMenuBarIcon: Bool
     public var showDockIcon: Bool
@@ -796,7 +800,10 @@ nonisolated public struct CoreAppPreferences: Equatable, Hashable {
     public init(showAccessoriesCard: Bool, showWattageMeter: Bool, showBatteryHealth: Bool, showThermals: Bool, autoTurnOffBuiltin: Bool, showInputSwitching: Bool, mediaKeysControlPointerDisplay: Bool, launchAtLogin: Bool, lowBatteryAlertEnabled: Bool, lowBatteryThreshold: UInt8, caffeineWithExternalDisplay: Bool, caffeineOnPowerAdapter: Bool, 
         /**
          * Keep awake while Wireless Display streams. Mac only.
-         */caffeineWhileStreaming: Bool, turnOffKeyboardWithScreen: Bool, quitAppOnLastWindowClosed: Bool, switchAudioToMonitor: Bool, showMenuBarIcon: Bool, showDockIcon: Bool, showWirelessDisplayCard: Bool, showResolutionMenu: Bool, menuBarStat: CoreMenuBarStat, brightnessAutomation: CoreBrightnessAutomation, 
+         */caffeineWhileStreaming: Bool, turnOffKeyboardWithScreen: Bool, quitAppOnLastWindowClosed: Bool, 
+        /**
+         * Glides a wheel mouse's steps like a trackpad's scrolling.
+         */smoothWheelScrolling: Bool, switchAudioToMonitor: Bool, showMenuBarIcon: Bool, showDockIcon: Bool, showWirelessDisplayCard: Bool, showResolutionMenu: Bool, menuBarStat: CoreMenuBarStat, brightnessAutomation: CoreBrightnessAutomation, 
         /**
          * Minutes after midnight.
          */scheduleNightStart: UInt16, 
@@ -821,6 +828,7 @@ nonisolated public struct CoreAppPreferences: Equatable, Hashable {
         self.caffeineWhileStreaming = caffeineWhileStreaming
         self.turnOffKeyboardWithScreen = turnOffKeyboardWithScreen
         self.quitAppOnLastWindowClosed = quitAppOnLastWindowClosed
+        self.smoothWheelScrolling = smoothWheelScrolling
         self.switchAudioToMonitor = switchAudioToMonitor
         self.showMenuBarIcon = showMenuBarIcon
         self.showDockIcon = showDockIcon
@@ -870,6 +878,7 @@ nonisolated public struct FfiConverterTypeCoreAppPreferences: FfiConverterRustBu
                 caffeineWhileStreaming: FfiConverterBool.read(from: &buf), 
                 turnOffKeyboardWithScreen: FfiConverterBool.read(from: &buf), 
                 quitAppOnLastWindowClosed: FfiConverterBool.read(from: &buf), 
+                smoothWheelScrolling: FfiConverterBool.read(from: &buf), 
                 switchAudioToMonitor: FfiConverterBool.read(from: &buf), 
                 showMenuBarIcon: FfiConverterBool.read(from: &buf), 
                 showDockIcon: FfiConverterBool.read(from: &buf), 
@@ -905,6 +914,7 @@ nonisolated public struct FfiConverterTypeCoreAppPreferences: FfiConverterRustBu
         FfiConverterBool.write(value.caffeineWhileStreaming, into: &buf)
         FfiConverterBool.write(value.turnOffKeyboardWithScreen, into: &buf)
         FfiConverterBool.write(value.quitAppOnLastWindowClosed, into: &buf)
+        FfiConverterBool.write(value.smoothWheelScrolling, into: &buf)
         FfiConverterBool.write(value.switchAudioToMonitor, into: &buf)
         FfiConverterBool.write(value.showMenuBarIcon, into: &buf)
         FfiConverterBool.write(value.showDockIcon, into: &buf)

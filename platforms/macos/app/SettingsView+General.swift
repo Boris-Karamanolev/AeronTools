@@ -72,6 +72,20 @@ extension SettingsView {
                 }
             }
 
+            SettingsSection(title: "Mouse", footer: "Glides each wheel step like a trackpad, timed to the screen's refresh. Trackpads, Magic Mouse and the MX Master's own smooth scrolling are left alone, and so is scrolling with a modifier key held.") {
+                Toggle("Smooth scrolling for mouse wheels", isOn: Binding(
+                    get: { prefs.values.smoothWheelScrolling },
+                    set: { SmoothScrollController.shared.isEnabled = $0 }
+                ))
+                if prefs.values.smoothWheelScrolling && !accessibilityPermission.isGranted {
+                    PermissionNotice(
+                        message: "Accessibility is needed to smooth the wheel's scrolling.",
+                        buttonTitle: "Open Settings…",
+                        action: accessibilityPermission.openSystemSettings
+                    )
+                }
+            }
+
             SettingsSection(title: "Game Mode", footer: "Forces macOS Game Mode on to prioritize CPU and GPU access and lower Bluetooth and AirPods latency.") {
                 LabeledContent {
                     HStack(spacing: 8) {
